@@ -48,6 +48,21 @@ export function isTwoWayFeed(feed: Pick<TwoWayFeed, "caldavUrl"> | null | undefi
   return !!feed?.caldavUrl?.trim();
 }
 
+/**
+ * Whether a feed can be linked to an iCloud calendar: its subscription is
+ * one (webcal://…icloud.com, a published iCloud calendar). A Google or work
+ * calendar can't be written back to; linking one by mistake would make its
+ * sync read the iCloud calendar instead.
+ */
+export function canLinkToICloud(feed: { url?: string | null }): boolean {
+  try {
+    const host = new URL((feed.url ?? "").trim().replace(/^webcals?:\/\//i, "https://")).hostname.toLowerCase();
+    return host === "icloud.com" || host.endsWith(".icloud.com");
+  } catch {
+    return false;
+  }
+}
+
 /** Can the app edit (and delete) this event? Native events and two-way feeds' events, not other feeds'. */
 export function eventEditable(event: { feedId?: string | null }, feeds: Array<Pick<TwoWayFeed, "id" | "caldavUrl">>): boolean {
   if (!event.feedId) return true;

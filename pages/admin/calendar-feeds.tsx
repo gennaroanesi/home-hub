@@ -26,7 +26,7 @@ import DefaultLayout from "@/layouts/default";
 import { ICloudConnectModal } from "@/components/icloud-connect-modal";
 import { listAllPages } from "@/lib/list-all";
 import { householdMembers } from "@/lib/household";
-import { FEED_USES, FEED_USE_LABELS, feedOwnerMode, isTwoWayFeed, type FeedUse } from "@/lib/calendar-feeds";
+import { FEED_USES, FEED_USE_LABELS, canLinkToICloud, feedOwnerMode, isTwoWayFeed, type FeedUse } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -363,9 +363,12 @@ export default function CalendarFeedsPage() {
                       </p>
                     )}
                     <p className="text-xs mt-1 flex items-center gap-3">
-                      <button type="button" className="text-primary underline" onClick={() => setConnecting(feed)}>
-                        {isTwoWayFeed(feed) ? "Change iCloud link" : "Make two-way (iCloud)"}
-                      </button>
+                      {/* Only iCloud subscriptions can be linked; a two-way one can always be changed or undone. */}
+                      {(canLinkToICloud(feed) || isTwoWayFeed(feed)) && (
+                        <button type="button" className="text-primary underline" onClick={() => setConnecting(feed)}>
+                          {isTwoWayFeed(feed) ? "Change iCloud link" : "Make two-way (iCloud)"}
+                        </button>
+                      )}
                       {isTwoWayFeed(feed) && (
                         <button type="button" className="text-default-500 underline" onClick={() => disconnectICloud(feed)}>
                           Disconnect

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicateFeedRows, eventsFor, feedUsedFor } from "./calendar-feeds";
+import { canLinkToICloud, duplicateFeedRows, eventsFor, feedUsedFor } from "./calendar-feeds";
 
 const work = { id: "work", ownerMode: "PEOPLE", ownerPersonIds: ["gen"], uses: ["CALENDAR", "SUMMARY"] };
 const family = { id: "family", ownerMode: null, ownerPersonIds: null, uses: null };
@@ -50,5 +50,15 @@ describe("duplicateFeedRows", () => {
     const { keep, extra } = duplicateFeedRows(rows);
     expect([...keep.values()].map((r) => r.id)).toEqual(["a3", "b2", "c1"]);
     expect(extra.map((r) => r.id).sort()).toEqual(["a1", "a2", "b1"]);
+  });
+});
+
+describe("canLinkToICloud", () => {
+  it("is only for iCloud subscriptions", () => {
+    expect(canLinkToICloud({ url: "webcal://p68-caldav.icloud.com/published/2/MTA" })).toBe(true);
+    expect(canLinkToICloud({ url: "https://p68-caldav.icloud.com/published/2/MTA" })).toBe(true);
+    expect(canLinkToICloud({ url: "https://calendar.google.com/calendar/ical/x/basic.ics" })).toBe(false);
+    expect(canLinkToICloud({ url: "https://evil-icloud.com/x" })).toBe(false);
+    expect(canLinkToICloud({ url: "" })).toBe(false);
   });
 });

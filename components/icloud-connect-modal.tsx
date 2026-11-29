@@ -125,8 +125,10 @@ export function ICloudConnectModal({
     <Modal isOpen={!!feed} onOpenChange={(open) => !open && onClose()} size="lg" scrollBehavior="inside">
       <ModalContent>
         <ModalHeader className="flex-col items-start gap-0.5">
-          <span>Make {feed?.name} two-way</span>
-          <span className="text-xs font-normal text-default-500">Edits in the app are written back to the iCloud calendar.</span>
+          <span>Make &quot;{feed?.name}&quot; two-way</span>
+          <span className="text-xs font-normal text-default-500">Edits in the app are written back to the iCloud calendar you pick.</span>
+          {/* Which subscription this is, so the right feed gets linked. */}
+          <span className="text-[11px] font-normal font-mono text-default-400 truncate max-w-full">{feed?.url}</span>
         </ModalHeader>
         <ModalBody className="gap-3">
           {savedId && (
