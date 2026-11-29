@@ -27,6 +27,7 @@ import { TRIP_TYPE_CONFIG, type TripType, type LegMode, LEG_MODE_LABEL, LEG_MODE
 import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
 import { eventsFor } from "@/lib/calendar-feeds";
+import { DAY_STATUS_COLORS, HOUSEHOLD_SWATCH, TRIP_TYPE_COLORS, personEventStyle, solid, tint } from "@/lib/calendar-colors";
 import type { Schema } from "@/amplify/data/resource";
 
 import "react-big-calendar/lib/css/react-big-calendar.css";
@@ -69,14 +70,15 @@ interface RbcEvent {
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<StatusKey, { label: string; color: string }> = {
-  WORKING_HOME: { label: "Working (home)", color: "#3a5068" },
-  WORKING_OFFICE: { label: "Working (office)", color: "#2a5a45" },
-  TRAVEL: { label: "Travel", color: "#DEBA02" },
-  VACATION: { label: "Vacation", color: "#d4675a" },
-  WEEKEND_HOLIDAY: { label: "Weekend/Holiday", color: "#7ab87a" },
-  PTO: { label: "PTO", color: "#8b5cf6" },
-  CHOICE_DAY: { label: "Choice Day", color: "#ec4899" },
+// Colors: lib/calendar-colors.ts (pastel fill + a darker ink per status).
+const STATUS_CONFIG: Record<StatusKey, { label: string; color: string; ink: string }> = {
+  WORKING_HOME: { label: "Working (home)", color: DAY_STATUS_COLORS.WORKING_HOME.fill, ink: DAY_STATUS_COLORS.WORKING_HOME.ink },
+  WORKING_OFFICE: { label: "Working (office)", color: DAY_STATUS_COLORS.WORKING_OFFICE.fill, ink: DAY_STATUS_COLORS.WORKING_OFFICE.ink },
+  TRAVEL: { label: "Travel", color: DAY_STATUS_COLORS.TRAVEL.fill, ink: DAY_STATUS_COLORS.TRAVEL.ink },
+  VACATION: { label: "Vacation", color: DAY_STATUS_COLORS.VACATION.fill, ink: DAY_STATUS_COLORS.VACATION.ink },
+  WEEKEND_HOLIDAY: { label: "Weekend/Holiday", color: DAY_STATUS_COLORS.WEEKEND_HOLIDAY.fill, ink: DAY_STATUS_COLORS.WEEKEND_HOLIDAY.ink },
+  PTO: { label: "PTO", color: DAY_STATUS_COLORS.PTO.fill, ink: DAY_STATUS_COLORS.PTO.ink },
+  CHOICE_DAY: { label: "Choice Day", color: DAY_STATUS_COLORS.CHOICE_DAY.fill, ink: DAY_STATUS_COLORS.CHOICE_DAY.ink },
 };
 
 const STATUS_KEYS: StatusKey[] = [
@@ -334,8 +336,10 @@ export default function CalendarPage() {
   // (home-users group — see lib/household.ts). Non-household people —
   // kids, extended family, pets, etc. — stay available for task and
   // event assignment but don't get their own row on the calendar.
+  // Sorted by name: the list comes back in no particular order, and the
+  // legend and stripes shouldn't reshuffle on every load.
   const householdPeople = useMemo(
-    () => householdMembers(people),
+    () => householdMembers(people).sort((a, b) => a.name.localeCompare(b.name)),
     [people]
   );
 
@@ -375,11 +379,12 @@ export default function CalendarPage() {
   const eventPropGetter = useCallback((event: RbcEvent) => {
     if (event.resource.kind === "trip") {
       const tripType = event.resource.trip.type as TripType;
-      const color = TRIP_TYPE_CONFIG[tripType]?.color ?? "#BCABAE";
+      const sw = TRIP_TYPE_COLORS[tripType] ?? HOUSEHOLD_SWATCH;
       return {
         style: {
-          backgroundColor: color,
-          color: "#1a1a1a",
+          backgroundColor: sw.fill,
+          color: sw.ink,
+          borderLeft: `3px solid ${sw.ink}`,
           border: "none",
           borderRadius: "3px",
           fontWeight: 600,
@@ -391,11 +396,12 @@ export default function CalendarPage() {
     if (event.resource.kind === "leg") {
       // Use the parent trip's color so legs visually belong to their trip
       const tripType = event.resource.trip.type as TripType;
-      const color = TRIP_TYPE_CONFIG[tripType]?.color ?? "#60A5FA";
+      const sw = TRIP_TYPE_COLORS[tripType] ?? TRIP_TYPE_COLORS.FLYING;
       return {
         style: {
-          backgroundColor: color,
-          color: "#1a1a1a",
+          backgroundColor: sw.fill,
+          color: sw.ink,
+          borderLeft: `3px solid ${sw.ink}`,
           border: "none",
           borderRadius: "3px",
           fontWeight: 600,
@@ -404,60 +410,34 @@ export default function CalendarPage() {
         },
       };
     }
-    // Imported events (from an external calendar feed) get their
-    // feed's colour instead of person colouring — nobody here is
-    // "assigned" to a shared iCloud event, so the per-person
-    // gradient wouldn't mean anything useful.
+    // Everyone's events in their person's color (lib/calendar-colors.ts):
+    // a pastel tint, with the color itself as the left edge. Feed events
+    // count as their owners' (eventsFor fills in the feed's owners when an
+    // event has nobody); with nobody, a feed event takes a tint of the
+    // feed's color and a native one the household grey.
     const ev = event.resource.event;
-    if (ev.feedId) {
-      const feed = feeds.find((f) => f.id === ev.feedId);
-      const color = feed?.color ?? "#8B5CF6";
-      return {
-        style: {
-          backgroundColor: color,
-          color: contrastText(color),
-          border: "none",
-          borderRadius: "3px",
-          fontSize: "0.75rem",
-          fontStyle: "italic",
-        },
-      };
-    }
-
-    // Calendar event — color by assigned person(s)
-    const assigned = (ev.assignedPersonIds ?? []).filter(
-      (id): id is string => !!id,
-    );
-    const assignedPeople = assigned
-      .map((id) => people.find((p) => p.id === id))
-      .filter((p): p is Person => !!p);
-    const householdColor = "#6b7280";
-    let background: string;
-    let textColor: string;
-    if (assignedPeople.length === 0 || assignedPeople.length === people.length) {
-      // Household (nobody assigned, or everyone assigned)
-      background = householdColor;
-      textColor = "#fff";
-    } else if (assignedPeople.length === 1) {
-      const c = assignedPeople[0].color ?? householdColor;
-      background = c;
-      textColor = contrastText(c);
-    } else {
-      // Multiple (but not all) — gradient across their colors
-      const colors = assignedPeople.map((p) => p.color ?? householdColor);
-      background = `linear-gradient(90deg, ${colors.join(", ")})`;
-      textColor = contrastText(colors[0]);
-    }
+    const assigned = (ev.assignedPersonIds ?? []).filter((id): id is string => !!id);
+    const household = householdPeople.length > 0 && householdPeople.every((p) => assigned.includes(p.id));
+    const owners = household
+      ? []
+      : assigned.map((id) => people.find((p) => p.id === id)).filter((p): p is Person => !!p);
+    const feed = ev.feedId ? feeds.find((f) => f.id === ev.feedId) : undefined;
+    const look = owners.length
+      ? personEventStyle(owners.map((p) => p.color))
+      : feed?.color
+        ? { background: tint(feed.color), borderLeft: `3px solid ${solid(feed.color)}`, color: "#1F2937" }
+        : personEventStyle([]);
     return {
       style: {
-        background,
-        color: textColor,
+        ...look,
         border: "none",
+        borderLeft: look.borderLeft,
         borderRadius: "3px",
         fontSize: "0.75rem",
+        ...(ev.feedId ? { fontStyle: "italic" as const } : {}),
       },
     };
-  }, [people, feeds]);
+  }, [people, householdPeople, feeds]);
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
@@ -622,15 +602,22 @@ export default function CalendarPage() {
                 <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-default-500">
                   {householdPeople.map((p) => (
                     <div key={p.id} className="flex items-center gap-1">
-                      <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: p.color ?? "#999" }} />
+                      <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: solid(p.color) }} />
                       <span>{p.name}</span>
                     </div>
                   ))}
                   <div className="h-4 w-px bg-default-200 mx-1" />
-                  {Object.entries(STATUS_CONFIG).map(([, { label, color }]) => (
+                  {Object.entries(STATUS_CONFIG).map(([, { label, color, ink }]) => (
                     <div key={label} className="flex items-center gap-1">
-                      <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: color }} />
+                      <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: color, boxShadow: `inset 0 0 0 1px ${ink}55` }} />
                       <span>{label}</span>
+                    </div>
+                  ))}
+                  <div className="h-4 w-px bg-default-200 mx-1" />
+                  {Object.entries(TRIP_TYPE_COLORS).map(([type, sw]) => (
+                    <div key={type} className="flex items-center gap-1">
+                      <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: sw.fill, boxShadow: `inset 3px 0 0 ${sw.ink}` }} />
+                      <span>{TRIP_TYPE_CONFIG[type as TripType]?.label ?? type} trip</span>
                     </div>
                   ))}
                 </div>
@@ -641,15 +628,22 @@ export default function CalendarPage() {
             <div className="hidden sm:flex flex-wrap items-center gap-4 mb-3 text-xs text-default-500">
               {householdPeople.map((p) => (
                 <div key={p.id} className="flex items-center gap-1.5">
-                  <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: p.color ?? "#999" }} />
+                  <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: solid(p.color) }} />
                   <span>{p.name}</span>
                 </div>
               ))}
               <div className="h-4 w-px bg-default-200 mx-1" />
-              {Object.entries(STATUS_CONFIG).map(([, { label, color }]) => (
+              {Object.entries(STATUS_CONFIG).map(([, { label, color, ink }]) => (
                 <div key={label} className="flex items-center gap-1.5">
-                  <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: color }} />
+                  <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: color, boxShadow: `inset 0 0 0 1px ${ink}55` }} />
                   <span>{label}</span>
+                </div>
+              ))}
+              <div className="h-4 w-px bg-default-200 mx-1" />
+              {Object.entries(TRIP_TYPE_COLORS).map(([type, sw]) => (
+                <div key={type} className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm" style={{ backgroundColor: sw.fill, boxShadow: `inset 3px 0 0 ${sw.ink}` }} />
+                  <span>{TRIP_TYPE_CONFIG[type as TripType]?.label ?? type} trip</span>
                 </div>
               ))}
             </div>
@@ -850,7 +844,7 @@ export default function CalendarPage() {
                               variant={current === key ? "solid" : "flat"}
                               style={
                                 current === key
-                                  ? { backgroundColor: STATUS_CONFIG[key].color, color: "#fff" }
+                                  ? { backgroundColor: STATUS_CONFIG[key].color, color: STATUS_CONFIG[key].ink }
                                   : {}
                               }
                               onPress={() => setDayStatus(person.id, key)}

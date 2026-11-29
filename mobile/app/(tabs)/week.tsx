@@ -18,6 +18,7 @@ import { EventFormModal } from "../../components/EventFormModal";
 import { TaskFormModal } from "../../components/TaskFormModal";
 import { Markdown } from "../../components/Markdown";
 import type { OpName } from "../../../lib/ops/registry";
+import { DAY_STATUS_COLORS } from "../../../lib/calendar-colors";
 
 type Plan = Extract<OpCallResult<"get_week_plan">, { result: unknown }>["result"];
 type WeekEvent = Plan["events"][number];
@@ -32,15 +33,8 @@ const STATUS_LABELS: Record<string, string> = {
   CHOICE_DAY: "Choice day",
   WEEKEND_HOLIDAY: "Holiday",
 };
-const STATUS_COLORS: Record<string, string> = {
-  WORKING_OFFICE: "#2a5a45",
-  WORKING_HOME: "#3b6ea5",
-  PTO: "#b7791f",
-  TRAVEL: "#7b4fa0",
-  VACATION: "#c05621",
-  CHOICE_DAY: "#5a6b7b",
-  WEEKEND_HOLIDAY: "#8a8a8a",
-};
+// Text / outline shade of each status's calendar color, shared with the web.
+const STATUS_COLORS: Record<string, string> = Object.fromEntries(Object.entries(DAY_STATUS_COLORS).map(([k, sw]) => [k, sw.ink]));
 const PET_LABELS: Record<string, string> = { DAYCARE: "Daycare", BOARDING: "Boarding", SITTER: "Sitter", WITH_US: "With us" };
 
 function addDays(iso: string, n: number): string {

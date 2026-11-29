@@ -28,6 +28,7 @@ import { callOp, type OpCallResult } from "@/lib/ops-client";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import { DAY_STATUS_LABELS, DAY_STATUSES, PET_DAY_LABELS, PET_DAY_STATUSES, mondayOf, type DayStatus, type PetDayStatus } from "@/lib/week-plan";
 import { listAllPages } from "@/lib/list-all";
+import { DAY_STATUS_COLORS } from "@/lib/calendar-colors";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -48,15 +49,10 @@ const ATTENTION_LABELS: Record<string, string> = {
   "trip-prep": "Trip prep",
 };
 
-const STATUS_COLORS: Record<DayStatus, string> = {
-  WORKING_OFFICE: "#2a5a45",
-  WORKING_HOME: "#3b6ea5",
-  PTO: "#b7791f",
-  TRAVEL: "#7b4fa0",
-  VACATION: "#c05621",
-  CHOICE_DAY: "#5a6b7b",
-  WEEKEND_HOLIDAY: "#8a8a8a",
-};
+// Text / outline shade of each status's calendar color (lib/calendar-colors.ts).
+const STATUS_COLORS: Record<DayStatus, string> = Object.fromEntries(
+  Object.entries(DAY_STATUS_COLORS).map(([k, sw]) => [k, sw.ink]),
+) as Record<DayStatus, string>;
 
 function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T12:00:00Z`);
