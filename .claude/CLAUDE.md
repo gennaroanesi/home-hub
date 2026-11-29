@@ -40,7 +40,7 @@ Home management app for a two-person household.
 - Amplify's model client can't run secondary-index queries on our lowercase model names; use raw GraphQL (`txIndexQuery` in `lib/finance/data.ts`)
 
 ## Web layout
-- Page widths (the outer `max-w-* mx-auto` container): `max-w-7xl` for dashboards and dense data (finance, calendar, week, photos, notes, shopping), `max-w-6xl` for card lists, `max-w-3xl` or less only for chat and settings-style forms. A list of independent cards goes `grid grid-cols-1 lg:grid-cols-2 gap-2 items-start`; cards of very different heights (notes, shopping lists) use `columns-1 lg:columns-2 2xl:columns-3` with `break-inside-avoid`. An empty-state message inside such a grid spans it (`lg:col-span-2`). The sidebar appears at `md`, so an iPad in portrait gets the desktop layout
+- Page widths (the outer `max-w-* mx-auto` container): `max-w-7xl` for dashboards and dense data (finance, calendar, week, photos, shopping), `max-w-6xl` for card lists, `max-w-5xl` one per row for long documents (notes, edited in place), `max-w-3xl` or less only for chat and settings-style forms. A list of independent cards goes `grid grid-cols-1 lg:grid-cols-2 gap-2 items-start`; cards of very different heights (shopping lists) use `columns-1 lg:columns-2 2xl:columns-3` with `break-inside-avoid`. An empty-state message inside such a grid spans it (`lg:col-span-2`). The sidebar appears at `md`, so an iPad in portrait gets the desktop layout
 
 ## Dev
 - `npx ampx sandbox --profile amplify-dev` to run backend locally

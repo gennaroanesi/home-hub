@@ -16,7 +16,6 @@ import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
-import { useDisclosure } from "@heroui/modal";
 import {
   FaArrowLeft,
   FaPen,
@@ -27,7 +26,7 @@ import {
 } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
-import { NoteModal, type NoteParentType } from "@/components/note-modal";
+import { NoteEditor, type NoteParentType } from "@/components/note-editor";
 import type { Schema } from "@/amplify/data/resource";
 import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
@@ -87,8 +86,8 @@ export default function NotesPage() {
   const [search, setSearch] = useState("");
   const [people, setPeople] = useState<Person[]>([]);
   const [personFilter, setPersonFilter] = useState<string>("all");
-  const [editing, setEditing] = useState<Note | null>(null);
-  const modal = useDisclosure();
+  // The note being edited in place ("new" = the blank one at the top).
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -164,18 +163,18 @@ export default function NotesPage() {
   }
 
   function openEdit(n: Note) {
-    setEditing(n);
-    modal.onOpen();
+    setEditingId(n.id);
   }
 
   function openCreate() {
-    setEditing(null);
-    modal.onOpen();
+    setEditingId("new");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   return (
     <DefaultLayout>
-      <div className="max-w-7xl mx-auto px-4 py-6">
+      {/* One note per row: notes are often long (tables, lists), so they get the width. */}
+      <div className="max-w-5xl mx-auto px-4 py-6">
         <div className="flex items-center justify-between mb-4 gap-2">
           <div className="flex items-center gap-3">
             <Button size="sm" isIconOnly variant="light" onPress={() => router.push("/")}>
@@ -265,12 +264,42 @@ export default function NotesPage() {
           </Card>
         )}
 
-        {/* Masonry: notes vary a lot in height, so columns pack better than a grid. */}
-        <div className="columns-1 lg:columns-2 2xl:columns-3 gap-3">
+        <div className="flex flex-col gap-3">
+          {editingId === "new" && (
+            <Card>
+              <CardBody className="p-4">
+                <NoteEditor
+                  autoFocus
+                  onCancel={() => setEditingId(null)}
+                  onSaved={() => {
+                    setEditingId(null);
+                    void loadAll();
+                  }}
+                />
+              </CardBody>
+            </Card>
+          )}
           {filtered.map((n) => {
+            if (editingId === n.id) {
+              return (
+                <Card key={n.id} className="ring-2 ring-primary/40">
+                  <CardBody className="p-4">
+                    <NoteEditor
+                      editing={n}
+                      height={Math.min(720, Math.max(320, (n.content?.split("\n").length ?? 10) * 22))}
+                      onCancel={() => setEditingId(null)}
+                      onSaved={() => {
+                        setEditingId(null);
+                        void loadAll();
+                      }}
+                    />
+                  </CardBody>
+                </Card>
+              );
+            }
             const ptype = n.parentType as NoteParentType | null;
             return (
-              <Card key={n.id} className="mb-3 break-inside-avoid">
+              <Card key={n.id}>
                 <CardHeader className="flex items-start justify-between px-4 pt-3 pb-1 gap-2">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -326,7 +355,8 @@ export default function NotesPage() {
                   </div>
                 </CardHeader>
                 <CardBody className="px-4 pt-0 pb-3">
-                  <div data-color-mode="light" className="text-sm">
+                  {/* Double-click the text to edit it there (links still open on a single click). */}
+                  <div data-color-mode="light" className="text-sm" onDoubleClick={() => openEdit(n)}>
                     <Markdown source={n.content ?? ""} />
                   </div>
                 </CardBody>
@@ -335,12 +365,6 @@ export default function NotesPage() {
           })}
         </div>
 
-        <NoteModal
-          isOpen={modal.isOpen}
-          onOpenChange={modal.onOpenChange}
-          editing={editing}
-          onSaved={() => loadAll()}
-        />
       </div>
     </DefaultLayout>
   );
