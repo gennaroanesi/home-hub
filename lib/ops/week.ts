@@ -153,7 +153,8 @@ export async function loadWeekPlan(client: any, weekStartInput?: string): Promis
   const plan = buildWeekPlan({
     weekStart,
     timeZone,
-    people: people.map((p) => ({ id: p.id, name: p.name })).sort((a, b) => a.name.localeCompare(b.name)),
+    // Office / home is for the members with a login (the adults), not a kid.
+    people: people.map((p) => ({ id: p.id, name: p.name, tracksWork: !!p.cognitoUsername })).sort((a, b) => a.name.localeCompare(b.name)),
     pets: pets.map((p) => ({ id: p.id, name: p.name })),
     events,
     days,
@@ -281,6 +282,7 @@ export const getWeekPlan = defineOp({
       z.object({
         id: z.string(),
         name: z.string(),
+        tracksWork: z.boolean().describe("false: no office / home status (a kid)"),
         days: z.array(
           z.object({
             date: z.string(),

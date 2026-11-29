@@ -150,11 +150,14 @@ export default function WeekPlanner() {
     ]);
   }
 
+  const adultsOf = (pl: NonNullable<typeof plan>) => pl.people.filter((x) => x.tracksWork !== false).map((x) => x.id);
+
   function pickPeople(e: WeekEvent) {
     if (!plan) return;
     Alert.alert(e.title, "Who is it for?", [
       ...plan.people.map((p) => ({ text: p.name, onPress: () => write("assign_event_people", { eventId: e.id, personIds: [p.id] }) })),
-      { text: "Both", onPress: () => write("assign_event_people", { eventId: e.id, personIds: plan.people.map((p) => p.id) }) },
+      // "Both" = the members with a login (the adults), not a kid too.
+      ...(adultsOf(plan).length > 1 ? [{ text: "Both", onPress: () => write("assign_event_people", { eventId: e.id, personIds: adultsOf(plan) }) }] : []),
       { text: "Household", onPress: () => write("assign_event_people", { eventId: e.id, personIds: [] }) },
       { text: "Cancel", style: "cancel" as const },
     ]);
@@ -316,16 +319,19 @@ export default function WeekPlanner() {
                     <Text style={styles.personName}>{p.name}</Text>
                     {/* Appointments first: they decide office vs home. */}
                     {mine.map(eventRow)}
-                    <View style={styles.personRow}>
-                      <Text style={[styles.hint, day.status === "WORKING_OFFICE" && styles.hintWarn]} numberOfLines={2}>
-                        {hintFor(mine, date, day.status)}
-                      </Text>
-                      <Pressable onPress={() => pickStatus(p.id, p.name, date)} style={[styles.status, { borderColor: color }]}>
-                        <Text style={[styles.statusText, { color }]}>
-                          {day.status ? `${STATUS_LABELS[day.status]}${day.source === "trip" ? ` (${day.tripName})` : ""}` : "Set…"}
+                    {/* No office / home for a kid. */}
+                    {p.tracksWork !== false && (
+                      <View style={styles.personRow}>
+                        <Text style={[styles.hint, day.status === "WORKING_OFFICE" && styles.hintWarn]} numberOfLines={2}>
+                          {hintFor(mine, date, day.status)}
                         </Text>
-                      </Pressable>
-                    </View>
+                        <Pressable onPress={() => pickStatus(p.id, p.name, date)} style={[styles.status, { borderColor: color }]}>
+                          <Text style={[styles.statusText, { color }]}>
+                            {day.status ? `${STATUS_LABELS[day.status]}${day.source === "trip" ? ` (${day.tripName})` : ""}` : "Set…"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </View>
                 );
               })}

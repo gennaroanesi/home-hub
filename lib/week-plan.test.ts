@@ -120,3 +120,23 @@ describe("the Sunday nudge", () => {
     );
   });
 });
+
+describe("kids on the week plan", () => {
+  it("doesn't ask for office or home for a member who doesn't work (no login)", () => {
+    const plan = buildWeekPlan({
+      weekStart: "2026-11-16",
+      timeZone: "America/Chicago",
+      people: [
+        { id: "g", name: "Gennaro" },
+        { id: "n", name: "Nicky", tracksWork: false },
+      ],
+      events: [],
+      days: [],
+    });
+    expect(plan.people.map((p) => [p.name, p.tracksWork])).toEqual([
+      ["Gennaro", true],
+      ["Nicky", false],
+    ]);
+    expect(plan.attention.filter((a) => a.kind === "no-status").map((a) => a.personId)).toEqual(["g"]);
+  });
+});

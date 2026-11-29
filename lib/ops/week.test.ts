@@ -78,8 +78,8 @@ function setup(seed: Record<string, any[]> = {}) {
 }
 
 const people = [
-  { id: "gen", name: "Gennaro", groups: ["home-users"] },
-  { id: "cris", name: "Cris", groups: ["home-users"] },
+  { id: "gen", name: "Gennaro", groups: ["home-users"], cognitoUsername: "gen" },
+  { id: "cris", name: "Cris", groups: ["home-users"], cognitoUsername: "cris" },
   { id: "guest", name: "Paulo", groups: [] }, // not household
 ];
 

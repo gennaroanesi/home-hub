@@ -15,7 +15,7 @@ import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Chip } from "@heroui/chip";
 import { Spinner, addToast } from "@heroui/react";
-import { FaCheck, FaChevronLeft, FaChevronRight, FaExclamationTriangle, FaPaw, FaPen, FaPlus, FaSyncAlt } from "react-icons/fa";
+import { FaTimes, FaCheck, FaChevronLeft, FaChevronRight, FaExclamationTriangle, FaPaw, FaPen, FaPlus, FaSyncAlt } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
 import { WeekSectionCards } from "@/components/week/week-sections";
@@ -75,6 +75,13 @@ export default function WeekPage() {
   const [looks, setLooks] = useState<PersonLook[]>([]);
   const [loading, setLoading] = useState(false);
   const [assigning, setAssigning] = useState<string | null>(null);
+  // Esc closes an open "who's it for" row.
+  useEffect(() => {
+    if (!assigning) return;
+    const onKey = (ev: KeyboardEvent) => ev.key === "Escape" && setAssigning(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [assigning]);
   const [notes, setNotes] = useState("");
   const [me, setMe] = useState<string | null>(null);
   const [personRows, setPersonRows] = useState<PersonRow[]>([]);
@@ -203,6 +210,10 @@ export default function WeekPage() {
     ...plan.sections.travel.trips.filter((t) => t.startDate === d).map((t) => `✈️ ${t.name}`),
   ];
 
+  // "Both" = the members with a login (the adults), not a kid too.
+  const adults = plan.people.filter((p) => p.tracksWork).map((p) => p.id);
+  const isBoth = (ids: string[]) => adults.length > 1 && ids.length === adults.length && adults.every((id) => ids.includes(id));
+
   const eventPill = (e: WeekEvent, showPeople = false) => (
     <div key={e.key} className="flex flex-col gap-1">
       <button
@@ -222,10 +233,12 @@ export default function WeekPage() {
               {p.name}
             </Button>
           ))}
-          <Button size="sm" variant={e.personIds.length === plan.people.length ? "solid" : "flat"} className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, plan.people.map((p) => p.id))}>
-            Both
-          </Button>
-          <Button size="sm" variant="light" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, [])}>
+          {adults.length > 1 && (
+            <Button size="sm" variant={isBoth(e.personIds) ? "solid" : "flat"} className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, adults)}>
+              Both
+            </Button>
+          )}
+          <Button size="sm" variant="light" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, [])} title="Everyone's: stops asking">
             Household
           </Button>
           <Button
@@ -239,6 +252,9 @@ export default function WeekPage() {
             }}
           >
             {e.fromFeed ? "Details" : "Edit"}
+          </Button>
+          <Button size="sm" isIconOnly variant="light" className="h-6 w-6 min-w-0 text-default-500" aria-label="Close" title="Close (Esc)" onPress={() => setAssigning(null)}>
+            <FaTimes className="text-[10px]" />
           </Button>
         </div>
       )}
@@ -402,10 +418,12 @@ export default function WeekPage() {
                             {p.name}
                           </Button>
                         ))}
-                        <Button size="sm" variant="flat" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, plan.people.map((p) => p.id))}>
-                          Both
-                        </Button>
-                        <Button size="sm" variant="light" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, [])}>
+                        {adults.length > 1 && (
+                          <Button size="sm" variant="flat" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, adults)}>
+                            Both
+                          </Button>
+                        )}
+                        <Button size="sm" variant="flat" className="h-6 min-w-0 px-2 text-xs" onPress={() => assign(e, [])} title="Everyone's: stops asking">
                           Household
                         </Button>
                       </span>
@@ -450,8 +468,9 @@ export default function WeekPage() {
                   ))}
                   {p.days.map((day) => (
                     <div key={`s-${day.date}`} className={`flex flex-col gap-1 pb-2 min-w-0 ${weekendBg(day.date)}`}>
-                      {statusSelect(p.id, day)}
-                      {dayHint(p.id, day)}
+                      {/* No office / home for a kid. */}
+                      {p.tracksWork && statusSelect(p.id, day)}
+                      {p.tracksWork && dayHint(p.id, day)}
                     </div>
                   ))}
                 </React.Fragment>
@@ -507,10 +526,12 @@ export default function WeekPage() {
                         {mine.map((e) => eventPill(e))}
                         {addHere(d, [p.id])}
                       </div>
-                      <div className="pl-2">
-                        {statusSelect(p.id, day)}
-                        {dayHint(p.id, day)}
-                      </div>
+                      {p.tracksWork && (
+                        <div className="pl-2">
+                          {statusSelect(p.id, day)}
+                          {dayHint(p.id, day)}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

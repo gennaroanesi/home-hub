@@ -38,7 +38,11 @@ export const PET_DAY_LABELS: Record<PetDayStatus, string> = {
 
 // ── Input rows (loose: they come straight from the data client) ─────────────
 
-export type PersonRow = { id: string; name: string };
+/**
+ * A household member. `tracksWork` false (a kid, no login): no office / home
+ * status to set, so no picker and no "not set" nudge. Default true.
+ */
+export type PersonRow = { id: string; name: string; tracksWork?: boolean };
 export type PetRow = { id: string; name: string };
 export type EventRow = {
   id: string;
@@ -102,7 +106,7 @@ export type WeekPlan = {
   weekEnd: string;
   dates: string[];
   timeZone: string;
-  people: Array<PersonRow & { days: PersonDay[] }>;
+  people: Array<PersonRow & { tracksWork: boolean; days: PersonDay[] }>;
   pets: Array<PetRow & { days: PetDay[] }>;
   events: WeekEvent[];
   attention: Attention[];
@@ -253,6 +257,7 @@ export function buildWeekPlan(input: {
   const people = input.people.map((p) => ({
     id: p.id,
     name: p.name,
+    tracksWork: p.tracksWork !== false,
     days: dates.map((date): PersonDay => {
       const row = input.days.find((d) => d.personId === p.id && d.date === date);
       const status = row && (DAY_STATUSES as readonly string[]).includes(row.status ?? "") ? (row.status as DayStatus) : null;
@@ -288,6 +293,7 @@ export function buildWeekPlan(input: {
 
   // Weekdays with no status (office / home / PTO…) for someone.
   for (const p of people) {
+    if (!p.tracksWork) continue; // a kid: no office or home
     const missing = p.days.filter((d) => isWeekday(d.date) && !d.status).map((d) => d.date);
     if (missing.length) {
       attention.push({ kind: "no-status", personId: p.id, dates: missing, detail: `${p.name}: office or home not set for ${missing.map(fmtDay).join(", ")}` });
