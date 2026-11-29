@@ -1,3 +1,6 @@
+// The Calendar feeds page's "Make two-way (iCloud)" does the same from the
+// browser; this is the command-line way.
+//
 // Sets up the two-way family calendar (lib/calendar-sync.ts): checks an
 // Apple ID + app-specific password against iCloud CalDAV, lists the
 // calendars it can see, stores the pair in Secrets Manager
@@ -17,7 +20,8 @@
 
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { CreateSecretCommand, GetSecretValueCommand, PutSecretValueCommand, ResourceNotFoundException, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
+import { GetSecretValueCommand, ResourceNotFoundException, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
+import { writeCaldavCreds } from "../lib/caldav-secret";
 import { CALDAV_SECRET_NAME, listCalendars, type CaldavCreds } from "../lib/caldav";
 
 const argv = process.argv.slice(2);
@@ -60,15 +64,8 @@ async function storedCreds(): Promise<CaldavCreds | null> {
   }
 }
 
-async function storeCreds(c: CaldavCreds) {
-  const SecretString = JSON.stringify(c);
-  try {
-    await sm.send(new PutSecretValueCommand({ SecretId: CALDAV_SECRET_NAME, SecretString }));
-  } catch (err) {
-    if (!(err instanceof ResourceNotFoundException)) throw err;
-    await sm.send(new CreateSecretCommand({ Name: CALDAV_SECRET_NAME, SecretString, Description: "Home Hub: iCloud CalDAV (Apple ID + app-specific password) for the two-way family calendar" }));
-  }
-}
+// Same writer as the Calendar feeds page's "Make two-way (iCloud)" form.
+const storeCreds = (c: CaldavCreds) => writeCaldavCreds(c, CALDAV_SECRET_NAME);
 
 async function main() {
   const appleId = flag("apple-id");

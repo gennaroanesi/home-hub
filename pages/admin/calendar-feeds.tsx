@@ -23,6 +23,7 @@ import { addToast } from "@heroui/react";
 import { FaArrowLeft, FaPlus, FaTrash, FaPen, FaSyncAlt, FaCalendarAlt } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
+import { ICloudConnectModal } from "@/components/icloud-connect-modal";
 import { listAllPages } from "@/lib/list-all";
 import { householdMembers } from "@/lib/household";
 import { FEED_USES, FEED_USE_LABELS, feedOwnerMode, isTwoWayFeed, type FeedUse } from "@/lib/calendar-feeds";
@@ -181,6 +182,15 @@ export default function CalendarFeedsPage() {
   }
 
   const [syncing, setSyncing] = useState(false);
+  const [connecting, setConnecting] = useState<Feed | null>(null);
+
+  /** Back to read-only: the app stops writing to the iCloud calendar. */
+  async function disconnectICloud(feed: Feed) {
+    if (!confirm(`Make ${feed.name} read-only again? The app stops writing its edits to iCloud; events already there stay.`)) return;
+    const { errors } = await client.models.homeCalendarFeed.update({ id: feed.id, caldavUrl: null, writeNewEvents: false });
+    if (errors?.length) addToast({ title: "Couldn't disconnect", description: errors[0].message, color: "danger" });
+    await loadFeeds();
+  }
 
   async function handleSyncNow() {
     setSyncing(true);
@@ -257,8 +267,8 @@ export default function CalendarFeedsPage() {
               </h1>
               <p className="text-xs text-default-500">
                 External calendars, synced every 15 minutes. ICS / webcal subscriptions are
-                read-only; a two-way calendar (iCloud, linked with
-                scripts/setup-icloud-caldav.ts) also gets the app&apos;s edits.
+                read-only; &quot;Make two-way&quot; links one to an iCloud calendar so it also
+                gets the app&apos;s edits.
               </p>
             </div>
           </div>
@@ -352,6 +362,16 @@ export default function CalendarFeedsPage() {
                         </button>
                       </p>
                     )}
+                    <p className="text-xs mt-1 flex items-center gap-3">
+                      <button type="button" className="text-primary underline" onClick={() => setConnecting(feed)}>
+                        {isTwoWayFeed(feed) ? "Change iCloud link" : "Make two-way (iCloud)"}
+                      </button>
+                      {isTwoWayFeed(feed) && (
+                        <button type="button" className="text-default-500 underline" onClick={() => disconnectICloud(feed)}>
+                          Disconnect
+                        </button>
+                      )}
+                    </p>
                     <p className="text-xs text-default-400 mt-0.5 truncate font-mono">
                       {feed.url}
                     </p>
@@ -457,6 +477,7 @@ export default function CalendarFeedsPage() {
           </ModalContent>
         </Modal>
       </div>
+      <ICloudConnectModal feed={connecting} feeds={feeds} onClose={() => setConnecting(null)} onDone={() => void loadFeeds()} />
     </DefaultLayout>
   );
 }

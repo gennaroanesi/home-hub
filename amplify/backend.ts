@@ -1153,6 +1153,13 @@ if (computeRoleName) {
           actions: ["secretsmanager:GetSecretValue"],
           resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/api-clients-*"],
         }),
+        // The iCloud login for two-way calendars, saved from the Calendar
+        // feeds page (pages/api/calendar/icloud.ts, lib/caldav-secret.ts).
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:CreateSecret"],
+          resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/icloud-caldav-*"],
+        }),
       ],
     })
   );
