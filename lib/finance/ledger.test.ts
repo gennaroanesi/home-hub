@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOUSEHOLD, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger } from "./ledger";
+import { HOUSEHOLD, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger, outlookAccounts } from "./ledger";
 import type { BudgetLine } from "./budget";
 import { CARD_PAYMENT_CATEGORY, TRANSFER_CATEGORY } from "./categories";
 
@@ -217,5 +217,22 @@ describe("financePeople", () => {
 
   it("doesn't give an opted-in kid a personal ledger", () => {
     expect(ids(ledgerPeople(folks))).toEqual([G, C]);
+  });
+});
+
+describe("outlookAccounts", () => {
+  const accounts = [
+    { id: "joint", type: "CHECKING", ownerPersonIds: ["g", "c"] },
+    { id: "g-check", type: "CHECKING", ownerPersonIds: ["g"] },
+    { id: "c-save", type: "SAVINGS", ownerPersonIds: ["c"] },
+    { id: "card", type: "CREDIT_CARD", ownerPersonIds: [] },
+    { id: "closed", type: "CHECKING", ownerPersonIds: [], active: false },
+  ];
+  it("household sees every cash account (a paycheck into a personal checking is still upcoming)", () => {
+    expect(outlookAccounts(accounts, "household").map((a) => a.id)).toEqual(["joint", "g-check", "c-save"]);
+    expect(outlookAccounts(accounts, "all").map((a) => a.id)).toEqual(["joint", "g-check", "c-save"]);
+  });
+  it("a person sees their own", () => {
+    expect(outlookAccounts(accounts, "g").map((a) => a.id)).toEqual(["g-check"]);
   });
 });

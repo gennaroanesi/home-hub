@@ -299,3 +299,18 @@ export function allLedgersBudget(
     toHousehold: null,
   };
 }
+
+const OUTLOOK_TYPES = new Set(["CHECKING", "SAVINGS", "CASH"]);
+
+/**
+ * The cash accounts whose scheduled money movement the overview's "Next 14
+ * days" / balance outlook shows. The household (and everyone) view covers
+ * every active cash account: a paycheck landing in a personal checking, or
+ * a bill paid from one, is still the household's money moving. A person's
+ * view covers only their own accounts.
+ */
+export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(accounts: T[], ledger: string): T[] {
+  return accounts.filter(
+    (a) => a.active !== false && OUTLOOK_TYPES.has(a.type ?? "") && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
+  );
+}

@@ -23,7 +23,7 @@ import { BudgetBar, EmptyState, Money, PersonChip, ago } from "@/components/fina
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { groupAccountsByType, householdAccounts } from "@/lib/finance/accounts";
 import { type HouseholdBudgetView } from "@/lib/finance/budget";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger } from "@/lib/finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger, outlookAccounts } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { effectiveCategory, UNCATEGORIZED } from "@/lib/finance/categories";
 import { addDays, fmtCurrency, fmtDate, monthRange, todayIso } from "@/lib/finance/dates";
@@ -35,7 +35,6 @@ import { listAllPages } from "@/lib/list-all";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const CASH_TYPES = new Set(["CHECKING", "SAVINGS", "CASH"]);
 
 type AccountOutlook = {
   account: any;
@@ -111,15 +110,14 @@ export default function FinanceOverviewPage() {
 
   const outlooks: AccountOutlook[] = useMemo(() => {
     const horizon = addDays(today, 14);
-    return activeAccounts
-      .filter((a) => CASH_TYPES.has(a.type ?? ""))
+    return outlookAccounts(refs.accounts, ledger)
       .map((account) => {
         const events = upcomingEvents(account.id, schedules, today, horizon);
         const points = projectBalance(account.currentBalance ?? 0, events);
         const low = lowestPoint(points);
         return { account, events, points, low, belowBuffer: !!low && account.minBalance != null && low.balance < account.minBalance };
       });
-  }, [activeAccounts, schedules, today]);
+  }, [refs.accounts, ledger, schedules, today]);
 
   const upcoming = useMemo(
     () =>

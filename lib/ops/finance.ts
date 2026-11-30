@@ -27,7 +27,7 @@ import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
 import { defaultCadences, periodContaining, periodFromParam, periodRange, periodToParam } from "../finance/periods";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger } from "../finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts } from "../finance/ledger";
 import { CSV_FORMATS, newCsvRows, parseBankCsv } from "../finance/csv-import";
 import { importHash } from "../finance/sync-engine";
 import { findRefundPurchase, mayBeRefund, refundFields, refundNote } from "../finance/refunds";
@@ -206,12 +206,13 @@ export const getFinanceSummary = defineOp({
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, window, today)
         : ledgerBudget(ledger, lines, txs, schedules, accounts, window, today);
 
-    // Next 14 days of scheduled money movement on cash accounts.
+    // Next 14 days of scheduled money movement on cash accounts (outlookAccounts:
+    // every cash account for the household, a person's own for theirs).
     const horizon = addDays(today, 14);
     const upcoming: Array<{ date: string; description: string; amount: number; account: string }> = [];
     let lowPoint: { account: string; date: string; balance: number; belowBuffer: boolean } | null = null;
     const lowByAccount = new Map<string, { date: string; balance: number }>();
-    for (const a of active.filter((x) => x.type === "CHECKING" || x.type === "SAVINGS" || x.type === "CASH")) {
+    for (const a of outlookAccounts(accounts, ledger)) {
       const events = upcomingEvents(a.id, schedules, today, horizon);
       upcoming.push(...events.map((e) => ({ date: e.date, description: e.description, amount: r2(e.amount), account: a.name })));
       const lo = lowestPoint(projectBalance(a.currentBalance ?? 0, events));
