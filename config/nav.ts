@@ -4,6 +4,7 @@
 // own list.
 
 import type { IconType } from "react-icons";
+import { FINANCE_GROUPS } from "./finance-nav";
 import {
   FaCalendarWeek,
   FaHome,
@@ -30,20 +31,6 @@ import {
   FaBoxOpen,
   FaMap,
   FaTshirt,
-  FaWallet,
-  FaExchangeAlt,
-  FaBalanceScale,
-  FaClipboardCheck,
-  FaCalendarCheck,
-  FaWater,
-  FaBullseye,
-  FaLayerGroup,
-  FaUniversity,
-  FaFilter,
-  FaMoneyCheckAlt,
-  FaFileInvoiceDollar,
-  FaLandmark,
-  FaChartLine,
 } from "react-icons/fa";
 
 export interface NavLink {
@@ -54,6 +41,8 @@ export interface NavLink {
   // Active only on this exact path, not its children (/finance would
   // otherwise light up on every finance page).
   exact?: boolean;
+  /** Also active on these routes and their children (a group's other pages). */
+  activeOn?: string[];
 }
 
 export interface NavSection {
@@ -104,23 +93,15 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
+    // One entry per group; each finance page shows its group's pages as tabs (config/finance-nav.ts).
     label: "Finance",
-    items: [
-      { name: "Overview", href: "/finance", icon: FaWallet, exact: true },
-      { name: "Net worth", href: "/finance/net-worth", icon: FaChartLine },
-      { name: "Transactions", href: "/finance/transactions", icon: FaExchangeAlt },
-      { name: "Budget", href: "/finance/budget", icon: FaBalanceScale },
-      { name: "Review", href: "/finance/review", icon: FaClipboardCheck },
-      { name: "Scheduled", href: "/finance/scheduled", icon: FaCalendarCheck },
-      { name: "Cash flow", href: "/finance/cash-flow", icon: FaWater },
-      { name: "Goals", href: "/finance/goals", icon: FaBullseye },
-      { name: "Groups", href: "/finance/groups", icon: FaLayerGroup },
-      { name: "Paychecks", href: "/finance/paychecks", icon: FaMoneyCheckAlt },
-      { name: "Tax outlook", href: "/finance/tax-outlook", icon: FaLandmark },
-      { name: "Invoices", href: "/finance/invoices", icon: FaFileInvoiceDollar },
-      { name: "Accounts", href: "/finance/accounts", icon: FaUniversity },
-      { name: "Rules", href: "/finance/rules", icon: FaFilter },
-    ],
+    items: FINANCE_GROUPS.map((g) => ({
+      name: g.name,
+      href: g.pages[0].href,
+      icon: g.icon,
+      exact: g.key === "overview",
+      activeOn: g.key === "overview" ? [] : [...g.pages.map((p) => p.href), ...(g.also ?? [])],
+    })),
   },
   {
     label: "Files",
@@ -150,7 +131,8 @@ export const ACCOUNT_LINKS: NavLink[] = [
 
 // Active when on the page itself or one of its children (/trips/[id]).
 // "/" only matches exactly, or it'd light up everywhere.
-export function isNavActive(href: string, pathname: string, exact = false): boolean {
+export function isNavActive(href: string, pathname: string, exact = false, activeOn: string[] = []): boolean {
+  if (activeOn.some((h) => pathname === h || pathname.startsWith(`${h}/`))) return true;
   if (href === "/" || exact) return pathname === href;
   return pathname === href || pathname.startsWith(`${href}/`);
 }

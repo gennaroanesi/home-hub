@@ -14,6 +14,7 @@ import { FaArrowLeft } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
 import { ACCOUNT_LINKS, NAV_SECTIONS } from "@/config/nav";
+import { FINANCE_GROUPS } from "@/config/finance-nav";
 import { callOp } from "@/lib/ops-client";
 import type { OpOutput } from "@/lib/ops/registry";
 import { useUrlState } from "@/components/use-url-state";
@@ -34,6 +35,7 @@ const PERIODS = [
 const NAV_PAGES: Array<{ name: string; href: string }> = [
   { name: "Home", href: "/" },
   ...NAV_SECTIONS.flatMap((s) => s.items.map((i) => ({ name: i.name, href: i.href }))),
+  ...FINANCE_GROUPS.flatMap((g) => g.pages.map((p) => ({ name: p.name === "Overview" ? "Finance" : p.name, href: p.href }))),
   ...ACCOUNT_LINKS.map((i) => ({ name: i.name, href: i.href })),
 ].filter((p, i, all) => all.findIndex((q) => q.href === p.href) === i);
 

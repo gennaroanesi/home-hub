@@ -33,6 +33,7 @@ import { listSchedules } from "@/lib/finance/data";
 import { accountTypeLabel } from "@/lib/finance/accounts";
 import { cashForecast, safeToPay, type ForecastRow } from "@/lib/finance/cash-forecast";
 import { CADENCES, CADENCE_LABELS, addDays, fmtCurrency, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
+import { useHideAmounts } from "@/components/finance/hide-amounts";
 import {
   CASH_FLOW_VIEWS,
   CASH_FLOW_VIEW_LABELS,
@@ -221,6 +222,7 @@ export default function CashFlowPage() {
   }, [forecast]);
 
   const multi = accounts.length > 1;
+  const hideAmounts = useHideAmounts();
   // A long horizon reads month by month: past the first two, months start folded.
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   const isOpen = (key: string, i: number) => (days <= 90 || i < 2) !== toggled.has(key);
@@ -342,7 +344,7 @@ export default function CashFlowPage() {
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
                       <XAxis dataKey="date" tickFormatter={(d) => fmtDate(d, days > 90 ? { month: "short" } : undefined)} tick={{ fontSize: 10 }} minTickGap={28} stroke="#a1a1aa" />
-                      <YAxis tickFormatter={(v) => fmtCurrency(v, { cents: false })} tick={{ fontSize: 10 }} width={80} domain={["auto", "auto"]} stroke="#a1a1aa" />
+                      <YAxis tickFormatter={(v) => (hideAmounts ? "•••" : fmtCurrency(v, { cents: false }))} tick={{ fontSize: 10 }} width={80} domain={["auto", "auto"]} stroke="#a1a1aa" />
                       <Tooltip content={<ChartTip />} />
                       {forecast.buffer > 0 && (
                         <ReferenceLine

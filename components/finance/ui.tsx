@@ -7,11 +7,13 @@ import { Chip } from "@heroui/chip";
 import { Progress } from "@heroui/react";
 
 import { fmtCurrency } from "@/lib/finance/dates";
+import { HIDDEN_AMOUNT, useHideAmounts } from "@/components/finance/hide-amounts";
 
-/** A signed amount: green for money in, default for money out. */
+/** A signed amount: green for money in, default for money out. Masked when amounts are hidden (the eye button). */
 export function Money({ value, sign = false, cents = true, className = "" }: { value: number | null | undefined; sign?: boolean; cents?: boolean; className?: string }) {
-  const color = value != null && value > 0 && sign ? "text-success-600" : "";
-  return <span className={`tabular-nums ${color} ${className}`}>{fmtCurrency(value, { sign, cents })}</span>;
+  const hidden = useHideAmounts();
+  const color = value != null && value > 0 && sign && !hidden ? "text-success-600" : "";
+  return <span className={`tabular-nums ${color} ${className}`}>{hidden ? HIDDEN_AMOUNT : fmtCurrency(value, { sign, cents })}</span>;
 }
 
 export type PersonLite = { id: string; name: string; color?: string | null; emoji?: string | null };

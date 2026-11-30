@@ -163,8 +163,17 @@ export function fmtDate(iso: string | null | undefined, opts: Intl.DateTimeForma
   return new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { ...opts, timeZone: "UTC" });
 }
 
+// "Hide amounts" (the web's eye button, components/finance/hide-amounts.tsx)
+// masks every formatted amount. Off unless the web turns it on; the phone
+// and the server never do.
+let maskAmounts = false;
+export function setAmountMask(on: boolean) {
+  maskAmounts = on;
+}
+
 export function fmtCurrency(amount: number | null | undefined, opts: { sign?: boolean; cents?: boolean } = {}): string {
   if (amount == null || !Number.isFinite(amount)) return "—";
+  if (maskAmounts) return "•••••";
   const cents = opts.cents ?? true;
   const s = new Intl.NumberFormat("en-US", {
     style: "currency",

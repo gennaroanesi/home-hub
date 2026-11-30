@@ -68,6 +68,7 @@ import { formatUsd, wishlistSummary, type WishlistSummary } from "@/lib/inventor
 import { babyProfileFor, careUrgency, gestationalAge } from "@/lib/pregnancy";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { MoneyCard } from "@/components/home/money-card";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -381,6 +382,7 @@ export default function HomeDashboard() {
             <ChecklistsCard data={checklists} tripNames={tripNames} />
           </div>
           <div className="flex flex-col gap-4">
+            <MoneyCard />
             {baby && baby.length > 0 && baby.map((b) => (
               <BabyCard key={b.pregnancy.id} data={b} now={now} />
             ))}
