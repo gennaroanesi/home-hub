@@ -280,3 +280,46 @@ describe("RSUs: personal income, then a contribution when sold into the joint ac
     expect(home.incomeViews.find((v) => v.line.seriesId === "gen")!.spent).toBe(6000);
   });
 });
+
+describe("where pay counts", () => {
+  const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+  const accounts = [
+    { id: "joint", type: "CHECKING", ownerPersonIds: ["g", "c"] },
+    { id: "gchk", type: "CHECKING", ownerPersonIds: ["g"] },
+  ];
+  const L = (o: Record<string, unknown>) => ({ id: o.seriesId, name: o.seriesId, kind: "INCOME", period: "MONTHLY", effectiveFrom: "2026-01-01", ...o }) as any;
+  const lines = [
+    L({ seriesId: "salary", personId: "g", ledger: "g", amount: 12000 }),
+    L({ seriesId: "contrib", personId: "g", amount: 10000 }),
+    L({ seriesId: "keep", kind: "SAVINGS", ledger: "g", amount: 1000 }),
+  ];
+  const run = (txs: any[]) => ({
+    mine: ledgerBudget("g", lines, txs, [], accounts, nov, "2026-11-30"),
+    home: ledgerBudget("household", lines, txs, [], accounts, nov, "2026-11-30"),
+  });
+  const spent = (v: any, id: string) => [...v.incomeViews, ...v.savingsViews].find((x: any) => x.line.seriesId === id)?.spent;
+
+  it("pay into my account is my income; a transfer to joint is my contribution and comes off what I keep", () => {
+    const { mine, home } = run([
+      { id: "pay", accountId: "gchk", date: "2026-11-14", amount: 12000, category: "Income", status: "POSTED" },
+      { id: "out", accountId: "gchk", toAccountId: "joint", type: "TRANSFER", date: "2026-11-15", amount: -10000, category: "Transfers", status: "POSTED" },
+      { id: "in", accountId: "joint", toAccountId: "gchk", type: "TRANSFER", date: "2026-11-15", amount: 10000, category: "Transfers", status: "POSTED" },
+    ]);
+    expect(spent(mine, "salary")).toBe(12000);
+    expect(spent(mine, "keep")).toBe(2000);
+    expect(spent(home, "contrib")).toBe(10000);
+  });
+
+  it("pay straight into joint is the household's (my contribution), not my income, and doesn't come off my keep", () => {
+    const { mine, home } = run([{ id: "pay", accountId: "joint", date: "2026-11-14", amount: 10000, category: "Income", personId: "g", status: "POSTED" }]);
+    expect(spent(mine, "salary")).toBe(0);
+    expect(spent(mine, "keep")).toBe(0);
+    expect(spent(home, "contrib")).toBe(10000);
+  });
+
+  it("pay in my account set to count in the household is my contribution, even without naming me", () => {
+    const { mine, home } = run([{ id: "pay", accountId: "gchk", date: "2026-11-14", amount: 10000, category: "Income", ledger: "household", status: "POSTED" }]);
+    expect(spent(mine, "salary")).toBe(0);
+    expect(spent(home, "contrib")).toBe(10000);
+  });
+});

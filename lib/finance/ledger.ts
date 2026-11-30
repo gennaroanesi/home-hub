@@ -141,6 +141,21 @@ export function sliceForLedger<T extends TxLike & { ledger?: string | null }>(tx
   return withPerson({ ...tx, amount: sign * mine.amount, lineItems: JSON.stringify(mine.items) });
 }
 
+/**
+ * Money in that names no contributor is its account owner's: a paycheck in
+ * Gennaro's checking that he set to count in the household budget is his
+ * contribution, not unattributed household money. Joint accounts have no
+ * single owner, so their rows keep what they say.
+ */
+export function withAccountContributor<T extends TxLike>(txs: T[], accounts: AccountLike[]): T[] {
+  const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
+  return txs.map((t) => {
+    if (t.personId || (t.amount ?? 0) <= 0) return t;
+    const owner = byId.get(t.accountId);
+    return owner && owner !== HOUSEHOLD ? { ...t, personId: owner } : t;
+  });
+}
+
 export function txsForLedger<T extends TxLike & { ledger?: string | null }>(txs: T[], accounts: AccountLike[], ledger: string): T[] {
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const out: T[] = [];
@@ -240,15 +255,17 @@ export function ledgerBudget(
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const myRules = rules.filter((r) => scheduleLedger(r, (id) => byId.get(id)) === ledger);
   const inKind = inKindContributions(txs, accounts, window);
-  const view = householdBudget(linesForLedger(lines, ledger), txsForLedger(txs, accounts, ledger), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined);
+  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined);
   if (ledger === HOUSEHOLD) return { ...view, ledger, paidDirectly: inKind, toHousehold: null };
 
-  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), txsForLedger(txs, accounts, HOUSEHOLD), [], window, todayIso, inKind);
+  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), [], window, todayIso, inKind);
   const mine = household.incomeViews.filter((v) => v.line.personId === ledger);
   const planned = mine.reduce((s, v) => s + v.budgeted, 0);
   const sent = household.receivedByPersonId.get(ledger) ?? 0;
-  // What a person sent to the household isn't theirs to keep.
-  return { ...applyKeepLines(view, todayIso, sent), ledger, paidDirectly: new Map(), toHousehold: { planned, sent }, unallocated: view.unallocated - planned };
+  // What left their budget for the household (transfers into joint, household
+  // bills paid from their accounts) isn't theirs to keep; pay that landed in
+  // the joint account directly never was in their budget, so it doesn't come off.
+  return { ...applyKeepLines(view, todayIso, inKind.get(ledger) ?? 0), ledger, paidDirectly: new Map(), toHousehold: { planned, sent }, unallocated: view.unallocated - planned };
 }
 
 /**
