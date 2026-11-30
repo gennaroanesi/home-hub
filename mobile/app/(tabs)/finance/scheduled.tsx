@@ -10,7 +10,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { callOp } from "../../../lib/ops";
 import { ScheduleFormModal, type FinanceSchedule } from "../../../components/finance/ScheduleFormModal";
 import { Card, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
-import { addDays, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
+import { addDays, occurrencesBetween, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
 import { isScheduleLive, nextDueAfterPaid } from "../../../../lib/finance/recurring";
 
 type Result = OpResultOf<"list_finance_schedules">;
@@ -50,7 +50,15 @@ export default function FinanceScheduled() {
     const live = rows.filter((s) => isScheduleLive(s as any, today) || (s.active && s.nextDate && s.nextDate < today));
     const liveIds = new Set(live.map((s) => s.id));
     return {
-      upcoming: live.filter((s) => s.nextDate && s.nextDate <= horizon),
+      // Every payment in the next 30 days (a bi-weekly paycheck shows twice);
+      // a later repeat is a copy dated that day, marked _repeat.
+      upcoming: live
+        .filter((s) => s.nextDate && s.nextDate <= horizon)
+        .flatMap((s) => {
+          const dates = occurrencesBetween(s, s.nextDate!, horizon);
+          return (dates.length ? dates : [s.nextDate!]).map((date, i) => ({ ...s, nextDate: date, _repeat: i > 0 }));
+        })
+        .sort((a, b) => (a.nextDate ?? "").localeCompare(b.nextDate ?? "")),
       later: live.filter((s) => !s.nextDate || s.nextDate > horizon),
       inactive: rows.filter((s) => !liveIds.has(s.id)),
     };
@@ -90,7 +98,9 @@ export default function FinanceScheduled() {
             {data.monthlyIn > 0 ? ` · ${fmtCurrency(data.monthlyIn, { cents: false })}/month in` : ""}
           </Text>
           {data.schedules.length === 0 && <Text style={fs.empty}>Nothing scheduled yet. Tap + to add the mortgage, a utility or a contribution.</Text>}
-          {groups.upcoming.length > 0 && <Group title="Next 30 days" rows={groups.upcoming} today={today} onPress={act} />}
+          {groups.upcoming.length > 0 && (
+            <Group title="Next 30 days" rows={groups.upcoming} today={today} onPress={(s) => act((data?.schedules ?? []).find((x) => x.id === s.id) ?? s)} />
+          )}
           {groups.later.length > 0 && <Group title="Later" rows={groups.later} today={today} onPress={act} />}
           {groups.inactive.length > 0 && <Group title="Stopped" rows={groups.inactive} today={today} onPress={act} muted />}
         </ScrollView>
@@ -109,11 +119,11 @@ export default function FinanceScheduled() {
   );
 }
 
-function Group({ title, rows, today, onPress, muted }: { title: string; rows: FinanceSchedule[]; today: string; onPress: (s: FinanceSchedule) => void; muted?: boolean }) {
+function Group({ title, rows, today, onPress, muted }: { title: string; rows: Array<FinanceSchedule & { _repeat?: boolean }>; today: string; onPress: (s: FinanceSchedule) => void; muted?: boolean }) {
   return (
     <Card title={title}>
       {rows.map((s, i) => {
-        const pastDue = !!s.nextDate && s.nextDate < today && s.active;
+        const pastDue = !s._repeat && !!s.nextDate && s.nextDate < today && s.active;
         const meta = [
           CADENCE_LABELS[(s.cadence ?? "MONTHLY") as Cadence] ?? s.cadence,
           s.category,
@@ -123,13 +133,14 @@ function Group({ title, rows, today, onPress, muted }: { title: string; rows: Fi
         ].filter(Boolean);
         return (
           <Pressable
-            key={s.id}
+            key={`${s.id}-${s.nextDate}`}
             onPress={() => onPress(s)}
             style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 10, paddingTop: i ? 10 : 0 }, i > 0 && { borderTopWidth: 1, borderTopColor: "#f0f0f0" }, muted && { opacity: 0.55 }, pressed && fs.pressed]}
           >
             <View style={{ width: 54 }}>
               <Text style={[fs.text, { fontWeight: "600" }, pastDue && { color: DANGER }]}>{s.nextDate ? fmtDate(s.nextDate) : "—"}</Text>
               {pastDue && <Text style={[fs.muted, { color: DANGER }]}>past due</Text>}
+              {s._repeat && <Text style={fs.muted}>then</Text>}
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={fs.text} numberOfLines={1}>

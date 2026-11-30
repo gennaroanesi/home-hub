@@ -530,3 +530,9 @@ describe("refunds net against their category", () => {
     expect(spendByCategory([buy, { ...back, type: "TRANSFER" }], w).get("Shopping")).toBe(100);
   });
 });
+
+describe("occurrencesBetween: every payment in a window", () => {
+  it("lists a bi-weekly paycheck twice in 30 days", () => {
+    expect(occurrencesBetween({ cadence: "BIWEEKLY", nextDate: "2026-12-04" }, "2026-12-04", "2026-12-30")).toEqual(["2026-12-04", "2026-12-18"]);
+  });
+});

@@ -28,7 +28,7 @@ import { FreeCombobox } from "@/components/free-combobox";
 import { callOp } from "@/lib/ops-client";
 import NextLink from "next/link";
 import { listLoans, listSchedules, listTransactions, txIndexQuery } from "@/lib/finance/data";
-import { addDays, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
+import { addDays, occurrencesBetween, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
 import { findScheduleMatches, isScheduleLive, nextDateAfter, nextDueAfterPaid } from "@/lib/finance/recurring";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, canTakeScheduleLedger, ledgerLabel, ledgerPeople } from "@/lib/finance/ledger";
 import { SearchSelect } from "@/components/search-select";
@@ -169,9 +169,17 @@ export default function ScheduledPage() {
     const live = sorted.filter((s) => isScheduleLive(s, today) || (s.active !== false && s.nextDate && s.nextDate < today));
     const liveIds = new Set(live.map((s) => s.id));
     return {
-      upcoming: live.filter((s) => s.nextDate && s.nextDate <= horizon),
-      later: live.filter((s) => !s.nextDate || s.nextDate > horizon),
-      inactive: sorted.filter((s) => !liveIds.has(s.id)),
+      // Every payment in the next 30 days, not just each schedule's next one:
+      // a bi-weekly paycheck shows twice, a weekly bill four times.
+      upcoming: live
+        .filter((s) => s.nextDate && s.nextDate <= horizon)
+        .flatMap((s) => {
+          const dates = occurrencesBetween(s, s.nextDate!, horizon);
+          return (dates.length ? dates : [s.nextDate!]).map((date, i) => ({ s, date, repeat: i > 0 }));
+        })
+        .sort((a, b) => a.date.localeCompare(b.date)),
+      later: live.filter((s) => !s.nextDate || s.nextDate > horizon).map((s) => ({ s, date: s.nextDate ?? null, repeat: false })),
+      inactive: sorted.filter((s) => !liveIds.has(s.id)).map((s) => ({ s, date: s.nextDate ?? null, repeat: false })),
     };
   }, [schedules, today]);
 
@@ -239,8 +247,9 @@ export default function ScheduledPage() {
     }
   }
 
-  function Row({ s }: { s: Schedule }) {
-    const overdue = isOverdue(s);
+  // `date`: this payment's date (a later repeat of the schedule within the window when `repeat`).
+  function Row({ s, date, repeat }: { s: Schedule; date: string | null; repeat: boolean }) {
+    const overdue = !repeat && isOverdue(s);
     const last = lastTx.get(s.id);
     return (
       <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2.5 border-b border-default-100 last:border-0 ${overdue ? "bg-danger-50" : ""}`}>
@@ -259,6 +268,11 @@ export default function ScheduledPage() {
             ) : (
               <Chip size="sm" variant="flat">
                 Autopay
+              </Chip>
+            )}
+            {repeat && (
+              <Chip size="sm" variant="flat" color="primary">
+                then
               </Chip>
             )}
             {overdue && (
@@ -283,13 +297,13 @@ export default function ScheduledPage() {
           </div>
         </div>
         <div className="text-right w-28">
-          <div className="text-sm">{s.nextDate ? fmtDate(s.nextDate, { month: "short", day: "numeric", year: s.nextDate.slice(0, 4) !== today.slice(0, 4) ? "numeric" : undefined }) : "—"}</div>
+          <div className="text-sm">{date ? fmtDate(date, { month: "short", day: "numeric", year: date.slice(0, 4) !== today.slice(0, 4) ? "numeric" : undefined }) : "—"}</div>
         </div>
         <div className="text-right w-28 font-medium">
           <Money value={s.amount} sign />
         </div>
         <div className="flex gap-1">
-          {s.autopay === false && s.active !== false && (
+          {!repeat && s.autopay === false && s.active !== false && (
             <Button size="sm" variant="light" isIconOnly aria-label="Mark paid" title="Mark paid" onPress={() => markPaid(s)}>
               <FaCheck />
             </Button>
@@ -305,7 +319,7 @@ export default function ScheduledPage() {
     );
   }
 
-  function Section({ title, rows, hint }: { title: string; rows: Schedule[]; hint?: string }) {
+  function Section({ title, rows, hint }: { title: string; rows: Array<{ s: Schedule; date: string | null; repeat: boolean }>; hint?: string }) {
     if (!rows.length) return null;
     return (
       <Card className="mb-4">
@@ -314,8 +328,8 @@ export default function ScheduledPage() {
             <h2 className="font-semibold text-sm">{title}</h2>
             {hint && <span className="text-xs text-default-500">{hint}</span>}
           </div>
-          {rows.map((s) => (
-            <Row key={s.id} s={s} />
+          {rows.map((row) => (
+            <Row key={`${row.s.id}-${row.date}`} {...row} />
           ))}
         </CardBody>
       </Card>
