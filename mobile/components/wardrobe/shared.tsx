@@ -3,7 +3,7 @@
 // (filters, labels, trip-plan edits) lives in the root lib/wardrobe*.ts.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -141,7 +141,13 @@ export function useToast(): [ReactNode, (m: ToastMsg) => void] {
 
 // ── Option sheet ───────────────────────────────────────────────────────────
 
-/** A bottom sheet with a list of options (days, checklists…). */
+/**
+ * A bottom sheet with a list of options (days, checklists…). A long list
+ * (more than SEARCH_AFTER options) gets a search box: every word typed must
+ * appear in the label.
+ */
+const SEARCH_AFTER = 12;
+
 export function OptionSheet({
   visible,
   title,
@@ -157,20 +163,40 @@ export function OptionSheet({
   onPick: (value: string) => void;
   onClose: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const searchable = options.length > SEARCH_AFTER;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length ? options.filter((o) => words.every((w) => o.label.toLowerCase().includes(w))) : options;
+  const close = () => {
+    setQuery("");
+    onClose();
+  };
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.sheetBackdrop} onPress={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
+      <Pressable style={styles.sheetBackdrop} onPress={close}>
         <Pressable style={styles.sheet} onPress={() => {}}>
           <Text style={styles.sheetTitle}>{title}</Text>
-          <ScrollView style={{ maxHeight: 420 }}>
-            {options.map((o) => {
+          {searchable && (
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search"
+              placeholderTextColor="#999"
+              autoCorrect={false}
+              clearButtonMode="while-editing"
+              style={styles.sheetSearch}
+            />
+          )}
+          <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
+            {shown.length === 0 && <Text style={[styles.sheetRowText, { color: "#999", paddingVertical: 12 }]}>Nothing matches</Text>}
+            {shown.map((o) => {
               const on = o.value === selected;
               return (
                 <Pressable
                   key={o.value}
                   onPress={() => {
                     onPick(o.value);
-                    onClose();
+                    close();
                   }}
                   style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: "#f3f3f3" }]}
                 >
@@ -180,7 +206,7 @@ export function OptionSheet({
               );
             })}
           </ScrollView>
-          <Pressable onPress={onClose} style={styles.sheetCancel}>
+          <Pressable onPress={close} style={styles.sheetCancel}>
             <Text style={styles.sheetCancelText}>Cancel</Text>
           </Pressable>
         </Pressable>
@@ -376,6 +402,16 @@ const styles = StyleSheet.create({
 
   sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" },
   sheet: { backgroundColor: "#fff", borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 14, paddingBottom: 30 },
+  sheetSearch: {
+    borderWidth: 1,
+    borderColor: "#e5e5e5",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 15,
+    marginBottom: 6,
+    color: "#222",
+  },
   sheetTitle: { fontSize: 13, fontWeight: "600", color: "#888", textAlign: "center", marginBottom: 6 },
   sheetRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 14, paddingHorizontal: 20 },
   sheetRowText: { fontSize: 16, color: "#222" },

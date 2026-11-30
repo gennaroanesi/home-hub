@@ -11,7 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { callOp } from "../../lib/ops";
 import { resizedImageUrl } from "../../lib/image";
 import { DETAIL_SPECS, detailSpec, type DetailType } from "../../../lib/inventory-details";
-import { ACQUIRED_VIA_LABELS, PRIORITY_LABELS } from "../../../lib/inventory";
+import { ACQUIRED_VIA_LABELS, PRIORITY_LABELS, parentItemOptions } from "../../../lib/inventory";
 import { DateField, Field, FormSheet, Input, cleanAmount } from "../finance/form";
 import { ACCENT, DANGER, fs, type OpResultOf } from "../finance/ui";
 import { OptionSheet, choosePhotoSource } from "../wardrobe/shared";
@@ -100,10 +100,8 @@ export function ItemFormModal({
   const isPrivate = !!detailSpec(type)?.private;
   const room = rooms.find((r) => r.id === f.roomId);
   const parent = items.find((i) => i.id === f.parentItemId);
-  const parentOptions = useMemo(
-    () => items.filter((i) => i.id !== item?.id && i.parentItemId !== item?.id && i.status !== "SOLD" && i.status !== "GIVEN_AWAY").sort((a, b) => a.name.localeCompare(b.name)),
-    [items, item],
-  );
+  // Same top-level category first (lib/inventory.ts); the sheet has a search box.
+  const parentOptions = useMemo(() => parentItemOptions(items, item?.id, f.categoryId, allCategories), [items, item, f.categoryId, allCategories]);
   const num = (k: string) => (f[k]?.trim() && !Number.isNaN(Number(f[k])) ? Number(f[k]) : null);
   const status = f.status;
   const ownerOptions = item?.pregnancyId ? [{ key: `baby:${item.pregnancyId}`, label: "Baby on the way" }, ...owners] : owners;

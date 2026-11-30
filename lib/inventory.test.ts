@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  categoryRootId,
+  parentItemOptions,
   categoriesAlphabetical,
   categoryMatches,
   newCategoryFromText,
@@ -198,5 +200,25 @@ describe("category picker", () => {
     expect(newCategoryFromText(cats, "ammo")).toBeNull();
     expect(newCategoryFromText(cats, "Nope > Thing")).toBeNull();
     expect(newCategoryFromText(cats, "  ")).toBeNull();
+  });
+});
+
+describe("parentItemOptions", () => {
+  const cats = [
+    { id: "guns", name: "Firearms", parentId: null },
+    { id: "optics", name: "Optics", parentId: "guns" },
+    { id: "elec", name: "Electronics", parentId: null },
+  ];
+  const items = [
+    { id: "a", name: "Arduino", categoryId: "elec" },
+    { id: "r", name: "Rifle", categoryId: "guns" },
+    { id: "s", name: "Scope", categoryId: "optics", parentItemId: "r" },
+    { id: "x", name: "Sold gun", categoryId: "guns", status: "SOLD" },
+    { id: "me", name: "Riser", categoryId: "optics" },
+  ];
+  it("puts the same top-level category first, and leaves out itself, its parts and what's gone", () => {
+    expect(parentItemOptions(items, "me", "optics", cats).map((i) => i.id)).toEqual(["r", "s", "a"]);
+    expect(parentItemOptions(items, "r", "guns", cats).map((i) => i.id)).toEqual(["me", "a"]);
+    expect(categoryRootId("optics", cats)).toBe("guns");
   });
 });

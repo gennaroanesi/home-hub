@@ -305,3 +305,32 @@ export async function approveDrafts(client: DataClient, items: DraftLike[], toda
   }
   return n;
 }
+
+// ── Parts ("Part of / installed on") ─────────────────────────────────────────
+
+/** The top-level category a category sits under (itself when it's top-level). */
+export function categoryRootId(id: string | null | undefined, categories: CategoryLike[]): string | null {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  let cur = id ? byId.get(id) : undefined;
+  for (let hops = 0; cur?.parentId && hops < 20; hops++) cur = byId.get(cur.parentId) ?? undefined;
+  return cur?.id ?? null;
+}
+
+/**
+ * What an item can be installed on: anything still around that isn't the
+ * item itself or one of its parts. Items under the same top-level category as
+ * the one being edited come first (a firearm part lists firearms first),
+ * then A–Z.
+ */
+export function parentItemOptions<T extends { id: string; name: string; parentItemId?: string | null; status?: string | null; categoryId?: string | null }>(
+  items: T[],
+  editingId: string | null | undefined,
+  categoryId: string | null | undefined,
+  categories: CategoryLike[],
+): T[] {
+  const root = categoryRootId(categoryId, categories);
+  const near = (i: T) => (root && categoryRootId(i.categoryId, categories) === root ? 0 : 1);
+  return items
+    .filter((i) => i.id !== editingId && (!editingId || i.parentItemId !== editingId) && i.status !== "SOLD" && i.status !== "GIVEN_AWAY")
+    .sort((a, b) => near(a) - near(b) || a.name.localeCompare(b.name));
+}

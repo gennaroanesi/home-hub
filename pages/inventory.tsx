@@ -14,7 +14,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
-import { Spinner, addToast } from "@heroui/react";
+import { Autocomplete, AutocompleteItem, Spinner, addToast } from "@heroui/react";
 import { Button } from "@heroui/button";
 import { Input, Textarea } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
@@ -39,8 +39,10 @@ import {
   INVENTORY_STATUS_LABELS,
   PRIORITY_LABELS,
   categoryAndDescendants,
+  categoryMatches,
   categoryTree,
   formatUsd,
+  parentItemOptions,
   sizeRank,
   spentTotal,
   wishlistSummary,
@@ -806,10 +808,11 @@ function ItemModal({
   const detailType = (categoryNodes.find((n) => n.category.id === f.categoryId)?.detailType ?? null) as DetailType | null;
   const isPrivate = !!detailSpec(detailType)?.private;
   const num = (k: string) => (f[k]?.trim() && !Number.isNaN(Number(f[k])) ? Number(f[k]) : null);
-  // A part can go on anything else that's still around (not itself or its own parts).
+  // A part can go on anything else that's still around (not itself or its
+  // own parts), same top-level category first (lib/inventory.ts).
   const parentOptions = useMemo(
-    () => items.filter((i) => i.id !== editing?.id && i.parentItemId !== editing?.id && i.status !== "SOLD" && i.status !== "GIVEN_AWAY").sort((a, b) => a.name.localeCompare(b.name)),
-    [items, editing],
+    () => parentItemOptions(items, editing?.id, f.categoryId, categoryNodes.map((n) => n.category)),
+    [items, editing, f.categoryId, categoryNodes],
   );
 
   async function save() {
@@ -928,20 +931,23 @@ function ItemModal({
             <Input label={quantityLabel} type="number" min={0} value={f.quantity ?? ""} onValueChange={set("quantity")} />
           </div>
           {parentOptions.length > 0 && (
-            <Select
+            // Type to search: the list is every item in the house.
+            <Autocomplete
               label="Part of / installed on"
-              placeholder="Nothing (a standalone item)"
-              selectedKeys={f.parentItemId ? [f.parentItemId] : []}
-              onChange={(e) => set("parentItemId")(e.target.value)}
+              placeholder="Nothing (a standalone item): type to search"
+              selectedKey={f.parentItemId || null}
+              onSelectionChange={(k) => set("parentItemId")(k ? String(k) : "")}
+              defaultFilter={(text, input) => categoryMatches(text, input)}
               description="An optic on a rifle, pickups in a guitar: it shows on that item and adds to its value"
+              listboxProps={{ emptyContent: "No item matches" }}
             >
               {parentOptions.map((i) => (
-                <SelectItem key={i.id} textValue={i.name}>
+                <AutocompleteItem key={i.id} textValue={`${i.name}${i.category ? ` · ${i.category}` : ""}`}>
                   {i.name}
                   {i.category && <span className="text-default-400 text-xs"> · {i.category}</span>}
-                </SelectItem>
+                </AutocompleteItem>
               ))}
-            </Select>
+            </Autocomplete>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {roomOptions.length > 0 ? (
