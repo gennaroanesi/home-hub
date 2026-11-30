@@ -6,7 +6,6 @@ import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
 import { Button } from "@heroui/button";
 import { Input, Textarea } from "@heroui/input";
-import { Select, SelectItem } from "@heroui/select";
 import {
   Modal,
   ModalContent,
@@ -23,6 +22,7 @@ import { PhotoGrid } from "@/components/photo-grid";
 import { PhotoUploader } from "@/components/photo-uploader";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect, SearchMultiSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -286,23 +286,15 @@ export default function AlbumDetailPage() {
         )}
         <div className="flex items-end gap-2 mb-4">
           {people.length > 0 && (
-            <Select
+            <SearchSelect
               size="sm"
               label="Person"
-              selectedKeys={[filterPersonId]}
-              onChange={(e) => setFilterPersonId(e.target.value || ALL)}
-              className="max-w-[200px]"
-            >
-              <>
-                <SelectItem key={ALL}>Anyone</SelectItem>
-                {people.map((p) => (
-                  <SelectItem key={p.id}>
-                    {p.emoji ? `${p.emoji} ` : ""}
-                    {p.name}
-                  </SelectItem>
-                )) as any}
-              </>
-            </Select>
+              value={filterPersonId === ALL ? "" : filterPersonId}
+              onChange={(v) => setFilterPersonId(v || ALL)}
+              placeholder="Anyone"
+              className="max-w-[220px]"
+              options={people.map((p) => ({ key: p.id, label: `${p.emoji ? `${p.emoji} ` : ""}${p.name}` }))}
+            />
           )}
           <p className="text-xs text-default-400 ml-1 pb-2">
             {albumPhotosList.length} photo{albumPhotosList.length === 1 ? "" : "s"}
@@ -383,19 +375,13 @@ export default function AlbumDetailPage() {
                     onValueChange={setEditDescription}
                     minRows={2}
                   />
-                  <Select
+                  <SearchMultiSelect
                     label="Linked trips"
-                    selectionMode="multiple"
-                    selectedKeys={new Set(editTripIds)}
-                    onSelectionChange={(keys) =>
-                      setEditTripIds(Array.from(keys as Set<string>))
-                    }
+                    value={editTripIds}
+                    onChange={setEditTripIds}
                     description="Trips that should surface this album on their detail page"
-                  >
-                    {trips.map((t) => (
-                      <SelectItem key={t.id}>{t.name}</SelectItem>
-                    ))}
-                  </Select>
+                    options={trips.map((t) => ({ key: t.id, label: t.name }))}
+                  />
                 </ModalBody>
                 <ModalFooter>
                   <Button variant="light" onPress={onClose}>Cancel</Button>

@@ -41,6 +41,7 @@ Home management app for a two-person household.
 
 ## Web layout
 - Page widths (the outer `max-w-* mx-auto` container): `max-w-7xl` for dashboards and dense data (finance, calendar, week, photos, shopping), `max-w-6xl` for card lists, `max-w-5xl` one per row for long documents (notes, edited in place), `max-w-3xl` or less only for chat and settings-style forms. A list of independent cards goes `grid grid-cols-1 lg:grid-cols-2 gap-2 items-start`; cards of very different heights (shopping lists) use `columns-1 lg:columns-2 2xl:columns-3` with `break-inside-avoid`. An empty-state message inside such a grid spans it (`lg:col-span-2`). The sidebar appears at `md`, so an iPad in portrait gets the desktop layout
+- Pickers: a list that can pass ~10 entries (accounts, trips, rooms, albums, providers, spend groups, categories, anyone incl. contacts) is a search box, not a plain Select: `SearchSelect` / `SearchMultiSelect` (components/search-select.tsx, word-by-word matching). On the phone, `OptionSheet` and chip rows through `useChipSearch` (mobile/components/ChipSearch.tsx) get a filter past 12. Short fixed lists (statuses, kinds) stay Selects / chips
 
 ## Dev
 - `npx ampx sandbox --profile amplify-dev` to run backend locally

@@ -10,6 +10,7 @@ import { CADENCE_LABELS, CADENCES, todayIso, type Cadence } from "../../../lib/f
 import { HOUSEHOLD, accountLedger, financePeople, ledgerLabel, ledgerPeople } from "../../../lib/finance/ledger";
 import { CategoryField, DateField, Field, FormSheet, Input, PersonChips, cleanAmount, ff } from "./form";
 import { Chip, fs, type OpResultOf } from "./ui";
+import { useChipSearch } from "../ChipSearch";
 
 export type FinanceSchedule = OpResultOf<"list_finance_schedules">["schedules"][number];
 export type AccountRef = { id: string; name: string; type: string | null; ownerPersonIds?: string[] };
@@ -53,6 +54,8 @@ export function ScheduleFormModal({
   const [url, setUrl] = useState("");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  const fromSearch = useChipSearch(accounts, (a) => a.name, (a) => a.id === accountId);
+  const toSearch = useChipSearch(accounts.filter((a) => a.id !== accountId), (a) => a.name, (a) => a.id === toAccountId);
 
   useEffect(() => {
     if (!visible) return;
@@ -137,8 +140,9 @@ export function ScheduleFormModal({
       </Field>
       {accounts.length > 1 && (
         <Field label={type === "TRANSFER" ? "From account" : "Account"}>
+          {fromSearch.box}
           <View style={fs.chipRow}>
-            {accounts.map((a) => (
+            {fromSearch.shown.map((a) => (
               <Chip key={a.id} label={a.name} on={accountId === a.id} onPress={() => setAccountId(a.id)} />
             ))}
           </View>
@@ -146,12 +150,11 @@ export function ScheduleFormModal({
       )}
       {type === "TRANSFER" && (
         <Field label="To account">
+          {toSearch.box}
           <View style={fs.chipRow}>
-            {accounts
-              .filter((a) => a.id !== accountId)
-              .map((a) => (
-                <Chip key={a.id} label={a.name} on={toAccountId === a.id} onPress={() => setToAccountId(a.id)} />
-              ))}
+            {toSearch.shown.map((a) => (
+              <Chip key={a.id} label={a.name} on={toAccountId === a.id} onPress={() => setToAccountId(a.id)} />
+            ))}
           </View>
         </Field>
       )}

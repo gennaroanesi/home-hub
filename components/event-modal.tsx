@@ -10,7 +10,6 @@ import { generateClient } from "aws-amplify/data";
 import dayjs from "dayjs";
 import { Button } from "@heroui/button";
 import { Input, Textarea } from "@heroui/input";
-import { Select, SelectItem } from "@heroui/select";
 import { Checkbox } from "@heroui/checkbox";
 import { Chip } from "@heroui/chip";
 import {
@@ -33,6 +32,7 @@ import { cascadeDeleteRemindersFor } from "@/lib/reminder-parent";
 import { cascadeDeleteNotesFor } from "@/lib/note-parent";
 import { eventEditable, isTwoWayFeed, newEventsFeed } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -356,19 +356,14 @@ export function EventModal({
                 description="Leave empty for household"
                 isDisabled={readOnly}
               />
-              <Select
+              <SearchSelect
                 label="Linked trip (optional)"
-                selectedKeys={eventForm.tripId ? [eventForm.tripId] : []}
-                onChange={(e) => setEventForm((f) => ({ ...f, tripId: e.target.value }))}
+                placeholder="None"
+                value={eventForm.tripId ?? ""}
+                onChange={(v) => setEventForm((f) => ({ ...f, tripId: v }))}
                 isDisabled={readOnly}
-              >
-                <>
-                  <SelectItem key="" textValue="None">None</SelectItem>
-                  {trips.map((t) => (
-                    <SelectItem key={t.id} textValue={t.name}>{t.name}</SelectItem>
-                  )) as any}
-                </>
-              </Select>
+                options={trips.map((t) => ({ key: t.id, label: t.name }))}
+              />
               {eventForm.id && (
                 <ChecklistPanel entityType="EVENT" entityId={eventForm.id} />
               )}

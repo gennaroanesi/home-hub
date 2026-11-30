@@ -11,6 +11,7 @@ import { callOp } from "../../lib/ops";
 import { DateField, Field, FormSheet, Input, cleanAmount, ff } from "./form";
 import { ACCENT, Chip, fs, type OpResultOf } from "./ui";
 import type { AccountRef } from "./ScheduleFormModal";
+import { useChipSearch } from "../ChipSearch";
 
 export type FinanceGoal = OpResultOf<"list_finance_goals">["goals"][number];
 
@@ -27,6 +28,7 @@ export function GoalFormModal({ visible, goal, accounts, onClose, onSaved }: { v
   const [active, setActive] = useState(true);
   const [milestones, setMilestones] = useState<MilestoneDraft[]>([]);
   const [busy, setBusy] = useState(false);
+  const accountSearch = useChipSearch(accounts, (a) => a.name, (a) => funding.includes(a.id));
 
   useEffect(() => {
     if (!visible) return;
@@ -85,8 +87,9 @@ export function GoalFormModal({ visible, goal, accounts, onClose, onSaved }: { v
         <DateField value={targetDate} onChange={setTargetDate} placeholder="No date" clearable />
       </Field>
       <Field label="Funded by" hint={funding.length ? "Progress follows these accounts' balances, drawn on in the order picked." : "None picked: progress is tracked by hand."}>
+        {accountSearch.box}
         <View style={fs.chipRow}>
-          {accounts.map((a) => {
+          {accountSearch.shown.map((a) => {
             const i = funding.indexOf(a.id);
             return <Chip key={a.id} label={i >= 0 && funding.length > 1 ? `${i + 1}. ${a.name}` : a.name} on={i >= 0} onPress={() => toggleAccount(a.id)} />;
           })}

@@ -11,6 +11,7 @@ import { FaPen, FaPlus, FaTrash } from "react-icons/fa";
 
 import { CATEGORY_DETAIL_TYPES, CATEGORY_DETAIL_TYPE_LABELS, categoryAndDescendants, categoryTree, type CategoryDetailType, type CategoryLike } from "@/lib/inventory";
 import { callOp } from "@/lib/ops-client";
+import { SearchSelect } from "@/components/search-select";
 
 type Draft = { id: string | null; name: string; parentId: string; detailType: string };
 
@@ -136,17 +137,14 @@ export function CategoryManager({
             <div className="flex flex-col gap-2 rounded-md border border-default-200 p-3">
               <p className="text-sm font-medium">{draft.id ? "Edit category" : "New category"}</p>
               <Input label="Name" size="sm" autoFocus value={draft.name} onValueChange={(name) => setDraft({ ...draft, name })} />
-              <Select
+              <SearchSelect
                 label="Inside"
                 size="sm"
                 placeholder="Top level"
-                selectedKeys={draft.parentId ? [draft.parentId] : []}
-                onChange={(e) => setDraft({ ...draft, parentId: e.target.value })}
-              >
-                {parentChoices.map((n) => (
-                  <SelectItem key={n.category.id}>{n.path}</SelectItem>
-                ))}
-              </Select>
+                value={draft.parentId ?? ""}
+                onChange={(v) => setDraft({ ...draft, parentId: v })}
+                options={parentChoices.map((n) => ({ key: n.category.id, label: n.path }))}
+              />
               <Select
                 label="Extra fields"
                 size="sm"

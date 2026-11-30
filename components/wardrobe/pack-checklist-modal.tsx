@@ -8,7 +8,6 @@ import { generateClient } from "aws-amplify/data";
 import { addToast } from "@heroui/react";
 import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
-import { Select, SelectItem } from "@heroui/select";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 
 import { callOp } from "@/lib/ops-client";
@@ -16,6 +15,7 @@ import { listAllPages } from "@/lib/list-all";
 import type { Checklist } from "@/lib/checklist";
 import type { Schema } from "@/amplify/data/resource";
 import type { WardrobeItem } from "./shared";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -102,9 +102,12 @@ export function PackChecklistModal({
       <ModalContent>
         <ModalHeader>Add to a {tripName} checklist</ModalHeader>
         <ModalBody>
-          <Select label="Checklist" selectedKeys={[target]} onChange={(e) => e.target.value && setTarget(e.target.value)}>
-            {[...lists.map((c) => <SelectItem key={c.id}>{c.name}</SelectItem>), <SelectItem key={NEW}>New checklist…</SelectItem>]}
-          </Select>
+          <SearchSelect
+            label="Checklist"
+            value={target}
+            onChange={(v) => v && setTarget(v)}
+            options={[{ key: NEW, label: "New checklist…" }, ...lists.map((c) => ({ key: c.id, label: c.name }))]}
+          />
           {target === NEW && <Input label="Name" value={name} onValueChange={setName} />}
           <div className="flex items-center justify-between text-xs text-default-500">
             <span>

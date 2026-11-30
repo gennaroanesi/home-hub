@@ -13,7 +13,6 @@ import NextLink from "next/link";
 import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Chip } from "@heroui/chip";
-import { Select, SelectItem } from "@heroui/select";
 import { Spinner, addToast } from "@heroui/react";
 import { FaChevronDown, FaChevronUp, FaExclamationTriangle, FaHistory, FaPen, FaPlus, FaStop, FaTrash } from "react-icons/fa";
 
@@ -48,6 +47,7 @@ import { householdAccounts } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
 import { ALL_LEDGERS, HOUSEHOLD, allLedgersBudget, ledgerBudget, ledgerLabel, linesForLedger, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
+import { SearchSelect } from "@/components/search-select";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -428,18 +428,15 @@ export default function BudgetPage() {
             <Card>
               <CardHeader className="font-semibold flex flex-wrap gap-2 justify-between">
                 <span>Not budgeted</span>
-                <Select
+                <SearchSelect
                   size="sm"
                   aria-label="Add to line"
                   placeholder="Add to: new line"
                   className="w-56"
-                  selectedKeys={pickTarget ? new Set([pickTarget]) : new Set()}
-                  onSelectionChange={(k) => setPickTarget((Array.from(k as Set<string>)[0] as string) ?? "")}
-                >
-                  {view.expenseViews.map((v) => (
-                    <SelectItem key={v.line.seriesId}>{v.line.name}</SelectItem>
-                  ))}
-                </Select>
+                  value={pickTarget}
+                  onChange={(v) => setPickTarget(v)}
+                  options={view.expenseViews.map((v) => ({ key: v.line.seriesId, label: v.line.name }))}
+                />
               </CardHeader>
               <CardBody className="pt-0 gap-1">
                 <p className="text-xs text-default-500 mb-1">

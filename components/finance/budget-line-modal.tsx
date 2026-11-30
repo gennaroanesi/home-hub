@@ -21,6 +21,7 @@ import { BUDGET_PERIODS, BUDGET_PERIOD_LABELS, bucketCategories, budgetKind, isS
 import { isOutsideCashFlow } from "@/lib/finance/accounts";
 import { fmtDate } from "@/lib/finance/dates";
 import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
+import { SearchMultiSelect } from "@/components/search-select";
 
 export type BudgetDraft = {
   seriesId?: string;
@@ -168,19 +169,13 @@ export function BudgetLineModal({
           />
           {d.kind === "EXPENSE" ? (
             <>
-              <Select
+              <SearchMultiSelect
                 label="Categories"
-                selectionMode="multiple"
-                selectedKeys={new Set(d.categories)}
-                onSelectionChange={(k) => set({ categories: Array.from(k as Set<string>) })}
+                value={d.categories}
+                onChange={(categories) => set({ categories })}
                 description={`A category can be in only one spending line at a time in ${personal ? `${whose}'s` : "the household"} budget.`}
-              >
-                {catOptions.map((c) => (
-                  <SelectItem key={c} textValue={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </Select>
+                options={catOptions.map((c) => ({ key: c, label: c }))}
+              />
               <div className="flex gap-2 items-end">
                 <Input
                   size="sm"

@@ -6,13 +6,13 @@ import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
 import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
-import { Select, SelectItem } from "@heroui/select";
 import { Input } from "@heroui/input";
 import { addToast } from "@heroui/react";
 import { FaArrowLeft, FaSave } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -172,17 +172,13 @@ export default function SettingsPage() {
                   timezone if set.
                 </p>
                 {!customTz ? (
-                  <Select
+                  <SearchSelect
                     size="sm"
-                    selectedKeys={[householdTimezone]}
-                    onChange={(e) => setHouseholdTimezone(e.target.value)}
-                  >
-                    <>
-                      {COMMON_TIMEZONES.map((tz) => (
-                        <SelectItem key={tz}>{tz}</SelectItem>
-                      )) as any}
-                    </>
-                  </Select>
+                    aria-label="Household timezone"
+                    value={householdTimezone}
+                    onChange={(v) => v && setHouseholdTimezone(v)}
+                    options={COMMON_TIMEZONES.map((tz) => ({ key: tz, label: tz }))}
+                  />
                 ) : (
                   <Input
                     size="sm"

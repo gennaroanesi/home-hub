@@ -33,6 +33,7 @@ import { SortableContext, useSortable, horizontalListSortingStrategy, verticalLi
 import { CSS } from "@dnd-kit/utilities";
 
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 import {
   AUTO_ATTACH_HINT,
   AUTO_ATTACH_LABEL,
@@ -923,19 +924,16 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
                           </option>
                         ))}
                       </select>
-                      <select
-                        className="text-sm border border-default-300 rounded px-2 py-1 bg-white dark:bg-default-100 flex-1 min-w-[10rem]"
+                      <SearchSelect
+                        size="sm"
+                        aria-label="Which one"
+                        placeholder={loadingMoveEntities ? "Loading…" : "Type to search"}
+                        className="flex-1 min-w-[12rem]"
                         value={moveEntityId}
-                        onChange={(e) => setMoveEntityId(e.target.value)}
-                        disabled={loadingMoveEntities || moveEntityOptions.length === 0}
-                      >
-                        <option value="">{loadingMoveEntities ? "Loading…" : "Select…"}</option>
-                        {moveEntityOptions.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => setMoveEntityId(v)}
+                        isDisabled={loadingMoveEntities || moveEntityOptions.length === 0}
+                        options={moveEntityOptions.map((o) => ({ key: o.id, label: o.label }))}
+                      />
                       <Button size="sm" color="primary" variant="flat" isDisabled={!moveEntityId} onPress={() => void moveChecklist(cl.id)}>
                         Move
                       </Button>

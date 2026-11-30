@@ -8,6 +8,7 @@ import { ScrollView, Switch, Text, View } from "react-native";
 import { DETAIL_SPECS, type DetailField, type DetailType } from "../../../lib/inventory-details";
 import { DateField, Field, Input } from "../finance/form";
 import { ACCENT, Chip, fs } from "../finance/ui";
+import { useChipSearch } from "../ChipSearch";
 
 export function DetailInputs({
   type,
@@ -82,9 +83,11 @@ function DetailInput({ field: f, value, onChange, lists }: { field: DetailField;
 
 /** Tap to pick, tap again to clear. */
 export function ChipRow({ options, value, onChange }: { options: Array<{ value: string; label: string }>; value: string; onChange: (v: string) => void }) {
+  const search = useChipSearch(options, (o) => o.label, (o) => o.value === value);
   return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {options.map((o) => (
+      {search.box}
+      {search.shown.map((o) => (
         <Chip key={o.value} label={o.label} on={value === o.value} onPress={() => onChange(value === o.value ? "" : o.value)} />
       ))}
     </View>

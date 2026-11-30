@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { ACCENT, formStyles } from "../person-form-styles";
+import { useChipSearch } from "../ChipSearch";
 
 function ymdOf(d: Date): string {
   const y = d.getFullYear();
@@ -166,9 +167,11 @@ export function ChipSelect<K extends string>({
   allowNone?: boolean;
   disabled?: boolean;
 }) {
+  const search = useChipSearch(options, (o) => o.label, (o) => o.key === value);
   return (
     <View style={formStyles.chipRow}>
-      {options.map((o) => {
+      {search.box}
+      {search.shown.map((o) => {
         const on = value === o.key;
         return (
           <Pressable

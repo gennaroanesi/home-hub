@@ -87,6 +87,7 @@ import {
   type CareUrgency,
 } from "@/lib/pregnancy";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 const TZ = HEALTH_TZ;
@@ -963,30 +964,24 @@ function VisitModal({
                     <SelectItem key={k}>{VISIT_KIND_LABELS[k]}</SelectItem>
                   ))}
                 </Select>
-                <Select
+                <SearchSelect
                   label="Provider"
-                  selectedKeys={providerId ? [providerId] : []}
-                  onChange={(e) => setProviderId(e.target.value)}
+                  value={providerId}
+                  onChange={(v) => setProviderId(v)}
                   isDisabled={providers.length === 0}
-                >
-                  {providers.map((p) => (
-                    <SelectItem key={p.id}>{p.name}</SelectItem>
-                  ))}
-                </Select>
+                  options={providers.map((p) => ({ key: p.id, label: p.name }))}
+                />
               </div>
               <Input label="Title" placeholder="Intake visit, dating ultrasound…" value={title} onValueChange={setTitle} />
               {linkableCare.length > 0 && (
-                <Select
+                <SearchSelect
                   label="Timeline item this covers"
                   placeholder="None"
-                  selectedKeys={careItemId ? [careItemId] : []}
-                  onChange={(e) => setCareItemId(e.target.value)}
+                  value={careItemId}
+                  onChange={(v) => setCareItemId(v)}
                   description="Marks it scheduled (planned visit) or done (completed visit)."
-                >
-                  {linkableCare.map((c) => (
-                    <SelectItem key={c.id}>{c.title}</SelectItem>
-                  ))}
-                </Select>
+                  options={linkableCare.map((c) => ({ key: c.id, label: c.title }))}
+                />
               )}
               <p className="text-xs text-default-400 -mt-1">
                 {status === "CANCELLED"
@@ -1426,16 +1421,13 @@ function PregnancyModal({
                 </p>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Select
+                <SearchSelect
                   label="OB / midwife"
-                  selectedKeys={providerId ? [providerId] : []}
-                  onChange={(e) => setProviderId(e.target.value)}
+                  value={providerId}
+                  onChange={(v) => setProviderId(v)}
                   isDisabled={providers.length === 0}
-                >
-                  {providers.map((p) => (
-                    <SelectItem key={p.id}>{p.name}</SelectItem>
-                  ))}
-                </Select>
+                  options={providers.map((p) => ({ key: p.id, label: p.name }))}
+                />
                 <Input label="Hospital" value={hospital} onValueChange={setHospital} />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

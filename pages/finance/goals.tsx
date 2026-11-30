@@ -15,7 +15,6 @@ import { Button } from "@heroui/button";
 import { Card, CardBody } from "@heroui/card";
 import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
-import { Select, SelectItem } from "@heroui/select";
 import { Switch } from "@heroui/switch";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 import { addToast, Progress, Spinner } from "@heroui/react";
@@ -30,6 +29,7 @@ import { listGoalMilestones, listGoals, listTransactions } from "@/lib/finance/d
 import { fmtCurrency, fmtDate, todayIso } from "@/lib/finance/dates";
 import { accountTypeLabel } from "@/lib/finance/accounts";
 import { goalAccountIds, goalProgress, milestoneViews, type MilestoneLike, type MilestoneStatus } from "@/lib/finance/goals";
+import { SearchMultiSelect } from "@/components/search-select";
 
 type MilestoneDraft = { id?: string; targetAmount: string; targetDate: string; label: string };
 
@@ -313,26 +313,15 @@ export default function GoalsPage() {
                     isRequired
                   />
                   <Input label="Target date (optional)" type="date" placeholder=" " value={form.targetDate} onValueChange={(v) => setForm({ ...form, targetDate: v })} />
-                  <Select
+                  <SearchMultiSelect
                     label="Progress comes from"
                     placeholder="Tracked by hand"
-                    selectionMode="multiple"
-                    selectedKeys={new Set(form.fundingAccountIds)}
-                    onSelectionChange={(keys) => {
-                      const picked = new Set(Array.from(keys as Set<string>).map(String));
-                      // Keep the order already chosen; new picks go last (drawn on in this order).
-                      const kept = form.fundingAccountIds.filter((id) => picked.has(id));
-                      setForm({ ...form, fundingAccountIds: [...kept, ...[...picked].filter((id) => !kept.includes(id))] });
-                    }}
+                    value={form.fundingAccountIds}
+                    onChange={(ids) => setForm({ ...form, fundingAccountIds: ids })}
                     className="sm:col-span-2"
-                    description="None = tracked by hand. Pick several for a goal like retirement (both 401ks); an account's balance is shared among its goals in priority order."
-                  >
-                    {refs.accounts.map((a) => (
-                      <SelectItem key={a.id} description={accountTypeLabel(a)}>
-                        {a.name}
-                      </SelectItem>
-                    ))}
-                  </Select>
+                    description="None = tracked by hand. Pick several for a goal like retirement (both 401ks); an account's balance is shared among its goals in the order picked."
+                    options={refs.accounts.map((a) => ({ key: a.id, label: a.name, description: accountTypeLabel(a) }))}
+                  />
                   {form.fundingAccountIds.length === 0 ? (
                     <Input
                       label="Saved so far"

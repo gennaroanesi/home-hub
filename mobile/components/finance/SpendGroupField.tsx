@@ -10,6 +10,7 @@ import { callOp } from "../../lib/ops";
 import { EMPTY_SPEND_GROUP, SPEND_GROUP_KINDS, SPEND_GROUP_KIND_LABELS, spendGroupFields, type SpendGroupDraft } from "../../../lib/finance/spend-groups";
 import { Input, cleanAmount, ff } from "./form";
 import { ACCENT, Chip, fs } from "./ui";
+import { useChipSearch } from "../ChipSearch";
 
 export type SpendGroup = { id: string; name: string };
 
@@ -40,6 +41,7 @@ export function SpendGroupField({ value, onChange }: { value: string; onChange: 
   const [groups, addGroup] = useSpendGroups();
   const [draft, setDraft] = useState<SpendGroupDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  const search = useChipSearch(groups, (g) => g.name, (g) => g.id === value);
 
   async function create() {
     if (!draft) return;
@@ -56,9 +58,10 @@ export function SpendGroupField({ value, onChange }: { value: string; onChange: 
 
   return (
     <View style={{ gap: 8 }}>
+      {search.box}
       <View style={fs.chipRow}>
         <Chip label="None" on={!value} onPress={() => onChange("")} />
-        {groups.map((g) => (
+        {search.shown.map((g) => (
           <Chip key={g.id} label={g.name} on={value === g.id} onPress={() => onChange(g.id)} />
         ))}
         {!draft && (

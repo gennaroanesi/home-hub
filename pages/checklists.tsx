@@ -33,6 +33,7 @@ import {
   type EntityType,
 } from "@/lib/checklist";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -330,20 +331,15 @@ export default function ChecklistsPage() {
                       </SelectItem>
                     ))}
                   </Select>
-                  <Select
+                  <SearchSelect
                     size="sm"
                     label={loadingEntities ? "Loading..." : "Which one"}
-                    selectedKeys={createEntityId ? [createEntityId] : []}
-                    onChange={(e) => setCreateEntityId(e.target.value)}
+                    value={createEntityId ?? ""}
+                    onChange={(v) => setCreateEntityId(v)}
                     isDisabled={loadingEntities || entityOptions.length === 0}
                     className="flex-1"
-                  >
-                    {entityOptions.map((o) => (
-                      <SelectItem key={o.id} textValue={o.label}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </Select>
+                    options={entityOptions.map((o) => ({ key: o.id, label: o.label }))}
+                  />
                 </div>
                 <div className="flex gap-2">
                   <Input size="sm" label="Checklist name" value={createName} onValueChange={setCreateName} className="flex-1" />

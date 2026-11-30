@@ -53,6 +53,7 @@ import { DETAIL_SPECS, detailSpec, type DetailType } from "@/lib/inventory-detai
 import { roomAndDescendants, roomLabel } from "@/lib/floorplan";
 import { originalPhotoUrl, photoUrl } from "@/lib/image-loader";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -452,17 +453,15 @@ export default function InventoryPage() {
             ))}
           </Select>
           {roomOptions.length > 0 && (
-            <Select size="sm" aria-label="Room" placeholder="Any room" selectedKeys={roomFilter ? [roomFilter] : []} onChange={(e) => setRoomFilter(e.target.value)} className="sm:max-w-[220px]">
-              {[
-                ...roomOptions.map((o) => (
-                  <SelectItem key={o.key} textValue={o.label}>
-                    {o.label}
-                    <span className="text-default-400 text-xs"> · {o.floor}</span>
-                  </SelectItem>
-                )),
-                <SelectItem key="none">No room</SelectItem>,
-              ]}
-            </Select>
+            <SearchSelect
+              size="sm"
+              aria-label="Room"
+              placeholder="Any room"
+              value={roomFilter}
+              onChange={(v) => setRoomFilter(v)}
+              className="sm:max-w-[220px]"
+              options={[...roomOptions.map((o) => ({ key: o.key, label: o.label, detail: o.floor })), { key: "none", label: "No room" }]}
+            />
           )}
         </div>
 
@@ -951,14 +950,13 @@ function ItemModal({
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {roomOptions.length > 0 ? (
-              <Select label="Room" placeholder="Not set" selectedKeys={f.roomId ? [f.roomId] : []} onChange={(e) => set("roomId")(e.target.value)}>
-                {roomOptions.map((o) => (
-                  <SelectItem key={o.key} textValue={o.label}>
-                    {o.label}
-                    <span className="text-default-400 text-xs"> · {o.floor}</span>
-                  </SelectItem>
-                ))}
-              </Select>
+              <SearchSelect
+                label="Room"
+                placeholder="Not set"
+                value={f.roomId ?? ""}
+                onChange={(v) => set("roomId")(v)}
+                options={roomOptions.map((o) => ({ key: o.key, label: o.label, detail: o.floor }))}
+              />
             ) : null}
             <Input
               label={roomOptions.length > 0 ? "Where in the room" : "Location"}

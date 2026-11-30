@@ -71,6 +71,7 @@ import { LookCard } from "./look-card";
 import { PackChecklistModal } from "./pack-checklist-modal";
 import { PackPieceModal, type PackPickerMode } from "./pack-piece-modal";
 import { TripPicker } from "./trip-picker";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -365,18 +366,13 @@ export function TripPanel({
           otherwise the last few years for those dates), the trip&apos;s reservations and the activities below.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
-          <Select
+          <SearchSelect
             label="Trip"
-            selectedKeys={tripId ? [tripId] : []}
-            onChange={(e) => e.target.value && onTripChange(e.target.value)}
+            value={tripId ?? ""}
+            onChange={(v) => v && onTripChange(v)}
             isLoading={!tripsLoaded}
-          >
-            {trips.map((t) => (
-              <SelectItem key={t.id} textValue={t.name}>
-                {t.name} <span className="text-default-400 text-xs">· {formatTripRange(t.startDate, t.endDate)}</span>
-              </SelectItem>
-            ))}
-          </Select>
+            options={trips.map((t) => ({ key: t.id, label: t.name, detail: formatTripRange(t.startDate, t.endDate) }))}
+          />
           {trip && (
             <p className="text-xs text-default-500 pb-2">
               {trip.destination?.city ?? "No destination set"} · {dates.length} day{dates.length === 1 ? "" : "s"} ·{" "}

@@ -33,6 +33,7 @@ import { openFinancePdf } from "./paycheck-screen-pdf";
 import { usePeople } from "../../lib/use-people";
 import { usePerson } from "../../lib/use-person";
 import { invoiceOwnerError } from "../../../lib/finance/invoice-owner";
+import { useChipSearch } from "../ChipSearch";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -51,6 +52,7 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
   const [links, setLinks] = useState<Linked[] | null>(null);
   const [candidates, setCandidates] = useState<{ exact: any[]; loose: any[] } | null>(null);
   const [searching, setSearching] = useState(false);
+  const groupSearch = useChipSearch(groups, (g) => g.name, (g) => g.id === form?.spendGroupId);
 
   useEffect(() => {
     void callOp("list_finance_spend_groups", {}).then((r) => {
@@ -259,9 +261,10 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
           </Field>
           {groups.length > 0 && (
             <Field label="Spend group">
+              {groupSearch.box}
               <View style={fs.chipRow}>
                 <Chip label="None" on={!form.spendGroupId} onPress={() => set("spendGroupId", "")} />
-                {groups.map((g) => (
+                {groupSearch.shown.map((g) => (
                   <Chip key={g.id} label={g.name} on={form.spendGroupId === g.id} onPress={() => set("spendGroupId", g.id)} />
                 ))}
               </View>

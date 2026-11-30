@@ -11,6 +11,7 @@ import { CategorySheet, DateField, ff } from "./form";
 import { ACCENT, Chip, WARN, fs } from "./ui";
 
 import { TX_SORTS, TX_SORT_LABELS, type TxSort } from "../../../lib/finance/tx-filter";
+import { useChipSearch } from "../ChipSearch";
 
 export type { TxSort };
 
@@ -62,6 +63,7 @@ export function TransactionFiltersSheet({
 }) {
   const [d, setD] = useState<TxFilters>(value);
   const [picking, setPicking] = useState(false);
+  const accountSearch = useChipSearch(accounts, (a) => a.name, (a) => d.accountIds.includes(a.id));
   useEffect(() => {
     if (visible) setD(value);
   }, [visible, value]);
@@ -117,7 +119,8 @@ export function TransactionFiltersSheet({
           )}
 
           <Section label={`Accounts${d.accountIds.length ? ` · ${d.accountIds.length}` : ""}`}>
-            {accounts.map((a) => (
+            {accountSearch.box}
+            {accountSearch.shown.map((a) => (
               <Chip key={a.id} label={a.name} on={d.accountIds.includes(a.id)} onPress={() => set({ accountIds: toggle(d.accountIds, a.id) })} />
             ))}
           </Section>

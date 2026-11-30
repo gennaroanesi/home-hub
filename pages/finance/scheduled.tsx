@@ -31,6 +31,7 @@ import { listLoans, listSchedules, listTransactions, txIndexQuery } from "@/lib/
 import { addDays, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
 import { findScheduleMatches, isScheduleLive, nextDateAfter, nextDueAfterPaid } from "@/lib/finance/recurring";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, canTakeScheduleLedger, ledgerLabel, ledgerPeople } from "@/lib/finance/ledger";
+import { SearchSelect } from "@/components/search-select";
 
 type Schedule = any;
 const ACCOUNT_LEDGER = "__account";
@@ -402,11 +403,7 @@ export default function ScheduledPage() {
                       Due on the last day of the month
                     </Switch>
                   )}
-                  <Select label="Account" selectedKeys={form.accountId ? [form.accountId] : []} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
-                    {refs.accounts.map((a) => (
-                      <SelectItem key={a.id}>{a.name}</SelectItem>
-                    ))}
-                  </Select>
+                  <SearchSelect label="Account" value={form.accountId ?? ""} onChange={(v) => setForm({ ...form, accountId: v })} options={refs.accounts.map((a) => ({ key: a.id, label: a.name }))} />
                   {form.type === "TRANSFER" ? (
                     <Select label="To account" selectedKeys={form.toAccountId ? [form.toAccountId] : []} onChange={(e) => setForm({ ...form, toAccountId: e.target.value })}>
                       {refs.accounts

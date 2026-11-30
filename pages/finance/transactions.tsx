@@ -40,6 +40,7 @@ import { addDays, fmtDate, monthRange, normalizeAmountSign, shiftMonth, todayIso
 import { listTransactions } from "@/lib/finance/data";
 import { normalizeCategoryName, rememberCategories } from "@/lib/finance/category-list";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, ledgerLabel, ledgerParts, ledgerPeople } from "@/lib/finance/ledger";
+import { SearchSelect } from "@/components/search-select";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -965,11 +966,7 @@ function AddModal({ accounts, refs, onClose, onSaved }: { accounts: any[]; refs:
             </p>
           ) : (
             <>
-              <Select label="Account" selectedKeys={accountId ? [accountId] : []} onChange={(e) => setAccountId(e.target.value)}>
-                {accounts.map((a) => (
-                  <SelectItem key={a.id}>{a.name}</SelectItem>
-                ))}
-              </Select>
+              <SearchSelect label="Account" value={accountId} onChange={(v) => setAccountId(v)} options={accounts.map((a) => ({ key: a.id, label: a.name }))} />
               <div className="grid grid-cols-3 gap-2">
                 <Select label="Type" selectedKeys={[type]} onChange={(e) => e.target.value && setType(e.target.value as "EXPENSE" | "INCOME")}>
                   <SelectItem key="EXPENSE">Money out</SelectItem>

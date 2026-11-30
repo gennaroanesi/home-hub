@@ -6,7 +6,6 @@ import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
 import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
-import { Select, SelectItem } from "@heroui/select";
 import {
   Modal,
   ModalContent,
@@ -24,6 +23,7 @@ import { PhotoUploader } from "@/components/photo-uploader";
 import { DateInput } from "@/components/date-input";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -370,45 +370,25 @@ export default function PhotosPage() {
 
         {/* Filters */}
         <div className="flex flex-wrap gap-2 mb-3 items-end">
-          <Select
+          <SearchSelect
             size="sm"
             label="Album"
-            selectedKeys={[filterAlbumId]}
-            onChange={(e) => setFilterAlbumId(e.target.value)}
-            className="max-w-[200px]"
-          >
-            <>
-              <SelectItem key={ALL} textValue="All photos">All photos</SelectItem>
-              <SelectItem key={UNFILED} textValue="Unfiled">Unfiled</SelectItem>
-              {albums.map((a) => (
-                <SelectItem key={a.id} textValue={a.name}>{a.name}</SelectItem>
-              )) as any}
-            </>
-          </Select>
+            value={filterAlbumId === ALL ? "" : filterAlbumId}
+            onChange={(v) => setFilterAlbumId(v || ALL)}
+            placeholder="All photos"
+            className="max-w-[220px]"
+            options={[{ key: UNFILED, label: "Unfiled" }, ...albums.map((a) => ({ key: a.id, label: a.name }))]}
+          />
           {people.length > 0 && (
-            <Select
+            <SearchSelect
               size="sm"
               label="Person"
-              selectedKeys={[filterPersonId]}
-              onChange={(e) => setFilterPersonId(e.target.value || ALL)}
-              className="max-w-[200px]"
-            >
-              <>
-                <SelectItem key={ALL} textValue="Anyone">
-                  Anyone
-                </SelectItem>
-                {people.map((p) => (
-                  // textValue is what HeroUI renders in the collapsed
-                  // trigger — without it, the Select shows a blank value
-                  // after selection because it can't extract a display
-                  // string from the mixed emoji + name children.
-                  <SelectItem key={p.id} textValue={p.name}>
-                    {p.emoji ? `${p.emoji} ` : ""}
-                    {p.name}
-                  </SelectItem>
-                )) as any}
-              </>
-            </Select>
+              value={filterPersonId === ALL ? "" : filterPersonId}
+              onChange={(v) => setFilterPersonId(v || ALL)}
+              placeholder="Anyone"
+              className="max-w-[220px]"
+              options={people.map((p) => ({ key: p.id, label: `${p.emoji ? `${p.emoji} ` : ""}${p.name}` }))}
+            />
           )}
           {/*
             Date inputs render as type="date" only when they have a value.
@@ -460,15 +440,12 @@ export default function PhotosPage() {
                   Add {selectedIds.size} photo{selectedIds.size === 1 ? "" : "s"} to album
                 </ModalHeader>
                 <ModalBody>
-                  <Select
+                  <SearchSelect
                     label="Album"
-                    selectedKeys={[bulkTargetAlbumId]}
-                    onChange={(e) => setBulkTargetAlbumId(e.target.value)}
-                  >
-                    {albums.map((a) => (
-                      <SelectItem key={a.id} textValue={a.name}>{a.name}</SelectItem>
-                    ))}
-                  </Select>
+                    value={bulkTargetAlbumId}
+                    onChange={(v) => setBulkTargetAlbumId(v)}
+                    options={albums.map((a) => ({ key: a.id, label: a.name }))}
+                  />
                 </ModalBody>
                 <ModalFooter>
                   <Button variant="light" onPress={onClose}>Cancel</Button>

@@ -43,6 +43,7 @@ import {
 } from "@/lib/floorplan";
 import { INVENTORY_STATUS_LABELS, type InventoryStatus } from "@/lib/inventory";
 import type { Schema } from "@/amplify/data/resource";
+import { SearchSelect } from "@/components/search-select";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -625,17 +626,14 @@ function RoomModal({
                     <SelectItem key={k}>{ROOM_KIND_LABELS[k]}</SelectItem>
                   ))}
                 </Select>
-                <Select
+                <SearchSelect
                   label="Inside"
-                  placeholder="— (not inside another room)"
-                  selectedKeys={parentId ? [parentId] : []}
-                  onChange={(e) => setParentId(e.target.value)}
+                  placeholder="Not inside another room"
+                  value={parentId ?? ""}
+                  onChange={(v) => setParentId(v)}
                   description="Closets: the room they open off."
-                >
-                  {parentOptions.map((r) => (
-                    <SelectItem key={r.id}>{r.name}</SelectItem>
-                  ))}
-                </Select>
+                  options={parentOptions.map((r) => ({ key: r.id, label: r.name }))}
+                />
               </div>
 
               <div className="flex gap-2 text-sm">

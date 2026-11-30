@@ -14,6 +14,7 @@ import { FaPen, FaPlus, FaTrash } from "react-icons/fa";
 
 import { financeClient } from "@/components/finance/client";
 import { callOp } from "@/lib/ops-client";
+import { SearchSelect } from "@/components/search-select";
 import {
   categoriesOutside,
   categoryDirectCount,
@@ -152,17 +153,14 @@ export function FinanceCategoryManager({ isOpen, onClose, onChanged }: { isOpen:
             <div className="flex flex-col gap-2 rounded-md border border-default-200 p-3">
               <p className="text-sm font-medium">{draft.id ? "Edit category" : "New category"}</p>
               <Input label="Name" size="sm" autoFocus value={draft.name} onValueChange={(name) => setDraft({ ...draft, name })} />
-              <Select
+              <SearchSelect
                 label="Inside"
                 size="sm"
                 placeholder="Top level"
-                selectedKeys={draft.parentId ? [draft.parentId] : []}
-                onChange={(e) => setDraft({ ...draft, parentId: e.target.value })}
-              >
-                {parentChoices.map((n) => (
-                  <SelectItem key={n.id}>{n.path}</SelectItem>
-                ))}
-              </Select>
+                value={draft.parentId ?? ""}
+                onChange={(v) => setDraft({ ...draft, parentId: v })}
+                options={parentChoices.map((n) => ({ key: n.id, label: n.path }))}
+              />
               <div className="flex justify-end gap-2">
                 <Button size="sm" variant="light" onPress={() => setDraft(null)}>
                   Cancel

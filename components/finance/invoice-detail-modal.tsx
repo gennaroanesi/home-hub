@@ -10,7 +10,6 @@ import { Button } from "@heroui/button";
 import { Chip } from "@heroui/chip";
 import { Input, Textarea } from "@heroui/input";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
-import { Select, SelectItem } from "@heroui/select";
 import { Switch } from "@heroui/switch";
 import { Spinner, addToast } from "@heroui/react";
 import { FaExternalLinkAlt, FaLink, FaPlus, FaSearch, FaTrash, FaUnlink } from "react-icons/fa";
@@ -23,6 +22,7 @@ import { invoiceOwnerError } from "@/lib/finance/invoice-owner";
 import { listAllPages } from "@/lib/list-all";
 import { listTransactions } from "@/lib/finance/data";
 import { fmtDate } from "@/lib/finance/dates";
+import { SearchSelect } from "@/components/search-select";
 import {
   invoiceAnchor,
   invoiceForm,
@@ -222,16 +222,14 @@ export function InvoiceDetailModal({
             <Input size="sm" label="Total" inputMode="decimal" value={form.total} onValueChange={(v) => set("total", v)} />
             <Input size="sm" label="Currency" value={form.currency} onValueChange={(v) => set("currency", v)} />
             <FreeCombobox label="Category" value={form.category} onValueChange={(v) => set("category", v)} options={categories} />
-            <Select
+            <SearchSelect
               size="sm"
               label="Spend group"
-              selectedKeys={form.spendGroupId ? new Set([form.spendGroupId]) : new Set()}
-              onSelectionChange={(k) => set("spendGroupId", (Array.from(k as Set<string>)[0] as string) ?? "")}
-            >
-              {groups.map((g) => (
-                <SelectItem key={g.id}>{g.name}</SelectItem>
-              ))}
-            </Select>
+              placeholder="None"
+              value={form.spendGroupId ?? ""}
+              onChange={(v) => set("spendGroupId", v)}
+              options={groups.map((g) => ({ key: g.id, label: g.name }))}
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
             <PeoplePicker
