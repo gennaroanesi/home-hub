@@ -21,14 +21,56 @@ import type { OpOutput } from "@/lib/ops/registry";
 
 type Summary = OpOutput<"get_finance_summary">;
 
+// Whose money the card shows, remembered on this device.
+const SCOPES = [
+  { key: "me", label: "Mine" },
+  { key: "household", label: "Household" },
+  { key: "all", label: "Everyone" },
+] as const;
+type Scope = (typeof SCOPES)[number]["key"];
+const SCOPE_KEY = "hh:money-card-scope";
+
+function readScope(): Scope {
+  try {
+    const v = window.localStorage.getItem(SCOPE_KEY);
+    return SCOPES.some((s) => s.key === v) ? (v as Scope) : "household";
+  } catch {
+    return "household";
+  }
+}
+
 export function MoneyCard() {
-  const [s, setS] = useState<Summary | null | undefined>(undefined);
+  const [scope, setScopeState] = useState<Scope>("household");
+  useEffect(() => setScopeState(readScope()), []);
+  const setScope = (v: Scope) => {
+    setScopeState(v);
+    try {
+      window.localStorage.setItem(SCOPE_KEY, v);
+    } catch {
+      // Not remembered; fine.
+    }
+  };
+  const [s, setS] = useState<Summary | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    callOp(financeClient, "get_finance_summary", {})
-      .then((r) => setS("error" in r ? null : r.result))
-      .catch(() => setS(null));
-  }, []);
-  if (s === null) return null;
+    let live = true;
+    setS(undefined);
+    // Mine = my own accounts and budget; Household = the joint ones; Everyone = all of it.
+    callOp(financeClient, "get_finance_summary", { ledger: scope, cashFlowOwnOnly: true })
+      .then((r) => {
+        if (!live) return;
+        if ("error" in r) {
+          // "Mine" needs a household login; anything else failing hides the card.
+          if (scope === "me") setScope("household");
+          else setFailed(true);
+        } else setS(r.result);
+      })
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (failed) return null;
 
   const f = s?.forecast;
   const dip = f?.rows.find((r) => r.low);
@@ -48,6 +90,19 @@ export function MoneyCard() {
         </span>
       </CardHeader>
       <CardBody className="pt-1 gap-3">
+        <div className="inline-flex self-start rounded-md border border-default-200 overflow-hidden text-xs" role="group" aria-label="Whose money">
+          {SCOPES.map((o) => (
+            <button
+              key={o.key}
+              type="button"
+              onClick={() => setScope(o.key)}
+              aria-pressed={scope === o.key}
+              className={`px-2.5 py-1 ${scope === o.key ? "bg-primary text-primary-foreground" : "text-default-600 hover:bg-default-100"}`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
         {s === undefined ? (
           <div className="flex justify-center py-4">
             <Spinner size="sm" />

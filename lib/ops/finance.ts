@@ -103,6 +103,16 @@ async function ledgerRef(ctx: OpContext, v: string | null | undefined, opts: { a
     return ALL_LEDGERS;
   }
   const all = await people(ctx);
+  // "me": whoever is asking (the signed-in login, else the named person; never a group chat).
+  if (want === "me" || want === "mine") {
+    const mine = ctx.actor.groupChat
+      ? undefined
+      : ctx.actor.username
+        ? all.find((x) => (x as any).cognitoUsername === ctx.actor.username)
+        : all.find((x) => x.name.toLowerCase() === (ctx.actor.personName ?? "").trim().toLowerCase());
+    if (!mine) throw new OpError(`Can't tell whose "${v}" is here: use a person's name`);
+    return mine.id;
+  }
   const first = (x: Person) => x.name.toLowerCase().split(/\s+/)[0];
   // "Cristine" finds "Cris" and "Cris" finds "Cristine" (a nickname or the full name), when only one person fits.
   const loose = all.filter((x) => want.length >= 3 && first(x).length >= 3 && (want.startsWith(first(x)) || first(x).startsWith(want)));
@@ -111,7 +121,7 @@ async function ledgerRef(ctx: OpContext, v: string | null | undefined, opts: { a
   return p.id;
 }
 
-const LEDGER_PARAM = z.string().describe('Whose budget: "household" (the joint money), a person\'s name or id (their personal money), or "all" (everything side by side). Default household.');
+const LEDGER_PARAM = z.string().describe('Whose budget: "household" (the joint money), a person\'s name or id (their personal money), "me" (whoever is asking), or "all" (everything side by side). Default household.');
 
 function nameOf(all: Person[], id: string | null | undefined): string | null {
   return id ? all.find((p) => p.id === id)?.name ?? null : null;
@@ -129,6 +139,7 @@ export const getFinanceSummary = defineOp({
     month: MONTH.optional().describe("YYYY-MM; default this month."),
     ledger: LEDGER_PARAM.optional(),
     cashFlow: z.enum(CASH_FLOW_SCOPES).optional().describe("Which accounts the cash-flow forecast counts: checking (default) or savings (checking + savings)"),
+    cashFlowOwnOnly: z.boolean().optional().describe("true: the forecast counts only the ledger's own accounts (household = joint ones); default false, where household counts every account"),
   }),
   output: z.object({
     month: z.string(),
@@ -299,7 +310,7 @@ export const getFinanceSummary = defineOp({
       },
       upcoming,
       lowPoint,
-      forecast: { scope: input.cashFlow ?? "checking", ...cashForecast(outlookAccounts(accounts, ledger, input.cashFlow ?? "checking"), schedules as any, today, 30) },
+      forecast: { scope: input.cashFlow ?? "checking", ...cashForecast(outlookAccounts(accounts, ledger, input.cashFlow ?? "checking", input.cashFlowOwnOnly ?? false), schedules as any, today, 30) },
       goals: goalProgress(goals, accounts, today)
         .filter((g) => g.goal.active !== false && fundedInLedger(goalAccountIds(g.goal), accounts, ledger))
         .map((g) => ({

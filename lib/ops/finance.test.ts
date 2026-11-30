@@ -126,6 +126,10 @@ describe("get_finance_summary", () => {
     const all = ((await runOp(ctx, "get_finance_summary", { ledger: "all" })) as any).result;
     expect(all.accounts).toHaveLength(2);
     expect(all.goals).toHaveLength(3);
+    // "me" is whoever asks (this ctx: Gennaro over WhatsApp).
+    const mine = ((await runOp(ctx, "get_finance_summary", { ledger: "me" })) as any).result;
+    expect(mine).toMatchObject({ ledger: "gen" });
+    expect((await runOp({ ...ctx, actor: { ...ctx.actor, groupChat: true } }, "get_finance_summary", { ledger: "me" })) as any).toMatchObject({ error: expect.any(String) });
   });
 });
 

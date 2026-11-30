@@ -421,6 +421,7 @@ export default function ChecklistsPage() {
                                 entityId={cl.entityId}
                                 archiveFilter={archiveFilter}
                                 onArchiveChange={loadAll}
+                                openId={openId}
                                 bare
                                 actions={false}
                               />

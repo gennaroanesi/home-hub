@@ -969,10 +969,9 @@ function ShoppingCard({ data, onNew }: { data: Loadable<ShoppingSummary[]>; onNe
 
 // ── Checklists ───────────────────────────────────────────────────────────────
 
-function checklistHref(entityType: EntityType, entityId: string): string {
-  if (entityType === "TRIP") return `/trips/${entityId}`;
-  if (entityType === "PREGNANCY") return "/health";
-  return "/checklists";
+/** A checklist opens in the Checklists tool, wherever it's attached (a trip's included). */
+function checklistHref(checklistId: string): string {
+  return `/checklists?open=${encodeURIComponent(checklistId)}`;
 }
 
 function ChecklistsCard({
@@ -993,7 +992,7 @@ function ChecklistsCard({
               return (
                 <Row
                   key={checklist.id}
-                  href={checklistHref(type, checklist.entityId)}
+                  href={checklistHref(checklist.id)}
                   left={ENTITY_TYPE_SINGULAR[type]}
                   title={
                     tripName ? (

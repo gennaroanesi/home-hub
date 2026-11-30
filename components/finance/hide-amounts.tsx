@@ -19,11 +19,12 @@ const EVENT = "hh:hide-amounts";
 export const HIDDEN_AMOUNT = "•••••";
 
 function read(): boolean {
-  let hidden = false;
+  // Hidden unless this device chose to show them.
+  let hidden = true;
   try {
-    hidden = window.localStorage.getItem(KEY) === "1";
+    hidden = window.localStorage.getItem(KEY) !== "0";
   } catch {
-    // Storage blocked: amounts show.
+    // Storage blocked: amounts stay hidden.
   }
   setAmountMask(hidden); // every fmtCurrency follows it
   return hidden;
@@ -47,9 +48,9 @@ export function setHideAmounts(hidden: boolean) {
   window.dispatchEvent(new Event(EVENT));
 }
 
-/** Whether amounts are hidden on this device (false while rendering on the server). */
+/** Whether amounts are hidden on this device: hidden until shown with the eye button (and while rendering on the server). */
 export function useHideAmounts(): boolean {
-  return useSyncExternalStore(subscribe, read, () => false);
+  return useSyncExternalStore(subscribe, read, () => true);
 }
 
 export function HideAmountsButton({ size = "sm" }: { size?: "sm" | "md" }) {

@@ -317,10 +317,16 @@ export const CASH_FLOW_SCOPE_LABELS: Record<CashFlowScope, string> = { checking:
  * personal checking is still the household's money moving); a person's
  * view, only their own.
  */
-export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(accounts: T[], ledger: string, scope: CashFlowScope = "checking"): T[] {
+export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(
+  accounts: T[],
+  ledger: string,
+  scope: CashFlowScope = "checking",
+  /** Only the ledger's own accounts, the household's too (the home card's Mine / Household / Everyone). */
+  strict = false,
+): T[] {
   const types = scope === "savings" ? ["CHECKING", "SAVINGS", "CASH"] : ["CHECKING"];
   return accounts.filter(
-    (a) => a.active !== false && types.includes(a.type ?? "") && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
+    (a) => a.active !== false && types.includes(a.type ?? "") && (ledger === ALL_LEDGERS || (ledger === HOUSEHOLD && !strict) || accountLedger(a) === ledger),
   );
 }
 
