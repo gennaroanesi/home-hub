@@ -213,3 +213,15 @@ describe("delete guard", () => {
     expect(delHolding).not.toHaveBeenCalled();
   });
 });
+
+describe("count in cash flow", () => {
+  it("follows the type unless switched, and is stored only when it differs", () => {
+    expect(accountFormFrom({ id: "a", type: "CHECKING" }).inCashFlow).toBe(true);
+    expect(accountFormFrom({ id: "a", type: "SAVINGS" }).inCashFlow).toBe(false);
+    expect(accountFormFrom({ id: "a", type: "SAVINGS", inCashFlow: true }).inCashFlow).toBe(true);
+    expect(accountWriteRow({ ...EMPTY_ACCOUNT_FORM, name: "C", inCashFlow: true }, null).inCashFlow).toBeNull();
+    expect(accountWriteRow({ ...EMPTY_ACCOUNT_FORM, name: "C", inCashFlow: false }, null).inCashFlow).toBe(false);
+    expect(accountWriteRow({ ...EMPTY_ACCOUNT_FORM, name: "S", type: "SAVINGS", inCashFlow: true }, null).inCashFlow).toBe(true);
+    expect(accountWriteRow({ ...EMPTY_ACCOUNT_FORM, name: "Card", type: "CREDIT", inCashFlow: true }, null).inCashFlow).toBeNull();
+  });
+});

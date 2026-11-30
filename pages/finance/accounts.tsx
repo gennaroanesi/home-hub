@@ -40,6 +40,7 @@ import {
   type AccountForm as Form,
   type SfAccount,
   type SfConnection,
+  accountTypeFields,
 } from "@/lib/finance/account-form";
 import { DEFAULT_SIMPLEFIN_CONNECTION, SIMPLEFIN_CONNECTIONS, simplefinConnectionLabel } from "@/lib/finance/simplefin-connections";
 
@@ -337,6 +338,12 @@ export default function FinanceAccountsPage() {
                 </div>
 
                 <Textarea label="Notes" value={form.notes} onValueChange={(v) => set("notes", v)} minRows={2} />
+                {accountTypeFields(form.type).inCashFlow && (
+                  <Switch isSelected={form.inCashFlow} onValueChange={(v) => set("inCashFlow", v)}>
+                    <span className="text-sm">Count in cash flow</span>
+                    <span className="block text-xs text-default-400">The overview&apos;s forecast. Checking is in by default; turn on a savings account you spend from.</span>
+                  </Switch>
+                )}
                 <Switch isSelected={form.active} onValueChange={(v) => set("active", v)}>
                   Active
                 </Switch>
