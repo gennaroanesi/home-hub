@@ -45,7 +45,7 @@ import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
 import { CadenceFilter, useCadenceFilter } from "@/components/finance/cadence-filter";
 import { householdAccounts } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
-import { ALL_LEDGERS, HOUSEHOLD, allLedgersBudget, ledgerBudget, ledgerLabel, linesForLedger, txsForLedger } from "@/lib/finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, ledgerBudget, ledgerLabel, linesForLedger, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { SearchSelect } from "@/components/search-select";
 
@@ -389,6 +389,14 @@ export default function BudgetPage() {
                       onToggle={() => setExpanded(expanded === v.line.seriesId ? null : v.line.seriesId)}
                       list={expanded === v.line.seriesId ? txList(budgetTransactions(txsOf(v.line.ledger), range, bucketCategories(v.line)), txHref(bucketCategories(v.line), range)) : null}
                       owner={ledger === ALL_LEDGERS ? ledgerLabel(v.line.ledger, refs.people) : undefined}
+                      elsewhere={
+                        ledger === ALL_LEDGERS
+                          ? []
+                          : schedulesInOtherBudgets(bucketCategories(v.line), v.line.ledger ?? HOUSEHOLD, schedules, (id) => {
+                              const a = refs.accounts.find((x) => x.id === id);
+                              return a ? accountLedger(a) : undefined;
+                            }).map((r) => ({ description: r.description ?? "A schedule", countsIn: ledgerLabel(r.countsIn, refs.people) }))
+                      }
                       onEdit={() => setDraft(draftFromLine(v.line, newFrom))}
                       onEnd={() => endSeries(v.line.seriesId, v.line.name)}
                     />
@@ -699,8 +707,11 @@ function ExpenseRow({
   onEnd,
   share,
   owner,
+  elsewhere = [],
 }: {
   v: BudgetLineView;
+  /** Schedules this line covers that count in another budget (schedulesInOtherBudgets). */
+  elsewhere?: Array<{ description: string; countsIn: string }>;
   /** Whose budget, on the Everything view. */
   owner?: string;
   /** This line's budget as a fraction of all spending lines (null when there's no total). */
@@ -785,6 +796,12 @@ function ExpenseRow({
         </span>
         <LineActions line={v.line} onEdit={onEdit} onEnd={onEnd} />
       </div>
+      {elsewhere.length > 0 && (
+        <NextLink href="/finance/scheduled" className="block text-xs text-warning-600 mt-1 ml-5 hover:underline">
+          {elsewhere.map((e) => `${e.description} (${e.countsIn}'s budget)`).join(", ")} {elsewhere.length === 1 ? "is" : "are"} scheduled for this but count in another budget: set
+          &ldquo;Counts in&rdquo; on {elsewhere.length === 1 ? "it" : "them"} to show here.
+        </NextLink>
+      )}
       {open && <div className="mt-2 ml-4">{list}</div>}
     </div>
   );

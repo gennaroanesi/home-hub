@@ -20,7 +20,7 @@
 //   household's contribution lines are money moving between ledgers, so
 //   they're left out of it.
 
-import { categoryParts, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, INCOME_CATEGORIES, TRANSFER_CATEGORY, type LineItem } from "./categories";
+import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, INCOME_CATEGORIES, TRANSFER_CATEGORY, type LineItem } from "./categories";
 import { householdBudget, receivedByPerson, type BudgetLine, type HouseholdBudgetView } from "./budget";
 import type { DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
@@ -322,4 +322,25 @@ export function outlookAccounts<T extends AccountLike & { active?: boolean | nul
   return accounts.filter(
     (a) => a.active !== false && types.includes(a.type ?? "") && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
   );
+}
+
+/**
+ * Schedules that would fill a budget line's "Scheduled" column but count in
+ * another budget: an expense whose category the line covers, kept out
+ * because it belongs to another ledger (usually its account's owner: a
+ * household bill paid from a personal account). The fix is the schedule's
+ * "Counts in" (its `ledger`); the budget page says so on the line.
+ */
+export function schedulesInOtherBudgets<R extends { active?: boolean | null; amount?: number | null; type?: string | null; category?: string | null; ledger?: string | null; accountId?: string | null }>(
+  lineCategories: string[],
+  ledger: string,
+  rules: R[],
+  accountLedgerOf: (accountId: string) => string | undefined,
+): Array<R & { countsIn: string }> {
+  if (ledger === ALL_LEDGERS || !lineCategories.length) return [];
+  return rules
+    .filter((r) => r.active !== false && (r.type === "EXPENSE" || (r.amount ?? 0) < 0) && !!r.category?.trim())
+    .filter((r) => coveringCategory(r.category!.trim(), lineCategories) != null)
+    .map((r) => ({ ...r, countsIn: scheduleLedger(r, accountLedgerOf) }))
+    .filter((r) => r.countsIn !== ledger);
 }

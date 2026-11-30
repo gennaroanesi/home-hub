@@ -35,7 +35,7 @@ describe("defaultCadences", () => {
   it("adds the period's own cadence to monthly and one-time lines", () => {
     expect([...defaultCadences("month")].sort()).toEqual(["MONTHLY", "ONCE"]);
     expect([...defaultCadences("quarter")].sort()).toEqual(["MONTHLY", "ONCE", "QUARTERLY"]);
-    expect([...defaultCadences("year")].sort()).toEqual(["ANNUALLY", "MONTHLY", "ONCE"]);
+    expect([...defaultCadences("year")].sort()).toEqual(["ANNUALLY", "MONTHLY", "ONCE", "QUARTERLY"]);
   });
 });
 

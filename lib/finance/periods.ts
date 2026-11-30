@@ -104,12 +104,13 @@ export function periodFromParam(s: string | null | undefined): Period | null {
 
 /**
  * Which budget lines a period shows when nothing was picked: a month shows
- * monthly lines, a quarter adds quarterly ones, a year adds yearly ones.
+ * monthly lines, a quarter adds quarterly ones, a year shows every line
+ * (monthly, quarterly and yearly all happen within it).
  * One-time lines are always in (filterBudgetView keeps them only in the
  * period their date falls in).
  */
 export function defaultCadences(kind: PeriodKind): Set<BudgetPeriod> {
   if (kind === "month") return new Set(["MONTHLY", "ONCE"]);
   if (kind === "quarter" || kind === "last3") return new Set(["MONTHLY", "QUARTERLY", "ONCE"]);
-  return new Set(["MONTHLY", "ANNUALLY", "ONCE"]);
+  return new Set(["MONTHLY", "QUARTERLY", "ANNUALLY", "ONCE"]);
 }

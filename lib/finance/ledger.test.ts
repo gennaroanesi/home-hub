@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOUSEHOLD, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger, outlookAccounts } from "./ledger";
+import { HOUSEHOLD, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger, outlookAccounts, schedulesInOtherBudgets } from "./ledger";
 import type { BudgetLine } from "./budget";
 import { CARD_PAYMENT_CATEGORY, TRANSFER_CATEGORY } from "./categories";
 
@@ -238,5 +238,20 @@ describe("outlookAccounts", () => {
   it("a person sees their own", () => {
     expect(outlookAccounts(accounts, "g").map((a) => a.id)).toEqual(["g-check"]);
     expect(outlookAccounts(accounts, "c")).toEqual([]);
+  });
+});
+
+describe("schedulesInOtherBudgets", () => {
+  const accountLedgerOf = (id: string) => (id === "g-check" ? "g" : "household");
+  const rules = [
+    { id: "m", description: "Mortgage", accountId: "g-check", amount: -3650, category: "Mortgage Payment" },
+    { id: "m2", description: "Mortgage (flagged)", accountId: "g-check", amount: -3650, category: "Mortgage Payment", ledger: "household" },
+    { id: "car", description: "BMW", accountId: "joint", amount: -2000, category: "Car Payment" },
+    { id: "ins", description: "Car insurance", accountId: "g-check", amount: -300, category: "Car Insurance: Auto" },
+  ];
+  it("finds a household bill paid from a personal account, not one flagged or already in", () => {
+    expect(schedulesInOtherBudgets(["Mortgage Payment"], "household", rules, accountLedgerOf).map((r) => [r.id, r.countsIn])).toEqual([["m", "g"]]);
+    expect(schedulesInOtherBudgets(["Car Payment", "Car Insurance"], "household", rules, accountLedgerOf).map((r) => r.id)).toEqual(["ins"]);
+    expect(schedulesInOtherBudgets(["Mortgage Payment"], "all", rules, accountLedgerOf)).toEqual([]);
   });
 });
