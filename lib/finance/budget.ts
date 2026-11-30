@@ -30,6 +30,8 @@ export type BudgetLine = {
   id: string;
   seriesId: string;
   name: string;
+  /** Set by linesForWindow on a series that starts inside the window: it budgets only from then. */
+  budgetFrom?: string | null;
   kind?: string | null;
   personId?: string | null;
   accountId?: string | null;
@@ -124,6 +126,27 @@ export function resolveBudgetLines(lines: BudgetLine[], onDate: string): BudgetL
     if (!cur || (line.effectiveFrom ?? "") > (cur.effectiveFrom ?? "")) best.set(line.seriesId, line);
   }
   return [...best.values()];
+}
+
+/**
+ * The lines a window shows: those in force on its resolution date, plus
+ * every series that starts later inside the window (a bonus in March seen
+ * from a 2027 view resolved at Jan 1, a line that begins next week). Such a
+ * series shows its first version there, budgeting only from its start
+ * (`budgetFrom`).
+ */
+export function linesForWindow(lines: BudgetLine[], window: DateRange, todayIso: string): BudgetLine[] {
+  const at = resolutionDate(window, todayIso);
+  const out = resolveBudgetLines(lines, at);
+  const have = new Set(out.map((l) => l.seriesId));
+  const later = new Map<string, BudgetLine>();
+  for (const l of lines) {
+    const from = l.effectiveFrom ?? "";
+    if (have.has(l.seriesId) || !from || from <= at || from > window.toIso) continue;
+    const cur = later.get(l.seriesId);
+    if (!cur || from < (cur.effectiveFrom ?? "")) later.set(l.seriesId, l);
+  }
+  return [...out, ...[...later.values()].map((l) => ({ ...l, budgetFrom: l.effectiveFrom }))];
 }
 
 /**
@@ -347,7 +370,9 @@ export function budgetedForRange(line: BudgetLine, range: DateRange): number {
     const at = line.effectiveFrom;
     return at && at >= range.fromIso && at <= range.toIso ? amount : 0;
   }
-  return amount * (monthsInRange(range) / PERIOD_MONTHS[period]);
+  // A series that starts inside the range budgets only from its start.
+  const r = line.budgetFrom && line.budgetFrom > range.fromIso ? { ...range, fromIso: line.budgetFrom } : range;
+  return amount * (monthsInRange(r) / PERIOD_MONTHS[period]);
 }
 
 export function elapsedFraction(window: DateRange, todayIso: string): number {
@@ -663,9 +688,10 @@ export function householdBudget(
   /** Contributions that didn't arrive as money in, per person (paid for the household directly; lib/finance/ledger.ts). */
   inKind?: Map<string, number>,
 ): HouseholdBudgetView {
-  const inForce = resolveBudgetLines(
+  const inForce = linesForWindow(
     lines.filter((l) => !isSpanLine(l)),
-    resolutionDate(window, todayIso),
+    window,
+    todayIso,
   );
   const spans = spanLinesFor(lines, window);
   const lineCats = inForce.filter((l) => budgetKind(l) === "EXPENSE").flatMap(bucketCategories);

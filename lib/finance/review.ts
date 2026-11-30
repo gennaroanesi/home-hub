@@ -11,8 +11,7 @@ import {
   budgetKind,
   monthsInRange,
   receivedByPerson,
-  resolutionDate,
-  resolveBudgetLines,
+  linesForWindow,
   seedFromHistory,
   spendByCategory,
   spendParts,
@@ -126,7 +125,7 @@ export function buildReview(input: {
   const prior = monthsIn({ fromIso: usualFrom, toIso: shiftMonth(monthStart(range.fromIso), -1) }).filter((ym) => ym >= firstMonth);
   const scale = monthsInRange(range);
   const medians = new Map(seedFromHistory(txs, prior).map((s) => [s.category, s.median * scale]));
-  const inForce = resolveBudgetLines(lines, resolutionDate(range, today)).filter((l) => budgetKind(l) === "EXPENSE");
+  const inForce = linesForWindow(lines, range, today).filter((l) => budgetKind(l) === "EXPENSE");
   const lineOf = new Map<string, BudgetLine>();
   for (const l of inForce) for (const c of bucketCategories(l)) lineOf.set(c, l);
   const byCategory: ReviewCategoryRow[] = [...new Set([...spent.keys(), ...medians.keys()])]

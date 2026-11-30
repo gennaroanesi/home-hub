@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { categoryParts, classify, effectiveCategory, parseLineItems, rulesFromDbRows, suggestPattern, CATEGORY_RULES } from "./categories";
 import { addMonthsAnchored, monthRange, occurrencesBetween, todayIso } from "./dates";
-import { budgetTransactions, isRefund, spendByCategory, totalOutflow, filterBudgetView, householdBudget, planBudgetChange, resolveBudgetLines, validateBudgetHistory, budgetedForRange, type BudgetLine } from "./budget";
+import { budgetTransactions, isRefund, spendByCategory, totalOutflow, filterBudgetView, householdBudget, planBudgetChange, resolveBudgetLines, validateBudgetHistory, budgetedForRange, linesForWindow, type BudgetLine } from "./budget";
 import { findScheduleMatches, planScheduleLinks, lowestPoint, nextDateAfter, nextDueAfterPaid, projectBalance, upcomingEvents } from "./recurring";
 import { goalProgress, milestoneViews } from "./goals";
 import { canTakeRuleLedger, canTakeScheduleLedger } from "./ledger";
@@ -549,5 +549,24 @@ describe("catch-up linking: an early mortgage payment that came in pending", () 
     const linked = { id: "t0", accountId: "chk", date: "2026-11-24", amount: -3200, description: "MR COOPER PAYMENT", status: "POSTED", recurringId: "m" };
     const dup = { id: "t1", accountId: "chk", date: "2026-11-25", amount: -3200, description: "MR COOPER PAYMENT", status: "POSTED" };
     expect(planScheduleLinks([linked, dup], [{ ...mortgage, nextDate: "2027-01-01" }])).toEqual([]);
+  });
+});
+
+describe("lines that start inside the window", () => {
+  const year = { fromIso: "2027-01-01", toIso: "2027-12-31", label: "2027" };
+  const line = (o: Record<string, unknown>) => ({ id: o.seriesId, name: o.seriesId, kind: "INCOME", period: "MONTHLY", amount: 0, ...o }) as any;
+  const lines = [
+    line({ seriesId: "rsu", period: "QUARTERLY", amount: 15000, effectiveFrom: "2027-01-01" }),
+    line({ seriesId: "bonus", period: "ONCE", amount: 20000, effectiveFrom: "2027-03-19" }),
+    line({ seriesId: "fly", kind: "EXPENSE", period: "QUARTERLY", amount: 10000, effectiveFrom: "2027-04-01", categories: ["Travel"] }),
+    line({ seriesId: "next", period: "ONCE", amount: 5000, effectiveFrom: "2028-02-01" }),
+  ];
+  it("a 2027 view seen from 2026 includes a bonus in March and a line from April, budgeting the latter only from then", () => {
+    const got = linesForWindow(lines, year, "2026-11-30");
+    expect(got.map((l) => l.seriesId).sort()).toEqual(["bonus", "fly", "rsu"]);
+    const by = new Map(got.map((l) => [l.seriesId, budgetedForRange(l, year)]));
+    expect(by.get("rsu")).toBe(60000);
+    expect(by.get("bonus")).toBe(20000);
+    expect(by.get("fly")).toBe(30000);
   });
 });
