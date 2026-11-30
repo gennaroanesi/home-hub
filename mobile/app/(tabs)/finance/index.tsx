@@ -13,6 +13,7 @@ import { callOp } from "../../../lib/ops";
 import { ACCENT, BudgetBar, Chip, openFinance, Card, FinanceHeader, HeaderButton, Money, WARN, ago, fs, useFinanceSync, type OpResultOf } from "../../../components/finance/ui";
 import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { groupAccountsByType } from "../../../../lib/finance/accounts";
+import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "../../../../lib/finance/ledger";
 
 type Summary = OpResultOf<"get_finance_summary">;
 
@@ -38,15 +39,17 @@ export default function FinanceOverview() {
   const [refreshing, setRefreshing] = useState(false);
   // Whose money: household, a person's own, or all (lib/finance/ledger.ts).
   const [ledger, setLedger] = useState("household");
+  // Which accounts the cash flow counts: checking (default) or checking + savings.
+  const [cashFlow, setCashFlow] = useState<CashFlowScope>("checking");
 
   const load = useCallback(async () => {
-    const r = await callOp("get_finance_summary", { ledger });
+    const r = await callOp("get_finance_summary", { ledger, cashFlow });
     if ("error" in r) setError(r.error);
     else {
       setError(null);
       setS(r.result);
     }
-  }, [ledger]);
+  }, [ledger, cashFlow]);
   const { syncing, sync } = useFinanceSync(() => void load());
 
   useEffect(() => {
@@ -142,9 +145,14 @@ export default function FinanceOverview() {
         {/* Cash flow: today's cash, then each scheduled payment with the balance after it (lib/finance/cash-forecast.ts). */}
         {s.forecast ? (
           <Card title="Cash flow · next 30 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              {CASH_FLOW_SCOPES.map((k) => (
+                <Chip key={k} label={CASH_FLOW_SCOPE_LABELS[k]} on={cashFlow === k} onPress={() => setCashFlow(k)} />
+              ))}
+            </View>
             <View style={fs.rowBetween}>
               <View>
-                <Text style={fs.muted}>Checking today</Text>
+                <Text style={fs.muted}>{CASH_FLOW_SCOPE_LABELS[cashFlow]} today</Text>
                 <Money value={s.forecast.start} />
               </View>
               <View style={{ alignItems: "center" }}>
@@ -169,7 +177,7 @@ export default function FinanceOverview() {
                 <Text style={[fs.muted, { color: WARN }]}>
                   {d.lowAccount
                     ? `${d.lowAccount.name} drops to ${fmtCurrency(d.lowAccount.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below its ${fmtCurrency(d.lowAccount.min, { cents: false })} minimum`
-                    : `Checking drops to ${fmtCurrency(d.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below ${s.forecast.buffer > 0 ? `the ${fmtCurrency(s.forecast.buffer, { cents: false })} buffer` : "zero"}`}
+                    : `${CASH_FLOW_SCOPE_LABELS[cashFlow]} drops to ${fmtCurrency(d.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below ${s.forecast.buffer > 0 ? `the ${fmtCurrency(s.forecast.buffer, { cents: false })} buffer` : "zero"}`}
                 </Text>
               );
             })()}

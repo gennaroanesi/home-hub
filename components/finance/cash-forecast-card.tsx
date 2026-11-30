@@ -11,23 +11,51 @@ import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Money } from "@/components/finance/ui";
 import { fmtDate } from "@/lib/finance/dates";
 import type { CashForecast } from "@/lib/finance/cash-forecast";
+import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "@/lib/finance/ledger";
 
-export function CashForecastCard({ forecast, accountCount }: { forecast: CashForecast; accountCount: number }) {
+export function CashForecastCard({
+  forecast,
+  accountCount,
+  scope,
+  onScope,
+}: {
+  forecast: CashForecast;
+  accountCount: number;
+  /** Which accounts it counts: checking (default) or checking + savings. */
+  scope: CashFlowScope;
+  onScope: (s: CashFlowScope) => void;
+}) {
+  const what = scope === "savings" ? "Checking + savings" : "Checking";
   const f = forecast;
   const dips = f.rows.filter((r) => r.low);
   const first = dips[0];
   return (
     <Card shadow="sm">
-      <CardHeader className="flex justify-between">
+      <CardHeader className="flex justify-between gap-2 flex-wrap">
         <span className="font-semibold">Cash flow · next 30 days</span>
-        <NextLink href="/finance/scheduled" className="text-xs text-primary">
-          Scheduled →
-        </NextLink>
+        <div className="flex items-center gap-3">
+          <div className="inline-flex rounded-md border border-default-200 overflow-hidden text-xs" role="group" aria-label="Accounts counted">
+            {CASH_FLOW_SCOPES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => onScope(s)}
+                className={`px-2 py-1 ${scope === s ? "bg-primary text-primary-foreground" : "text-default-600 hover:bg-default-100"}`}
+                aria-pressed={scope === s}
+              >
+                {CASH_FLOW_SCOPE_LABELS[s]}
+              </button>
+            ))}
+          </div>
+          <NextLink href="/finance/scheduled" className="text-xs text-primary">
+            Scheduled →
+          </NextLink>
+        </div>
       </CardHeader>
       <CardBody className="gap-3 pt-0">
         <div className="grid grid-cols-3 gap-2 text-sm">
           <div>
-            <div className="text-xs text-default-500">Checking today</div>
+            <div className="text-xs text-default-500">{what} today</div>
             <Money value={f.start} className="font-semibold" />
           </div>
           <div>
@@ -53,7 +81,7 @@ export function CashForecastCard({ forecast, accountCount }: { forecast: CashFor
               </>
             ) : (
               <>
-                Checking drops to <Money value={first.balance} /> on {fmtDate(first.date)} ({first.description}), below {f.buffer > 0 ? <>the <Money value={f.buffer} /> buffer</> : "zero"}.
+                {what} drops to <Money value={first.balance} /> on {fmtDate(first.date)} ({first.description}), below {f.buffer > 0 ? <>the <Money value={f.buffer} /> buffer</> : "zero"}.
               </>
             )}
             {dips.length > 1 && ` ${dips.length - 1} more dip${dips.length > 2 ? "s" : ""} below.`}
@@ -65,7 +93,7 @@ export function CashForecastCard({ forecast, accountCount }: { forecast: CashFor
           <ul className="text-sm flex flex-col divide-y divide-default-100">
             <li className="flex items-center justify-between py-1.5 gap-2 text-default-500">
               <span className="w-14 shrink-0">Today</span>
-              <span className="flex-1">Checking{accountCount > 1 ? ` (${accountCount} accounts)` : ""}</span>
+              <span className="flex-1">{what}{accountCount > 1 ? ` (${accountCount} accounts)` : ""}</span>
               <span className="w-24 text-right" />
               <Money value={f.start} className="w-24 text-right" />
             </li>

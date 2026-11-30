@@ -301,15 +301,25 @@ export function allLedgersBudget(
 }
 
 /**
- * The accounts the overview's cash flow (cashForecast) runs through:
- * checking only. Savings is a reserve, not spending money, so it doesn't
- * prop up the total; a transfer into savings is money leaving checking.
- * The household (and everyone) view takes every active checking account,
- * whoever owns it (a paycheck landing in a personal checking is still the
- * household's money moving); a person's view, only their own.
+ * Which accounts the overview's cash flow counts, chosen on the card
+ * itself: "checking" (the default; savings is a reserve, not spending
+ * money, so a transfer into it is money leaving) or "savings" (checking +
+ * savings + cash).
  */
-export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(accounts: T[], ledger: string): T[] {
+export const CASH_FLOW_SCOPES = ["checking", "savings"] as const;
+export type CashFlowScope = (typeof CASH_FLOW_SCOPES)[number];
+export const CASH_FLOW_SCOPE_LABELS: Record<CashFlowScope, string> = { checking: "Checking", savings: "Checking + savings" };
+
+/**
+ * The accounts the overview's cash flow (cashForecast) runs through, for
+ * the scope chosen on the card. The household (and everyone) view takes
+ * every such active account, whoever owns it (a paycheck landing in a
+ * personal checking is still the household's money moving); a person's
+ * view, only their own.
+ */
+export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(accounts: T[], ledger: string, scope: CashFlowScope = "checking"): T[] {
+  const types = scope === "savings" ? ["CHECKING", "SAVINGS", "CASH"] : ["CHECKING"];
   return accounts.filter(
-    (a) => a.active !== false && a.type === "CHECKING" && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
+    (a) => a.active !== false && types.includes(a.type ?? "") && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
   );
 }

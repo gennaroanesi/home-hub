@@ -232,6 +232,9 @@ describe("outlookAccounts", () => {
     expect(outlookAccounts(accounts, "household").map((a) => a.id)).toEqual(["joint", "g-check"]);
     expect(outlookAccounts(accounts, "all").map((a) => a.id)).toEqual(["joint", "g-check"]);
   });
+  it("checking + savings when asked", () => {
+    expect(outlookAccounts(accounts, "household", "savings").map((a) => a.id)).toEqual(["joint", "g-check", "c-save"]);
+  });
   it("a person sees their own", () => {
     expect(outlookAccounts(accounts, "g").map((a) => a.id)).toEqual(["g-check"]);
     expect(outlookAccounts(accounts, "c")).toEqual([]);

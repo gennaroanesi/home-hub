@@ -23,7 +23,7 @@ import { BudgetBar, EmptyState, Money, PersonChip, ago } from "@/components/fina
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { groupAccountsByType, householdAccounts } from "@/lib/finance/accounts";
 import { type HouseholdBudgetView } from "@/lib/finance/budget";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger, outlookAccounts } from "@/lib/finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES, type CashFlowScope } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { effectiveCategory, UNCATEGORIZED } from "@/lib/finance/categories";
 import { addDays, fmtCurrency, fmtDate, monthRange, todayIso } from "@/lib/finance/dates";
@@ -34,6 +34,7 @@ import { lowestPoint, projectBalance, upcomingEvents, type ProjectedEvent, type 
 import { listAllPages } from "@/lib/list-all";
 import { CashForecastCard } from "@/components/finance/cash-forecast-card";
 import { cashForecast } from "@/lib/finance/cash-forecast";
+import { useUrlState } from "@/components/use-url-state";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -121,7 +122,11 @@ export default function FinanceOverviewPage() {
       });
   }, [refs.accounts, ledger, schedules, today]);
 
-  const forecast = useMemo(() => cashForecast(outlookAccounts(refs.accounts, ledger), schedules, today, 30), [refs.accounts, ledger, schedules, today]);
+  // Which accounts the cash flow counts (?cashflow=savings), checking by default.
+  const [scopeParam, setScope] = useUrlState("cashflow", "checking");
+  const scope: CashFlowScope = (CASH_FLOW_SCOPES as readonly string[]).includes(scopeParam) ? (scopeParam as CashFlowScope) : "checking";
+  const forecastAccounts = useMemo(() => outlookAccounts(refs.accounts, ledger, scope), [refs.accounts, ledger, scope]);
+  const forecast = useMemo(() => cashForecast(forecastAccounts, schedules, today, 30), [forecastAccounts, schedules, today]);
 
   const reloadAll = async () => {
     await refs.reload();
@@ -244,7 +249,7 @@ export default function FinanceOverviewPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Cash flow: today's cash, then each scheduled payment with the balance after it */}
-          <CashForecastCard forecast={forecast} accountCount={outlooks.length} />
+          <CashForecastCard forecast={forecast} accountCount={forecastAccounts.length} scope={scope} onScope={(s) => setScope(s)} />
 
           {/* Budget headline */}
           <Card shadow="sm">

@@ -27,7 +27,7 @@ import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
 import { defaultCadences, periodContaining, periodFromParam, periodRange, periodToParam } from "../finance/periods";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts } from "../finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES } from "../finance/ledger";
 import { CSV_FORMATS, newCsvRows, parseBankCsv } from "../finance/csv-import";
 import { importHash } from "../finance/sync-engine";
 import { findRefundPurchase, mayBeRefund, refundFields, refundNote } from "../finance/refunds";
@@ -128,6 +128,7 @@ export const getFinanceSummary = defineOp({
   input: z.object({
     month: MONTH.optional().describe("YYYY-MM; default this month."),
     ledger: LEDGER_PARAM.optional(),
+    cashFlow: z.enum(CASH_FLOW_SCOPES).optional().describe("Which accounts the cash-flow forecast counts: checking (default) or savings (checking + savings)"),
   }),
   output: z.object({
     month: z.string(),
@@ -180,6 +181,7 @@ export const getFinanceSummary = defineOp({
     lowPoint: z.object({ account: z.string(), date: z.string(), balance: z.number(), belowBuffer: z.boolean() }).nullable(),
     forecast: z
       .object({
+        scope: z.enum(CASH_FLOW_SCOPES),
         fromIso: z.string(),
         toIso: z.string(),
         start: z.number().describe("Total balance today across the checking accounts in this view (savings left out)"),
@@ -297,7 +299,7 @@ export const getFinanceSummary = defineOp({
       },
       upcoming,
       lowPoint,
-      forecast: cashForecast(outlookAccounts(accounts, ledger), schedules as any, today, 30),
+      forecast: { scope: input.cashFlow ?? "checking", ...cashForecast(outlookAccounts(accounts, ledger, input.cashFlow ?? "checking"), schedules as any, today, 30) },
       goals: goalProgress(goals, accounts, today)
         .filter((g) => g.goal.active !== false && fundedInLedger(goalAccountIds(g.goal), accounts, ledger))
         .map((g) => ({
