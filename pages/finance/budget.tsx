@@ -124,13 +124,16 @@ export default function BudgetPage() {
     }
   }
 
-  async function removeVersion(seriesId: string, v: BudgetLine) {
+  async function removeVersion(seriesId: string, v: BudgetLine, only: boolean) {
     const when = `${fmtDate(v.effectiveFrom, { month: "short", day: "numeric", year: "numeric" })} → ${v.effectiveTo ? fmtDate(v.effectiveTo, { month: "short", day: "numeric", year: "numeric" }) : "open"}`;
-    if (!confirm(`Remove the ${fmtCurrency(v.amount, { cents: false })} version of “${v.name}” (${when})? The version before it takes those days back, if it runs right up to it.`)) return;
+    const ask = only
+      ? `Delete “${v.name}”? It's its only version, so the line goes away entirely, past periods included. To stop it from a date and keep its history, use End instead.`
+      : `Remove the ${fmtCurrency(v.amount, { cents: false })} version of “${v.name}” (${when})? The version before it takes those days back, if it runs right up to it.`;
+    if (!confirm(ask)) return;
     const r = await callOp(financeClient, "save_finance_budget", { seriesId, removeVersionId: v.id });
     if ("error" in r) addToast({ title: "Couldn't remove it", description: r.error, color: "danger" });
     else {
-      addToast({ title: "Version removed", color: "success" });
+      addToast({ title: only ? "Line deleted" : "Version removed", color: "success" });
       load();
     }
   }
@@ -577,7 +580,15 @@ export default function BudgetPage() {
                             <Button size="sm" isIconOnly variant="light" aria-label="Edit this version" onPress={() => setDraft(draftFromLine(v, newFrom, "correct"))}>
                               <FaPen />
                             </Button>
-                            <Button size="sm" isIconOnly variant="light" color="danger" aria-label="Remove this version" isDisabled={s.versions.length < 2} onPress={() => removeVersion(s.seriesId, v)}>
+                            <Button
+                              size="sm"
+                              isIconOnly
+                              variant="light"
+                              color="danger"
+                              aria-label={s.versions.length < 2 ? "Delete this line" : "Remove this version"}
+                              title={s.versions.length < 2 ? "Delete this line" : "Remove this version"}
+                              onPress={() => removeVersion(s.seriesId, v, s.versions.length < 2)}
+                            >
                               <FaTrash />
                             </Button>
                           </span>

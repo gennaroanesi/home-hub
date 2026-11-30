@@ -570,6 +570,10 @@ describe("lines that start inside the window", () => {
     expect(by.get("bonus")).toBe(20000);
     expect(by.get("fly")).toBe(30000);
   });
+  it("a deleted (switched-off) line that would start inside the window stays out", () => {
+    const off = { ...lines[1], active: false };
+    expect(linesForWindow([lines[0], off], year, "2026-11-30").map((l) => l.seriesId)).toEqual(["rsu"]);
+  });
 });
 
 describe("income by category, invested income, keep", () => {

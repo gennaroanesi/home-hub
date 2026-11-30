@@ -142,7 +142,7 @@ export function linesForWindow(lines: BudgetLine[], window: DateRange, todayIso:
   const later = new Map<string, BudgetLine>();
   for (const l of lines) {
     const from = l.effectiveFrom ?? "";
-    if (have.has(l.seriesId) || !from || from <= at || from > window.toIso) continue;
+    if (l.active === false || have.has(l.seriesId) || !from || from <= at || from > window.toIso) continue;
     const cur = later.get(l.seriesId);
     if (!cur || from < (cur.effectiveFrom ?? "")) later.set(l.seriesId, l);
   }
