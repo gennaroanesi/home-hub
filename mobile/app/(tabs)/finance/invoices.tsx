@@ -25,6 +25,7 @@ import { usePeople } from "../../../lib/use-people";
 import { usePerson } from "../../../lib/use-person";
 import { invoiceOwnerIds, invoiceOwnerLabel } from "../../../../lib/finance/invoice-owner";
 import { fmtDate } from "../../../../lib/finance/dates";
+import { useLinkParam } from "../../../components/useLinkParam";
 import {
   INVOICE_INBOX,
   filterInvoices,
@@ -61,6 +62,8 @@ export default function FinanceInvoices() {
   const [query, setQuery] = useState("");
   const [owner, setOwner] = useState("all");
   const [openId, setOpenId] = useState<string | null>(null);
+  // Opened from a link (?invoice=…, lib/deep-link.ts).
+  useLinkParam("invoice", true, setOpenId);
   const { people } = usePeople();
   const me = usePerson();
   const viewerId = me.status === "found" ? me.person.id : null;

@@ -9,7 +9,7 @@
 // account is picked, like the web.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -23,6 +23,8 @@ import { useSpendGroups } from "../../../components/finance/SpendGroupField";
 import { ACCENT, Chip, FinanceHeader, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
 import { fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
+import { useLinkParam } from "../../../components/useLinkParam";
+import { getClient } from "../../../lib/amplify";
 
 type Result = OpResultOf<"list_finance_transactions">;
 
@@ -49,6 +51,29 @@ export default function FinanceTransactions() {
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<FinanceTx | null>(null);
   const [groups] = useSpendGroups();
+
+  // Opened from a link (?tx=…, lib/deep-link.ts): show that transaction's
+  // month, unfiltered, and open it once the list is in.
+  const [pendingTx, setPendingTx] = useState<{ id: string; month: string } | null>(null);
+  useLinkParam("tx", true, (id) => {
+    void (async () => {
+      const { data: row } = await getClient().models.homeFinanceTransaction.get({ id }).catch(() => ({ data: null }));
+      if (!row?.date) return Alert.alert("That transaction isn't here", "It may have been deleted.");
+      setFilters({ ...NO_FILTERS });
+      setTyped("");
+      setQuery("");
+      setMonth(row.date.slice(0, 7));
+      setPendingTx({ id, month: row.date.slice(0, 7) });
+    })();
+  });
+  useEffect(() => {
+    if (!pendingTx || !data || loading) return;
+    const tx = data.transactions.find((t) => t.id === pendingTx.id);
+    if (tx) {
+      setEditing(tx);
+      setPendingTx(null);
+    } else if (month === pendingTx.month) setPendingTx(null);
+  }, [pendingTx, data, loading, month]);
   const groupName = useMemo(() => new Map(groups.map((g) => [g.id, g.name])), [groups]);
 
   // Search as you type, a beat after the last keystroke.

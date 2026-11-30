@@ -33,6 +33,7 @@ import { TripsView } from "../../../../components/wardrobe/TripsView";
 import { ItemFormModal } from "../../../../components/wardrobe/ItemFormModal";
 import { LookFormModal, type LookDraft } from "../../../../components/wardrobe/LookFormModal";
 import { ProfileFormModal } from "../../../../components/wardrobe/ProfileFormModal";
+import { useLinkParam } from "../../../../components/useLinkParam";
 
 type Tab = "CLOSET" | "LOOKS" | "SUGGEST" | "TRIPS";
 
@@ -55,6 +56,15 @@ export default function Wardrobe() {
   const [itemModal, setItemModal] = useState<{ editing: WardrobeItem | null } | null>(null);
   const [lookModal, setLookModal] = useState<{ editing: WardrobeLook | null; draft: LookDraft | null } | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+
+  // Opened from a link (?item=…, lib/deep-link.ts): that item, in its owner's closet.
+  useLinkParam("item", data.items.length > 0, (id) => {
+    const it = data.items.find((i) => i.id === id);
+    if (!it) return;
+    if (it.ownerPersonId) setPersonId(it.ownerPersonId);
+    setTab("CLOSET");
+    setItemModal({ editing: it });
+  });
 
   // Start on the signed-in person, else the first member.
   useEffect(() => {

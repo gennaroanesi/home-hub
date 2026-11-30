@@ -23,6 +23,7 @@ import { formatRecurrence } from "../../../lib/recurrence";
 import { formatAssignees, usePeople, type Person } from "../../../lib/use-people";
 import { TaskFormModal } from "../../../components/TaskFormModal";
 import type { Schema } from "../../../../amplify/data/resource";
+import { useLinkParam } from "../../../components/useLinkParam";
 
 type Task = Schema["homeTask"]["type"];
 type StatusFilter = "open" | "completed" | "all";
@@ -167,6 +168,12 @@ export default function Tasks() {
     setEditing(task);
     setModalOpen(true);
   }
+
+  // Opened from a link (?task=…, lib/deep-link.ts).
+  useLinkParam("task", tasks.length > 0, (id) => {
+    const t = tasks.find((x) => x.id === id);
+    if (t) openEdit(t);
+  });
 
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>

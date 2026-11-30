@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { appPathForIncomingUrl, appRouteForWebPath } from "./deep-link";
+
+describe("web links → app screens", () => {
+  it("opens the shared thing's screen", () => {
+    expect(appRouteForWebPath("/finance/transactions?tx=t1")).toBe("/finance/transactions?tx=t1");
+    expect(appRouteForWebPath("/finance/transactions?account=a,b&period=2026-10")).toBe("/finance/transactions?accountId=a&month=2026-10");
+    expect(appRouteForWebPath("/inventory?item=i1&category=guns")).toBe("/more/inventory/i1");
+    expect(appRouteForWebPath("/inventory?category=guns")).toBe("/more/inventory");
+    expect(appRouteForWebPath("/documents?doc=d1")).toBe("/more/documents/d1");
+    expect(appRouteForWebPath("/contacts?person=p1")).toBe("/more/contacts/p1");
+    expect(appRouteForWebPath("/admin/people?person=p1")).toBe("/more/contacts/p1");
+    expect(appRouteForWebPath("/calendar?event=e1&view=day")).toBe("/calendar?event=e1");
+    expect(appRouteForWebPath("/tasks?task=k1")).toBe("/more/tasks?task=k1");
+    expect(appRouteForWebPath("/finance/invoices?invoice=v1")).toBe("/finance/invoices?invoice=v1");
+    expect(appRouteForWebPath("/finance/groups?group=g1")).toBe("/finance/groups?id=g1");
+    expect(appRouteForWebPath("/finance/accounts/a1")).toBe("/finance/account?id=a1");
+    expect(appRouteForWebPath("/trips/t9")).toBe("/more/trips/t9");
+    expect(appRouteForWebPath("/checklists?open=c1")).toBe("/more/checklists/c1");
+    expect(appRouteForWebPath("/wardrobe/gennaro?item=w1")).toBe("/more/wardrobe?item=w1");
+    expect(appRouteForWebPath("/finance/budget?period=2026-10")).toBe("/finance/budget");
+    expect(appRouteForWebPath("/")).toBe("/");
+    expect(appRouteForWebPath("/security")).toBeNull();
+  });
+  it("only takes over our own web links", () => {
+    expect(appPathForIncomingUrl("https://home.cristinegennaro.com/tasks?task=k1")).toBe("/more/tasks?task=k1");
+    expect(appPathForIncomingUrl("https://home.cristinegennaro.com/security")).toBe("/");
+    expect(appPathForIncomingUrl("https://evil.example/tasks")).toBe("/");
+    expect(appPathForIncomingUrl("/more/tasks")).toBe("/more/tasks");
+    expect(appPathForIncomingUrl("homehub://more/tasks")).toBe("homehub://more/tasks");
+  });
+});

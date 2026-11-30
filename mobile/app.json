@@ -27,7 +27,10 @@
         },
         "NSPhotoLibraryUsageDescription": "Home Hub uses your photo library to attach images to messages with Janet.",
         "NSCameraUsageDescription": "Home Hub uses your camera to take photos to attach to messages with Janet."
-      }
+      },
+      "associatedDomains": [
+        "applinks:home.cristinegennaro.com"
+      ]
     },
     "plugins": [
       "expo-router",

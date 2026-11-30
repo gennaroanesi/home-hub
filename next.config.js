@@ -30,7 +30,11 @@ const nextConfig = {
   // clients configured with the old URL working (a rewrite, not a redirect,
   // so POST bodies and the Authorization header pass through untouched).
   async rewrites() {
-    return [{ source: "/api/muse/:path*", destination: "/api/v1/:path*" }];
+    return [
+      { source: "/api/muse/:path*", destination: "/api/v1/:path*" },
+      // iOS Universal Links: the phone app opens links to this site.
+      { source: "/.well-known/apple-app-site-association", destination: "/api/apple-app-site-association" },
+    ];
   },
 };
 

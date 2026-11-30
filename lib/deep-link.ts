@@ -1,0 +1,114 @@
+// A link to the web app (home.cristinegennaro.com/...) → the phone app's
+// screen for it, so a shared link (components/share-link.tsx) opens in the
+// app: iOS hands the app the URL (Universal Links, applinks: in
+// mobile/app.json + /.well-known/apple-app-site-association), and
+// mobile/app/+native-intent.tsx asks this where to go. null = the app has
+// no screen for it (opens Home). Pure, shared by web (tests) and phone.
+
+export const WEB_HOST = "home.cristinegennaro.com";
+
+const FINANCE_SCREENS = new Set([
+  "accounts",
+  "budget",
+  "categories",
+  "goals",
+  "groups",
+  "invoices",
+  "net-worth",
+  "paychecks",
+  "review",
+  "rules",
+  "scheduled",
+  "tax-outlook",
+  "transactions",
+]);
+
+const enc = encodeURIComponent;
+const withQuery = (path: string, q: Record<string, string | undefined>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) p.set(k, v);
+  const s = p.toString();
+  return s ? `${path}?${s}` : path;
+};
+
+/** The app route for a web path + query ("/inventory?item=abc" → "/more/inventory/abc"). */
+export function appRouteForWebPath(pathAndQuery: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(pathAndQuery, `https://${WEB_HOST}`);
+  } catch {
+    return null;
+  }
+  const q = (k: string) => url.searchParams.get(k) ?? undefined;
+  const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const [a, b] = parts;
+
+  switch (a) {
+    case undefined:
+      return "/";
+    case "finance": {
+      if (!b) return "/finance";
+      if (b === "transactions") {
+        const period = q("period") ?? q("month");
+        return withQuery("/finance/transactions", {
+          tx: q("tx"),
+          accountId: q("account")?.split(",")[0],
+          categories: q("category"),
+          uncategorized: q("uncategorized"),
+          ledger: q("ledger"),
+          month: period && /^\d{4}-\d{2}$/.test(period) ? period : undefined,
+        });
+      }
+      if (b === "invoices") return withQuery("/finance/invoices", { invoice: q("invoice") });
+      if (b === "groups") return withQuery("/finance/groups", { id: q("group") });
+      if (b === "accounts" && parts[2]) return withQuery("/finance/account", { id: parts[2] });
+      if (b === "loans" && parts[2]) return withQuery("/finance/loan", { id: parts[2] });
+      return FINANCE_SCREENS.has(b) ? `/finance/${b}` : "/finance";
+    }
+    case "inventory":
+      return q("item") ? `/more/inventory/${enc(q("item")!)}` : "/more/inventory";
+    case "documents":
+      return q("doc") ? `/more/documents/${enc(q("doc")!)}` : "/more/documents";
+    case "contacts":
+      return q("person") ? `/more/contacts/${enc(q("person")!)}` : withQuery("/more/contacts", { tab: q("tab") });
+    case "admin":
+      if (b === "people") return q("person") ? `/more/contacts/${enc(q("person")!)}` : "/more/household";
+      return null;
+    case "checklists":
+      return q("open") ? `/more/checklists/${enc(q("open")!)}` : withQuery("/more/checklists", { tab: q("tab") });
+    case "trips":
+      return b ? `/more/trips/${enc(b)}` : "/more/trips";
+    case "wardrobe":
+      return withQuery("/more/wardrobe", { item: q("item") });
+    case "calendar":
+      return withQuery("/calendar", { event: q("event") });
+    case "tasks":
+      return withQuery("/more/tasks", { task: q("task") });
+    case "week":
+      return "/week";
+    case "agent":
+      return "/agent";
+    case "health":
+      return "/more/health";
+    case "shopping":
+      return "/more/shopping";
+    case "reminders":
+      return "/more/reminders";
+    case "devices":
+      return "/more/home";
+    default:
+      return null;
+  }
+}
+
+/**
+ * What the app should open for a URL it was handed: a web link → its
+ * screen (Home when there's none); anything else (the app's own homehub://
+ * links, notifications) unchanged.
+ */
+export function appPathForIncomingUrl(path: string): string {
+  const m = /^https?:\/\/([^/?#]+)(.*)$/i.exec(path);
+  if (!m) return path;
+  if (m[1].toLowerCase() !== WEB_HOST) return "/";
+  return appRouteForWebPath(m[2] || "/") ?? "/";
+}

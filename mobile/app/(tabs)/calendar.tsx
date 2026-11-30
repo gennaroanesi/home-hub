@@ -33,6 +33,7 @@ import {
 import { formatAssignees, usePeople, type Person } from "../../lib/use-people";
 import { EventFormModal } from "../../components/EventFormModal";
 import type { Schema } from "../../../amplify/data/resource";
+import { useLinkParam } from "../../components/useLinkParam";
 
 type Event = Schema["homeCalendarEvent"]["type"];
 
@@ -114,6 +115,12 @@ export default function Calendar() {
     setEditing(event);
     setModalOpen(true);
   }
+
+  // Opened from a link (?event=…, lib/deep-link.ts).
+  useLinkParam("event", !loading, (id) => {
+    const ev = events.find((e) => e.id === id);
+    if (ev) openEdit(ev);
+  });
 
   // FlatList wants a flat array; we flatten section headers + rows
   // into discrete items. Keeping it flat (vs SectionList) matches the
