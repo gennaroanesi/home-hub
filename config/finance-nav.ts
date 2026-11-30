@@ -25,8 +25,8 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     name: "Spending",
     icon: FaExchangeAlt,
     pages: [
-      { name: "Transactions", href: "/finance/transactions" },
       { name: "Review", href: "/finance/review" },
+      { name: "Transactions", href: "/finance/transactions" },
       { name: "Groups", href: "/finance/groups" },
     ],
   },

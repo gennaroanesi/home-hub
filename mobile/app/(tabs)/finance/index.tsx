@@ -24,8 +24,8 @@ const GROUPS = [
   {
     name: "Spending",
     items: [
-      { label: "Transactions", icon: "list-outline", route: "transactions" },
       { label: "Monthly review", icon: "checkmark-done-outline", route: "review" },
+      { label: "Transactions", icon: "list-outline", route: "transactions" },
       { label: "Spend groups", icon: "albums-outline", route: "groups" },
     ],
   },
