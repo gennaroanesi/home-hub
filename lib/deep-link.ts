@@ -10,6 +10,7 @@ export const WEB_HOST = "home.cristinegennaro.com";
 const FINANCE_SCREENS = new Set([
   "accounts",
   "budget",
+  "cash-flow",
   "categories",
   "goals",
   "groups",

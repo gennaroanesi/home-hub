@@ -102,6 +102,7 @@ export type FinanceRoute =
   | "transactions"
   | "budget"
   | "scheduled"
+  | "cash-flow"
   | "goals"
   | "accounts"
   | "net-worth"

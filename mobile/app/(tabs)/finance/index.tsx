@@ -33,6 +33,7 @@ const GROUPS = [
     name: "Planning",
     items: [
       { label: "Budget", icon: "pie-chart-outline", route: "budget" },
+      { label: "Cash flow", icon: "water-outline", route: "cash-flow" },
       { label: "Scheduled", icon: "calendar-outline", route: "scheduled" },
       { label: "Goals", icon: "flag-outline", route: "goals" },
     ],
@@ -170,7 +171,7 @@ export default function FinanceOverview() {
 
         {/* Cash flow: today's cash, then each scheduled payment with the balance after it (lib/finance/cash-forecast.ts). */}
         {s.forecast ? (
-          <Card title="Cash flow · next 30 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
+          <Card title="Cash flow · next 30 days" link="Plan" onLink={() => openFinance("cash-flow")}>
             <View style={{ flexDirection: "row", gap: 6 }}>
               {CASH_FLOW_SCOPES.map((k) => (
                 <Chip key={k} label={CASH_FLOW_SCOPE_LABELS[k]} on={cashFlow === k} onPress={() => setCashFlow(k)} />
