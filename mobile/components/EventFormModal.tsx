@@ -36,6 +36,7 @@ import { listAllPages } from "../../lib/list-all";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
 import { PeoplePicker } from "./PeoplePicker";
+import { callOp } from "../lib/ops";
 import type { Schema } from "../../amplify/data/resource";
 import { AttachmentSection } from "./AttachmentSection";
 
@@ -167,7 +168,24 @@ export function EventFormModal({
     setEndAt(new Date(endAt.getTime() + delta));
   }
 
+  // A read-only feed's event: only who it's for can change (kept across syncs).
+  async function saveAssignment() {
+    if (!event) return;
+    setBusy(true);
+    try {
+      const r = await callOp("assign_event_people", { eventId: event.id, personIds: assignedIds });
+      if ("error" in r) throw new Error(r.error);
+      onSaved();
+      onClose();
+    } catch (err: any) {
+      Alert.alert("Save failed", err?.message ?? String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save() {
+    if (isImported) return saveAssignment();
     if (!title.trim()) {
       Alert.alert("Title required");
       return;
@@ -252,19 +270,15 @@ export function EventFormModal({
           <Text style={styles.headerTitle}>
             {event ? (isImported ? "Imported event" : "Edit event") : "New event"}
           </Text>
-          {isImported ? (
-            <View style={{ width: 50 }} />
-          ) : (
-            <Pressable onPress={save} disabled={busy}>
-              {busy ? (
-                <ActivityIndicator />
-              ) : (
-                <Text style={[styles.save, !title.trim() && styles.disabled]}>
-                  Save
-                </Text>
-              )}
-            </Pressable>
-          )}
+          <Pressable onPress={save} disabled={busy}>
+            {busy ? (
+              <ActivityIndicator />
+            ) : (
+              <Text style={[styles.save, !isImported && !title.trim() && styles.disabled]}>
+                Save
+              </Text>
+            )}
+          </Pressable>
         </View>
 
         <ScrollView
@@ -274,8 +288,8 @@ export function EventFormModal({
           {isImported && (
             <View style={styles.importedBanner}>
               <Text style={styles.importedText}>
-                This event was imported from an external calendar feed and is
-                read-only here. Edit it in the source calendar.
+                This event comes from an external calendar and is read-only
+                here; edit it in that calendar. You can still say who it&apos;s for.
               </Text>
             </View>
           )}
@@ -378,7 +392,8 @@ export function EventFormModal({
             onChange={setAssignedIds}
             placeholder="Household"
             title="Assigned to"
-            disabled={formDisabled}
+            // Who it's for can change even on a read-only feed's event.
+            disabled={busy}
           />
           <Text style={styles.muted}>None selected = household event</Text>
 

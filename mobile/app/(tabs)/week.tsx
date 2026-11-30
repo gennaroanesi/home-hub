@@ -12,6 +12,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp, type OpCallResult } from "../../lib/ops";
+import { getClient } from "../../lib/amplify";
+import type { Schema } from "../../../amplify/data/resource";
 import { usePerson } from "../../lib/use-person";
 import { usePeople } from "../../lib/use-people";
 import { EventFormModal } from "../../components/EventFormModal";
@@ -65,6 +67,7 @@ export default function WeekPlanner() {
   const [savingNotes, setSavingNotes] = useState(false);
   // Day a new event starts on (null = closed), and the new-task form.
   const [eventDate, setEventDate] = useState<string | null>(null);
+  const [openedEvent, setOpenedEvent] = useState<Schema["homeCalendarEvent"]["type"] | null>(null);
   const [taskOpen, setTaskOpen] = useState(false);
 
   // Bumped by every save: a reload that started before a later save would
@@ -155,6 +158,12 @@ export default function WeekPlanner() {
 
   const adultsOf = (pl: NonNullable<typeof plan>) => pl.people.filter((x) => x.tracksWork !== false).map((x) => x.id);
 
+  async function openEvent(e: WeekEvent) {
+    const { data } = await getClient().models.homeCalendarEvent.get({ id: e.id });
+    if (data) setOpenedEvent(data);
+    else pickPeople(e);
+  }
+
   function pickPeople(e: WeekEvent) {
     if (!plan) return;
     Alert.alert(e.title, "Who is it for?", [
@@ -180,7 +189,8 @@ export default function WeekPlanner() {
   const savedNotes = plan.review?.notes ?? "";
 
   const eventRow = (e: WeekEvent) => (
-    <Pressable key={e.key} onPress={() => pickPeople(e)} style={({ pressed }) => [styles.event, flagged.has(e.key) && styles.eventFlagged, pressed && styles.pressed]}>
+    // Tap: the event itself; hold: the quick "who is it for".
+    <Pressable key={e.key} onPress={() => void openEvent(e)} onLongPress={() => pickPeople(e)} delayLongPress={350} style={({ pressed }) => [styles.event, flagged.has(e.key) && styles.eventFlagged, pressed && styles.pressed]}>
       <Text style={styles.eventTime}>{e.allDay ? "All day" : fmtTime(e.start)}</Text>
       <Text style={styles.eventTitle} numberOfLines={2}>
         {e.title}
@@ -377,6 +387,16 @@ export default function WeekPlanner() {
         <Sections plan={plan} />
       </ScrollView>
 
+      <EventFormModal
+        visible={openedEvent !== null}
+        event={openedEvent}
+        people={people}
+        onClose={() => setOpenedEvent(null)}
+        onSaved={() => {
+          setOpenedEvent(null);
+          void load();
+        }}
+      />
       <EventFormModal
         visible={eventDate !== null}
         event={null}
