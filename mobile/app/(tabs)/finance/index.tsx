@@ -18,33 +18,28 @@ import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "..
 type Summary = OpResultOf<"get_finance_summary">;
 
 // The finance screens in the same groups as the web's sidebar
-// (config/finance-nav.ts): Spending, Planning, Net worth, Income & tax.
+// (config/finance-nav.ts): Spending, Planning, Net worth, Income & tax, Setup.
 // Categories is phone-only (the web manages them from Transactions).
 const GROUPS = [
   {
     name: "Spending",
     items: [
       { label: "Transactions", icon: "list-outline", route: "transactions" },
-      { label: "Budget", icon: "pie-chart-outline", route: "budget" },
       { label: "Monthly review", icon: "checkmark-done-outline", route: "review" },
       { label: "Spend groups", icon: "albums-outline", route: "groups" },
-      { label: "Rules", icon: "git-branch-outline", route: "rules" },
-      { label: "Categories", icon: "pricetags-outline", route: "categories" },
     ],
   },
   {
     name: "Planning",
     items: [
+      { label: "Budget", icon: "pie-chart-outline", route: "budget" },
       { label: "Scheduled", icon: "calendar-outline", route: "scheduled" },
       { label: "Goals", icon: "flag-outline", route: "goals" },
     ],
   },
   {
     name: "Net worth",
-    items: [
-      { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
-      { label: "Accounts", icon: "wallet-outline", route: "accounts" },
-    ],
+    items: [{ label: "Net worth", icon: "trending-up-outline", route: "net-worth" }],
   },
   {
     name: "Income & tax",
@@ -52,6 +47,14 @@ const GROUPS = [
       { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
       { label: "Invoices", icon: "receipt-outline", route: "invoices" },
       { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
+    ],
+  },
+  {
+    name: "Setup",
+    items: [
+      { label: "Accounts", icon: "wallet-outline", route: "accounts" },
+      { label: "Rules", icon: "git-branch-outline", route: "rules" },
+      { label: "Categories", icon: "pricetags-outline", route: "categories" },
     ],
   },
 ] as const;

@@ -6,7 +6,7 @@
 // mobile/app/(tabs)/finance/index.tsx); keep the two in step.
 
 import type { IconType } from "react-icons";
-import { FaChartLine, FaExchangeAlt, FaMoneyCheckAlt, FaWallet, FaWater } from "react-icons/fa";
+import { FaChartLine, FaExchangeAlt, FaMoneyCheckAlt, FaSlidersH, FaWallet, FaWater } from "react-icons/fa";
 
 export type FinancePage = { name: string; href: string };
 export type FinanceGroup = {
@@ -26,10 +26,8 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     icon: FaExchangeAlt,
     pages: [
       { name: "Transactions", href: "/finance/transactions" },
-      { name: "Budget", href: "/finance/budget" },
       { name: "Review", href: "/finance/review" },
       { name: "Groups", href: "/finance/groups" },
-      { name: "Rules", href: "/finance/rules" },
     ],
   },
   {
@@ -37,6 +35,7 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     name: "Planning",
     icon: FaWater,
     pages: [
+      { name: "Budget", href: "/finance/budget" },
       { name: "Cash flow", href: "/finance/cash-flow" },
       { name: "Scheduled", href: "/finance/scheduled" },
       { name: "Goals", href: "/finance/goals" },
@@ -46,10 +45,7 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     key: "worth",
     name: "Net worth",
     icon: FaChartLine,
-    pages: [
-      { name: "Net worth", href: "/finance/net-worth" },
-      { name: "Accounts", href: "/finance/accounts" },
-    ],
+    pages: [{ name: "Net worth", href: "/finance/net-worth" }],
     also: ["/finance/loans"],
   },
   {
@@ -60,6 +56,16 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
       { name: "Paychecks", href: "/finance/paychecks" },
       { name: "Invoices", href: "/finance/invoices" },
       { name: "Tax outlook", href: "/finance/tax-outlook" },
+    ],
+  },
+  {
+    // How finance is set up: the accounts and how transactions get categorized.
+    key: "setup",
+    name: "Setup",
+    icon: FaSlidersH,
+    pages: [
+      { name: "Accounts", href: "/finance/accounts" },
+      { name: "Rules", href: "/finance/rules" },
     ],
   },
 ];
