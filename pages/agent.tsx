@@ -14,6 +14,8 @@ import { Dropdown, DropdownTrigger, DropdownMenu, DropdownItem } from "@heroui/r
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
 import { originalPhotoUrl } from "@/lib/image-loader";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const MAX_IMAGES_PER_TURN = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB — Claude's per-image limit
@@ -119,7 +121,13 @@ export default function HomeAgent() {
   const [fullName, setFullName] = useState("");
   const [sender, setSender] = useState("");
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConvoId, setActiveConvoId] = useState<string | null>(null);
+  // The open conversation lives in the URL (?c=…): a refresh reopens it.
+  const [, setConvoParam] = useUrlState("c");
+  const [activeConvoId, setActiveConvoIdState] = useState<string | null>(null);
+  const setActiveConvoId = (id: string | null) => {
+    setActiveConvoIdState(id);
+    setConvoParam(id);
+  };
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -163,9 +171,12 @@ export default function HomeAgent() {
 
       setFullName(name);
       setSender(name.toLowerCase().includes("cristine") ? "cristine" : "gennaro");
-      await loadConversations();
+      const convos = await loadConversations();
+      const fromUrl = new URLSearchParams(window.location.search).get("c");
+      if (fromUrl && convos.some((c) => c.id === fromUrl)) await selectConversation(fromUrl);
+      else if (fromUrl) setConvoParam(null);
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 
@@ -177,6 +188,7 @@ export default function HomeAgent() {
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
     setConversations(sorted as Conversation[]);
+    return sorted as Conversation[];
   }
 
   async function loadMessages(conversationId: string) {

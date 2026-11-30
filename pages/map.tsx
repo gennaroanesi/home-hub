@@ -44,6 +44,8 @@ import {
 import { INVENTORY_STATUS_LABELS, type InventoryStatus } from "@/lib/inventory";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -73,8 +75,13 @@ export default function MapPage() {
   const [floors, setFloors] = useState<Floor[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [items, setItems] = useState<Item[]>([]);
-  const [floorId, setFloorId] = useState("");
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  // The floor and the selected room live in the URL (?floor ?room): refresh / share.
+  const [floorParam, setFloorParam] = useUrlState("floor");
+  const floorId = floors.some((f) => f.id === floorParam) ? floorParam : (floors[0]?.id ?? "");
+  const setFloorId = (id: string) => setFloorParam(id === floors[0]?.id ? null : id);
+  const [roomParam, setRoomParam] = useUrlState("room");
+  const selectedRoomId: string | null = roomParam || null;
+  const setSelectedRoomId = (id: string | null) => setRoomParam(id);
 
   const [roomModalOpen, setRoomModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
@@ -87,7 +94,7 @@ export default function MapPage() {
       try {
         await getCurrentUser();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       await loadAll();
@@ -105,7 +112,6 @@ export default function MapPage() {
       setFloors(sorted);
       setRooms(rm);
       setItems(it);
-      setFloorId((cur) => (cur && sorted.some((f) => f.id === cur) ? cur : sorted[0]?.id ?? ""));
     } catch (err) {
       console.error("Failed to load the map:", err);
       addToast({ title: "Couldn't load the map", color: "danger" });

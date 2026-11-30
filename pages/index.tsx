@@ -67,6 +67,7 @@ import { householdMembers } from "@/lib/household";
 import { formatUsd, wishlistSummary, type WishlistSummary } from "@/lib/inventory";
 import { babyProfileFor, careUrgency, gestationalAge } from "@/lib/pregnancy";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -140,7 +141,7 @@ export default function HomeDashboard() {
         const attrs = await fetchUserAttributes();
         setFullName(attrs["custom:full_name"] ?? username);
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       void loadAll();

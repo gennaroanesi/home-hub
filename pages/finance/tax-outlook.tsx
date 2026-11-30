@@ -24,6 +24,7 @@ import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { Divider, nativeSelectCls, StatRow, TaxCard } from "@/components/finance/tax-stat";
 import { fmtCurrency, fmtDate, todayIso } from "@/lib/finance/dates";
 import { getFinanceSetting, listPaychecks, setFinanceSetting } from "@/lib/finance/data";
+import { useUrlState } from "@/components/use-url-state";
 import {
   FILING_STATUS_LABELS,
   irs401kElectiveLimit,
@@ -52,7 +53,10 @@ export default function TaxOutlookPage() {
   const refs = useFinanceRefs();
   const today = todayIso();
   const thisYear = Number(today.slice(0, 4));
-  const [year, setYear] = useState(thisYear);
+  // The year lives in the URL (?year): a refresh keeps it.
+  const [yearRaw, setYearRaw] = useUrlState("year", String(thisYear));
+  const year = /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : thisYear;
+  const setYear = (y: number) => setYearRaw(String(y));
 
   const [paychecks, setPaychecks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);

@@ -23,6 +23,7 @@ import { PhotoUploader } from "@/components/photo-uploader";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect, SearchMultiSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -66,7 +67,7 @@ export default function AlbumDetailPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -16,6 +16,7 @@ import { FaSyncAlt, FaWallet } from "react-icons/fa";
 import DefaultLayout from "@/layouts/default";
 import { financeClient } from "@/components/finance/client";
 import { syncLogsSince, waitForSync } from "@/lib/finance/sync-result";
+import { loginHref } from "@/lib/login-redirect";
 
 /**
  * Sync now (every linked account, or just `accountId`) and toast the outcome
@@ -53,7 +54,7 @@ export function FinanceShell({
   useEffect(() => {
     getCurrentUser()
       .then(() => setReady(true))
-      .catch(() => router.push("/login"));
+      .catch(() => router.push(loginHref()));
   }, [router]);
 
   async function syncNow() {

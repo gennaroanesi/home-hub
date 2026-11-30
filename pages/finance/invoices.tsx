@@ -27,6 +27,7 @@ import { InvoiceDetailModal, fileUrl } from "@/components/finance/invoice-detail
 import { listAllPages } from "@/lib/list-all";
 import { fmtDate } from "@/lib/finance/dates";
 import { invoiceOwnerIds, invoiceOwnerLabel } from "@/lib/finance/invoice-owner";
+import { useUrlState } from "@/components/use-url-state";
 import {
   INVOICE_INBOX as INBOX,
   filterInvoices,
@@ -50,13 +51,19 @@ export default function InvoicesPage() {
   const [invoices, setInvoices] = useState<any[]>([]);
   const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [paid, setPaid] = useState<PaidFilter>("all");
-  const [year, setYear] = useState<string>("all");
-  const [query, setQuery] = useState("");
-  const [owner, setOwner] = useState<string>("all");
+  // Filters and the open invoice live in the URL (?status ?paid ?year ?q ?owner ?invoice).
+  const [statusRaw, setStatusRaw] = useUrlState("status", "all");
+  const status = statusRaw as StatusFilter;
+  const setStatus = (v: StatusFilter) => setStatusRaw(v);
+  const [paidRaw, setPaidRaw] = useUrlState("paid", "all");
+  const paid = paidRaw as PaidFilter;
+  const setPaid = (v: PaidFilter) => setPaidRaw(v);
+  const [year, setYear] = useUrlState("year", "all");
+  const [query, setQuery] = useUrlState("q");
+  const [owner, setOwner] = useUrlState("owner", "all");
   const [username, setUsername] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openParam, setOpenId] = useUrlState("invoice");
+  const openId: string | null = openParam || null;
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 

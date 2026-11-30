@@ -16,6 +16,7 @@ import DefaultLayout from "@/layouts/default";
 import { ACCOUNT_LINKS, NAV_SECTIONS } from "@/config/nav";
 import { callOp } from "@/lib/ops-client";
 import type { OpOutput } from "@/lib/ops/registry";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient({ authMode: "userPool" });
 
@@ -147,8 +148,9 @@ function ScreenTable({ rows, title, nameOf }: { rows: ScreenRow[]; title: string
 
 export default function UsagePage() {
   const router = useRouter();
-  const [period, setPeriod] = useState("30");
-  const [person, setPerson] = useState("");
+  // Period and person live in the URL (?days ?person): a refresh keeps them.
+  const [period, setPeriod] = useUrlState("days", "30");
+  const [person, setPerson] = useUrlState("person");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);

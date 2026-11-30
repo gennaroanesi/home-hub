@@ -51,6 +51,8 @@ import { TryOnPreview, type TryOnJob } from "@/components/wardrobe/try-on-previe
 import { LookCard } from "@/components/wardrobe/look-card";
 import { TripPanel } from "@/components/wardrobe/trip-panel";
 import { wardrobeTryOnAvailable, wardrobeTryOnSetupMessage } from "@/lib/wardrobe-capabilities";
+import { loginHref } from "@/lib/login-redirect";
+import { setUrlQuery } from "@/components/use-url-state";
 import {
   DEFAULT_WARDROBE_ROUTE,
   parseWardrobeRoute,
@@ -122,7 +124,7 @@ export default function WardrobePage() {
       try {
         await getCurrentUser();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       await loadAll();
@@ -233,7 +235,25 @@ export default function WardrobePage() {
   function openItem(it: WardrobeItem | null) {
     setEditingItem(it);
     setItemOpen(true);
+    setUrlQuery({ item: it?.id ?? null });
   }
+
+  // ?item=… (a shared link, or a refresh with an item open). Read once when
+  // the router is ready: the closet route sync may rewrite the URL before
+  // the items are in.
+  const itemFromUrl = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!router.isReady || itemFromUrl.current !== undefined) return;
+    itemFromUrl.current = typeof router.query.item === "string" ? router.query.item : null;
+  }, [router.isReady, router.query.item]);
+  useEffect(() => {
+    const id = itemFromUrl.current;
+    if (loading || !id) return;
+    itemFromUrl.current = null;
+    const it = items.find((i) => i.id === id);
+    if (it) openItem(it);
+    else setUrlQuery({ item: null });
+  }, [loading, items]); // eslint-disable-line react-hooks/exhaustive-deps
   function openLook(
     l: WardrobeLook | null,
     draft: LookDraft | null = null,
@@ -490,7 +510,10 @@ export default function WardrobePage() {
         <>
           <ItemModal
             isOpen={itemOpen}
-            onClose={() => setItemOpen(false)}
+            onClose={() => {
+              setItemOpen(false);
+              setUrlQuery({ item: null });
+            }}
             editing={editingItem}
             ownerPersonId={person.id}
             categories={categories}

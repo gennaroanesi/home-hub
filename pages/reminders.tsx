@@ -30,6 +30,7 @@ import {
 } from "@/lib/reminder-schedule";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -68,7 +69,7 @@ export default function RemindersPage() {
       await getCurrentUser();
       await loadAll();
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 

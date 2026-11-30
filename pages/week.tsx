@@ -29,6 +29,7 @@ import { resolveCurrentPerson } from "@/lib/current-person";
 import { CARE_STATUSES, DAY_STATUS_LABELS, DAY_STATUSES, PERSON_DAY_LABELS, PET_DAY_LABELS, PET_DAY_STATUSES, mondayOf, type PersonDayStatus, type PetDayStatus } from "@/lib/week-plan";
 import { listAllPages } from "@/lib/list-all";
 import { DAY_STATUS_COLORS } from "@/lib/calendar-colors";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -99,7 +100,7 @@ export default function WeekPage() {
         setReady(true);
         resolveCurrentPerson(client).then((p) => setMe(p?.name ?? null));
       })
-      .catch(() => router.push("/login"));
+      .catch(() => router.push(loginHref()));
   }, [router]);
 
   // Bumped by every save: a reload that started before a later save would

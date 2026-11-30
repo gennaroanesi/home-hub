@@ -33,6 +33,7 @@ import { cascadeDeleteNotesFor } from "@/lib/note-parent";
 import { eventEditable, isTwoWayFeed, newEventsFeed } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { ShareLinkButton } from "@/components/share-link";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -234,6 +235,7 @@ export function EventModal({
           <>
             <ModalHeader className="flex items-center gap-2">
               <span>{eventForm.id ? "Edit Event" : "New Event"}</span>
+              {eventForm.id && <ShareLinkButton path={`/calendar?event=${eventForm.id}`} title={eventForm.title || "Event"} />}
               {importedFeed && (
                 <Chip
                   size="sm"

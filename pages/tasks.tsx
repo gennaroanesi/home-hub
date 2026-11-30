@@ -21,6 +21,8 @@ import { cascadeDeleteNotesFor } from "@/lib/note-parent";
 import { toggleTaskCompleted } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -35,8 +37,11 @@ export default function TasksPage() {
   const [lastClosedAt, setLastClosedAt] = useState<Record<string, string>>({});
   const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
   const [people, setPeople] = useState<Person[]>([]);
-  const [filterPersonId, setFilterPersonId] = useState<string>("all");
-  const [filterStatus, setFilterStatus] = useState<FilterStatus>("open");
+  // Filters and the open task live in the URL (?person ?status ?task).
+  const [filterPersonId, setFilterPersonId] = useUrlState("person", "all");
+  const [statusRaw, setStatusRaw] = useUrlState("status", "open");
+  const filterStatus = statusRaw as FilterStatus;
+  const setFilterStatus = (v: FilterStatus) => setStatusRaw(v);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const { isOpen, onOpen, onOpenChange } = useDisclosure();
 
@@ -49,7 +54,7 @@ export default function TasksPage() {
       await getCurrentUser();
       await Promise.all([loadTasks(), loadPeople()]);
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 
@@ -100,7 +105,9 @@ export default function TasksPage() {
   function openEditModal(task: Task) {
     setEditingTask(task);
     onOpen();
+    setTaskParam(task.id);
   }
+  const setTaskParam = useUrlDetail("task", tasks, tasks.length > 0, openEditModal);
 
   async function toggleComplete(task: Task) {
     if (pendingIds[task.id]) return;
@@ -290,7 +297,10 @@ export default function TasksPage() {
 
         <TaskModal
           isOpen={isOpen}
-          onOpenChange={onOpenChange}
+          onOpenChange={(open) => {
+            onOpenChange();
+            if (!open) setTaskParam(null);
+          }}
           task={editingTask}
           people={people}
           onSaved={loadTasks}

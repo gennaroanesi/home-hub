@@ -13,6 +13,7 @@ import { FaArrowLeft, FaSave } from "react-icons/fa";
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -58,7 +59,7 @@ export default function SettingsPage() {
       await getCurrentUser();
       await loadSettings();
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 

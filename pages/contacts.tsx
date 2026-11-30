@@ -74,6 +74,9 @@ import {
 import type { RelationshipRow } from "@/lib/relationships";
 import { BusinessesTab } from "@/components/businesses-tab";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlDetail, useUrlState } from "@/components/use-url-state";
+import { ShareLinkButton } from "@/components/share-link";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -97,9 +100,12 @@ export default function ContactsPage() {
   const [faceCounts, setFaceCounts] = useState<Map<string, number>>(new Map());
   const [rels, setRels] = useState<RelationshipRow[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [query, setQuery] = useState("");
-  const [relFilter, setRelFilter] = useState<string>("ALL");
-  const [sort, setSort] = useState<Sort>("name");
+  // Search, filter, sort and the open contact live in the URL (?q ?circle ?sort ?person).
+  const [query, setQuery] = useUrlState("q");
+  const [relFilter, setRelFilter] = useUrlState("circle", "ALL");
+  const [sortRaw, setSortRaw] = useUrlState("sort", "name");
+  const sort = sortRaw as Sort;
+  const setSort = (v: Sort) => setSortRaw(v);
   const [editing, setEditing] = useState<Person | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [uploading, setUploading] = useState(false);
@@ -138,7 +144,7 @@ export default function ContactsPage() {
         setIsAdmin(groups.includes("admins"));
         await load();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, [load, router]);
@@ -190,7 +196,9 @@ export default function ContactsPage() {
       photoKey: p.photoKey ?? "",
     });
     editModal.onOpen();
+    setPersonParam(p.id);
   }
+  const setPersonParam = useUrlDetail("person", people, people.length > 0, openEdit);
 
   async function save(onClose: () => void) {
     if (!form.name.trim()) return;
@@ -459,7 +467,10 @@ export default function ContactsPage() {
 
         <Modal
           isOpen={editModal.isOpen}
-          onOpenChange={editModal.onOpenChange}
+          onOpenChange={(open) => {
+            editModal.onOpenChange();
+            if (!open) setPersonParam(null);
+          }}
           scrollBehavior="inside"
           size="lg"
         >
@@ -468,6 +479,7 @@ export default function ContactsPage() {
               <>
                 <ModalHeader>
                   {editing ? `Edit ${editing.name}` : "New contact"}
+                  {editing && <ShareLinkButton path={`/contacts?person=${editing.id}`} title={editing.name} className="ml-1" />}
                 </ModalHeader>
                 <ModalBody>
                   <div className="flex items-center gap-3">

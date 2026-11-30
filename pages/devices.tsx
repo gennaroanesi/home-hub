@@ -28,6 +28,7 @@ import {
 
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -241,7 +242,7 @@ export default function DevicesPage() {
         /* homePersonAuth may not exist yet for this user */
       }
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 

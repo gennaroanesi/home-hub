@@ -60,6 +60,8 @@ import {
 } from "@/components/people";
 import type { RelationshipRow } from "@/lib/relationships";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlDetail } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -186,7 +188,7 @@ export default function HouseholdPage() {
         setIsAdmin(cognitoGroups.includes("admins"));
         await loadPeople();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, [loadPeople, router]);
@@ -210,7 +212,9 @@ export default function HouseholdPage() {
     setFeatures(personFeatures(p));
     setGroups(personGroups(p));
     editModal.onOpen();
+    setPersonParam(p.id);
   }
+  const setPersonParam = useUrlDetail("person", people, people.length > 0, openEdit);
 
   async function save(onClose: () => void) {
     if (!editing || !name.trim()) return;
@@ -404,7 +408,10 @@ export default function HouseholdPage() {
         {/* Edit */}
         <Modal
           isOpen={editModal.isOpen}
-          onOpenChange={editModal.onOpenChange}
+          onOpenChange={(open) => {
+            editModal.onOpenChange();
+            if (!open) setPersonParam(null);
+          }}
           scrollBehavior="inside"
           size="lg"
         >

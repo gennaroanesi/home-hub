@@ -13,6 +13,7 @@ import { FaArrowLeft, FaLink, FaUnlink, FaShieldAlt } from "react-icons/fa";
 import DefaultLayout from "@/layouts/default";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -33,7 +34,7 @@ export default function SecurityPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -12,6 +12,7 @@ import { TripForm, type TripFormHandle } from "@/components/trip-form";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -48,7 +49,7 @@ export default function TripDetailPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

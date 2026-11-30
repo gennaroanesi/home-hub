@@ -22,6 +22,7 @@ import DefaultLayout from "@/layouts/default";
 import { Markdown } from "@/components/markdown";
 import { ShoppingListModal } from "@/components/shopping-list-modal";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -57,7 +58,7 @@ export default function ShoppingPage() {
       await getCurrentUser();
       await loadAll();
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 

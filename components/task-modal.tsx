@@ -28,6 +28,7 @@ import { buildReminderDefaultsForTask } from "@/lib/reminder-defaults";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import { rescheduleIfMoved } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
+import { ShareLinkButton } from "@/components/share-link";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -159,7 +160,10 @@ export function TaskModal({ isOpen, onOpenChange, task, people: allPeople, onSav
       <ModalContent>
         {(onClose) => (
           <>
-            <ModalHeader>{editingTask ? "Edit Task" : "New Task"}</ModalHeader>
+            <ModalHeader className="flex items-center gap-1">
+              {editingTask ? "Edit Task" : "New Task"}
+              {editingTask?.id && <ShareLinkButton path={`/tasks?task=${editingTask.id}`} title={editingTask.title ?? "Task"} />}
+            </ModalHeader>
             <ModalBody>
               <Input
                 label="Title"

@@ -23,6 +23,7 @@ import { listAllPages } from "@/lib/list-all";
 import { listTransactions } from "@/lib/finance/data";
 import { fmtDate } from "@/lib/finance/dates";
 import { SearchSelect } from "@/components/search-select";
+import { ShareLinkButton } from "@/components/share-link";
 import {
   invoiceAnchor,
   invoiceForm,
@@ -196,6 +197,7 @@ export function InvoiceDetailModal({
       <ModalContent>
         <ModalHeader className="flex flex-wrap items-center gap-2">
           <span>{invoice.vendor ?? "Invoice"}</span>
+          <ShareLinkButton path={`/finance/invoices?invoice=${invoice.id}`} title={invoice.vendor ?? "Invoice"} />
           {invoice.parseStatus !== "PARSED" && (
             <Chip size="sm" color={invoice.parseStatus === "ERROR" ? "danger" : "warning"} variant="flat">
               {invoice.parseStatus === "ERROR" ? "Couldn't read" : "Needs review"}

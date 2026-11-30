@@ -54,6 +54,9 @@ import { roomAndDescendants, roomLabel } from "@/lib/floorplan";
 import { originalPhotoUrl, photoUrl } from "@/lib/image-loader";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { setUrlQuery, useUrlState } from "@/components/use-url-state";
+import { ShareLinkButton } from "@/components/share-link";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -117,15 +120,22 @@ export default function InventoryPage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [pets, setPets] = useState<Pet[]>([]);
   const [floors, setFloors] = useState<Floor[]>([]);
-  const [roomFilter, setRoomFilter] = useState("");
+  // Where you are lives in the URL (refresh / share): ?tab ?category ?owner ?roomId ?q ?low ?item
+  const [roomFilter, setRoomFilter] = useUrlState("roomId");
   const [defaultRoom, setDefaultRoom] = useState("");
   const [version, setVersion] = useState(0);
 
-  const [tab, setTab] = useState<Tab>("OWNED");
-  const [category, setCategory] = useState("");
-  const [owner, setOwner] = useState("");
-  const [search, setSearch] = useState("");
-  const [lowOnly, setLowOnly] = useState(false);
+  const [tabRaw, setTabRaw] = useUrlState("tab", "OWNED");
+  const tab = (TABS.some((t) => t.key === tabRaw) ? tabRaw : "OWNED") as Tab;
+  const setTab = (t: Tab, opts?: { push?: boolean }) => setTabRaw(t, opts);
+  const [category, setCategory] = useUrlState("category");
+  const [owner, setOwner] = useUrlState("owner");
+  const [search, setSearch] = useUrlState("q");
+  const [lowRaw, setLowRaw] = useUrlState("low");
+  const lowOnly = lowRaw === "1";
+  const setLowOnly = (on: boolean) => setLowRaw(on ? "1" : null);
+  const [itemParam, setItemParam] = useUrlState("item");
+  const restoredItem = useRef(false);
   const [overview, setOverview] = useState<Overview | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -137,7 +147,7 @@ export default function InventoryPage() {
       try {
         await getCurrentUser();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       await loadAll();
@@ -145,18 +155,35 @@ export default function InventoryPage() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Deep links from the map: ?roomId=… filters to that room (and its
-  // closets); &new=1 opens "Add item" with the room preselected.
+  // closets, via the URL state above); &new=1 opens "Add item" with the
+  // room preselected.
   useEffect(() => {
-    if (!router.isReady) return;
-    const roomId = typeof router.query.roomId === "string" ? router.query.roomId : "";
-    if (!roomId) return;
-    setRoomFilter(roomId);
-    if (router.query.new === "1") {
-      setEditing(null);
-      setDefaultRoom(roomId);
+    if (!router.isReady || router.query.new !== "1") return;
+    setEditing(null);
+    setDefaultRoom(roomFilter);
+    setModalOpen(true);
+    setUrlQuery({ new: null });
+  }, [router.isReady, router.query.new]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ?item=… (a refresh, or a shared link) opens that item once the list is in.
+  useEffect(() => {
+    if (restoredItem.current || !items.length || !router.isReady) return;
+    restoredItem.current = true;
+    const it = itemParam ? items.find((i) => i.id === itemParam) : undefined;
+    if (it) {
+      setEditing(it);
       setModalOpen(true);
+    } else if (itemParam) {
+      setItemParam(null);
+      addToast({ title: "That item isn't here", description: "It may have been deleted, or belongs to someone else.", color: "warning" });
     }
-  }, [router.isReady, router.query.roomId, router.query.new]);
+  }, [items, router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function openItem(it: Item) {
+    setEditing(it);
+    setModalOpen(true);
+    setItemParam(it.id);
+  }
 
   async function loadItems() {
     const [r, ov] = await Promise.all([callOp(client, "list_inventory", { status: "ALL", limit: 1000 }), callOp(client, "get_inventory_overview", {})]);
@@ -185,7 +212,8 @@ export default function InventoryPage() {
       setCategories(cat);
       setRooms(rm);
       setFloors(fl);
-      if (it.some((i) => i.status === "DRAFT")) setTab((cur) => (cur === "OWNED" ? "DRAFT" : cur));
+      // Drafts waiting: start there, unless the URL already says where to be.
+      if (it.some((i) => i.status === "DRAFT") && !new URLSearchParams(window.location.search).has("tab")) setTab("DRAFT");
       setPeople(ppl);
       setPregnancies(preg);
       setLists(sl.filter((l) => !l.isArchived).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)));
@@ -306,22 +334,20 @@ export default function InventoryPage() {
   const parentCategory = category && category !== "none" ? categoryNodes.find((n) => n.category.id === category)?.category.parentId : null;
 
   function clearFilters() {
-    setCategory("");
-    setOwner("");
-    setRoomFilter("");
-    setLowOnly(false);
-    setSearch("");
+    setUrlQuery({ category: null, owner: null, roomId: null, low: null, q: null });
   }
 
+  // From the overview: a new history entry, so Back returns to it.
   function pick(p: OverviewPick) {
-    clearFilters();
-    if (p.kind === "category") setCategory(p.key);
-    else if (p.kind === "room") setRoomFilter(p.key);
-    else if (p.kind === "owner") setOwner(p.key);
+    const patch: Record<string, string | null> = { category: null, owner: null, roomId: null, low: null, q: null };
+    if (p.kind === "category") patch.category = p.key;
+    else if (p.kind === "room") patch.roomId = p.key;
+    else if (p.kind === "owner") patch.owner = p.key;
     else if (p.key === "LOW") {
-      setTab("OWNED");
-      setLowOnly(true);
-    } else setTab(p.key as Tab);
+      patch.tab = null;
+      patch.low = "1";
+    } else patch.tab = p.key === "OWNED" ? null : p.key;
+    setUrlQuery(patch, { push: true });
   }
 
   function upsertLocal(item: Item) {
@@ -404,7 +430,7 @@ export default function InventoryPage() {
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setTab(t.key)}
+                onClick={() => setTab(t.key, { push: true })}
                 className={`px-3 py-1 rounded-full text-sm ${
                   tab === t.key ? "bg-primary text-primary-foreground" : t.key === "DRAFT" ? "bg-warning-100 text-warning-700" : "bg-default-100 text-default-600"
                 }`}
@@ -471,12 +497,12 @@ export default function InventoryPage() {
               ← Overview
             </button>
             {parentCategory && (
-              <button type="button" onClick={() => setCategory(parentCategory)} className="text-sm text-primary hover:underline">
+              <button type="button" onClick={() => setCategory(parentCategory, { push: true })} className="text-sm text-primary hover:underline">
                 ← {categoryNodes.find((n) => n.category.id === parentCategory)?.category.name}
               </button>
             )}
             {subcategories.map((c) => (
-              <button key={c.id} type="button" onClick={() => setCategory(c.id)} className="px-3 py-1 rounded-full text-sm bg-default-100 text-default-600 hover:bg-default-200">
+              <button key={c.id} type="button" onClick={() => setCategory(c.id, { push: true })} className="px-3 py-1 rounded-full text-sm bg-default-100 text-default-600 hover:bg-default-200">
                 {c.name} <span className="opacity-70">{c.n}</span>
               </button>
             ))}
@@ -523,9 +549,7 @@ export default function InventoryPage() {
             onPick={pick}
             onOpenItem={(id) => {
               const it = items.find((i) => i.id === id);
-              if (!it) return;
-              setEditing(it);
-              setModalOpen(true);
+              if (it) openItem(it);
             }}
           />
         ) : grouped.length === 0 ? (
@@ -546,10 +570,7 @@ export default function InventoryPage() {
                       key={i.id}
                       item={i}
                       ownerLabel={ownerLabel(i)}
-                      onEdit={() => {
-                        setEditing(i);
-                        setModalOpen(true);
-                      }}
+                      onEdit={() => openItem(i)}
                       onAdjust={(d) => adjustQuantity(i, d)}
                       onMarkOwned={() => markOwned(i)}
                       onApprove={() => review("approve", [i])}
@@ -566,7 +587,10 @@ export default function InventoryPage() {
 
       <ItemModal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={() => {
+          setModalOpen(false);
+          setItemParam(null);
+        }}
         editing={editing}
         items={items}
         defaultStatus={tab === "WISHLIST" ? "WISHLIST" : "OWNED"}
@@ -888,7 +912,10 @@ function ItemModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="2xl" scrollBehavior="inside">
       <ModalContent>
-        <ModalHeader>{editing ? "Edit item" : "Add item"}</ModalHeader>
+        <ModalHeader className="flex items-center gap-1 pr-10">
+          {editing ? "Edit item" : "Add item"}
+          {editing && <ShareLinkButton path={`/inventory?item=${editing.id}`} title={editing.name} />}
+        </ModalHeader>
         <ModalBody className="gap-3">
           <Input label="Name" value={f.name ?? ""} onValueChange={set("name")} isRequired autoFocus={!editing} />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

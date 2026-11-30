@@ -27,6 +27,8 @@ import { photoUrl, originalPhotoUrl } from "@/lib/image-loader";
 import { attachmentKind } from "@/lib/attachment-types";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -107,8 +109,9 @@ export default function AttachmentsPage() {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [parentMap, setParentMap] = useState<Record<string, ParentInfo>>({});
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState(ALL);
+  // Search and type live in the URL (?q ?type): a refresh keeps them.
+  const [search, setSearch] = useUrlState("q");
+  const [filterType, setFilterType] = useUrlState("type", ALL);
 
   useEffect(() => {
     checkAuth();
@@ -119,7 +122,7 @@ export default function AttachmentsPage() {
       await getCurrentUser();
       await loadAll();
     } catch {
-      router.push("/login");
+      router.push(loginHref());
     }
   }
 

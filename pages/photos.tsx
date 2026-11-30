@@ -24,6 +24,8 @@ import { DateInput } from "@/components/date-input";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
+import { setUrlQuery } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -83,7 +85,21 @@ export default function PhotosPage() {
     if (typeof to === "string") setToDate(to);
     if (favorites === "1") setFavoritesOnly(true);
     if (typeof person === "string") setFilterPersonId(person);
+    setUrlSynced(true);
   }, [router.isReady, router.query]);
+
+  // …and back into the URL as they change, so a refresh keeps them.
+  const [urlSynced, setUrlSynced] = useState(false);
+  useEffect(() => {
+    if (!urlSynced) return;
+    setUrlQuery({
+      album: filterAlbumId === ALL ? null : filterAlbumId,
+      person: filterPersonId === ALL ? null : filterPersonId,
+      from: fromDate || null,
+      to: toDate || null,
+      favorites: favoritesOnly ? "1" : null,
+    });
+  }, [urlSynced, filterAlbumId, filterPersonId, fromDate, toDate, favoritesOnly]);
 
   useEffect(() => {
     (async () => {
@@ -91,7 +107,7 @@ export default function PhotosPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, []);

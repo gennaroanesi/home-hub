@@ -34,6 +34,7 @@ import {
 } from "@/lib/checklist";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -100,7 +101,7 @@ export default function ChecklistsPage() {
       try {
         await getCurrentUser();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       await loadAll();

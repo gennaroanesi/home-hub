@@ -1,6 +1,8 @@
 import React, { FormEvent, useState, useEffect } from "react";
 import { useRouter } from "next/router";
 
+import { afterLogin } from "@/lib/login-redirect";
+
 import {
   signIn,
   signUp,
@@ -61,7 +63,7 @@ export default function Login() {
     try {
       const { userId } = await getCurrentUser();
       if (userId) {
-        router.push("/");
+        router.replace(afterLogin(router.query.next));
       }
     } catch {
       // not logged in
@@ -90,7 +92,7 @@ export default function Login() {
 
       switch (nextStep.signInStep) {
         case "DONE":
-          router.push("/");
+          router.replace(afterLogin(router.query.next));
           break;
         case "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED":
           setView("force-new-password");
@@ -120,7 +122,7 @@ export default function Login() {
       });
 
       if (nextStep.signInStep === "DONE") {
-        router.push("/");
+        router.replace(afterLogin(router.query.next));
       } else {
         showError("Sign in", `Unexpected step: ${nextStep.signInStep}`);
       }

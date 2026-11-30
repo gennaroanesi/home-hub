@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
@@ -39,6 +39,9 @@ import { documentIsSensitive } from "@/lib/documents";
 import { fetchDocumentContent, readDocumentResponse } from "@/lib/document-content";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
+import { ShareLinkButton } from "@/components/share-link";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -171,8 +174,11 @@ export default function DocumentsPage() {
   const [people, setPeople] = useState<Person[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [filterOwner, setFilterOwner] = useState<string>(ALL);
-  const [filterType, setFilterType] = useState<string>(ALL);
+  // Filters and the open document live in the URL (?owner ?type ?doc): refresh / share.
+  const [filterOwner, setFilterOwner] = useUrlState("owner", ALL);
+  const [filterType, setFilterType] = useUrlState("type", ALL);
+  const [docParam, setDocParam] = useUrlState("doc");
+  const restoredDoc = useRef(false);
 
   // Upload/edit modal
   const uploadDisclosure = useDisclosure();
@@ -205,7 +211,7 @@ export default function DocumentsPage() {
         setUploadedBy(signInDetails?.loginId ?? username ?? "");
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,13 +378,25 @@ export default function DocumentsPage() {
     setForm(docToForm(doc));
     setFile(null);
     detailDisclosure.onClose();
+    setDocParam(null);
     uploadDisclosure.onOpen();
   }
 
   function openDetail(doc: HomeDocument) {
     setDetailDoc(doc);
     detailDisclosure.onOpen();
+    setDocParam(doc.id);
   }
+
+  // ?doc=… opens that document's details once the list is in.
+  useEffect(() => {
+    if (restoredDoc.current || loading) return;
+    restoredDoc.current = true;
+    if (!docParam) return;
+    const doc = documents.find((d) => d.id === docParam);
+    if (doc) openDetail(doc);
+    else setDocParam(null);
+  }, [loading, documents]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function submitForm(onClose: () => void) {
     // Validate
@@ -543,6 +561,7 @@ export default function DocumentsPage() {
       onClose();
       detailDisclosure.onClose();
       setDetailDoc(null);
+      setDocParam(null);
       await loadAll();
     } catch (err: any) {
       console.error(err);
@@ -884,7 +903,10 @@ export default function DocumentsPage() {
       {/* Detail modal */}
       <Modal
         isOpen={detailDisclosure.isOpen}
-        onOpenChange={detailDisclosure.onOpenChange}
+        onOpenChange={(open) => {
+          detailDisclosure.onOpenChange();
+          if (!open) setDocParam(null);
+        }}
         size="xl"
       >
         <ModalContent>
@@ -900,6 +922,7 @@ export default function DocumentsPage() {
                 <ModalHeader className="flex items-center gap-2">
                   <span className="text-2xl">{DOC_TYPE_EMOJI[type]}</span>
                   <span>{detailDoc.title}</span>
+                  <ShareLinkButton path={`/documents?doc=${detailDoc.id}`} title={detailDoc.title ?? "Document"} />
                 </ModalHeader>
                 <ModalBody className="space-y-2 text-sm">
                   <div>

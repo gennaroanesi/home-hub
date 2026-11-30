@@ -34,6 +34,7 @@ import { contributionShare, latestByPerson, payTotals } from "@/lib/finance/payc
 import { draftToPaycheck } from "@/lib/finance/paycheck-fields";
 import { inboxDraftValues, inboxToReview, parseJsonLayers, sharePct, supplementalOf } from "@/lib/finance/paycheck-screen";
 import { paycheckYears } from "@/lib/finance/tax-screen";
+import { useUrlState } from "@/components/use-url-state";
 
 const n = (v: number | null | undefined) => v ?? 0;
 
@@ -45,8 +46,11 @@ export default function PaychecksPage() {
   const [paychecks, setPaychecks] = useState<any[]>([]);
   const [inbox, setInbox] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [year, setYear] = useState(thisYear);
-  const [personFilter, setPersonFilter] = useState("");
+  // Year and person live in the URL (?year ?person): a refresh keeps them.
+  const [yearRaw, setYearRaw] = useUrlState("year", String(thisYear));
+  const year = /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : thisYear;
+  const setYear = (y: number) => setYearRaw(String(y));
+  const [personFilter, setPersonFilter] = useUrlState("person");
   const [form, setForm] = useState<PaycheckFormInit | null>(null);
   // The other stubs out of an uploaded batch PDF, reviewed one after another.
   const [queue, setQueue] = useState<PaycheckFormInit[]>([]);

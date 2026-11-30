@@ -15,6 +15,8 @@ import DefaultLayout from "@/layouts/default";
 import { TRIP_TYPE_CONFIG, type TripType } from "@/lib/trip";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -34,9 +36,12 @@ export default function TripsListPage() {
   const [albumPhotos, setAlbumPhotos] = useState<AlbumPhoto[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<FilterMode>("upcoming");
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [personFilter, setPersonFilter] = useState<string>("all");
+  // Filters live in the URL (?show ?type ?person): a refresh keeps them.
+  const [filterRaw, setFilterRaw] = useUrlState("show", "upcoming");
+  const filter = filterRaw as FilterMode;
+  const setFilter = (v: FilterMode) => setFilterRaw(v);
+  const [typeFilter, setTypeFilter] = useUrlState("type", "all");
+  const [personFilter, setPersonFilter] = useUrlState("person", "all");
 
   useEffect(() => {
     (async () => {
@@ -44,7 +49,7 @@ export default function TripsListPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, []);

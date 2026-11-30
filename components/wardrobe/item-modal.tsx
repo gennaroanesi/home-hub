@@ -24,6 +24,7 @@ import {
 } from "@/lib/wardrobe";
 import type { Schema } from "@/amplify/data/resource";
 import { SHEET_MODAL_CLASSES, uploadWardrobePhotos, type WardrobeItem } from "./shared";
+import { ShareLinkButton } from "@/components/share-link";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -152,7 +153,10 @@ export function ItemModal({
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="2xl" scrollBehavior="inside" classNames={SHEET_MODAL_CLASSES}>
       <ModalContent>
-        <ModalHeader>{editing ? "Edit item" : "Add item"}</ModalHeader>
+        <ModalHeader className="flex items-center gap-1 pr-10">
+          {editing ? "Edit item" : "Add item"}
+          {editing?.id && <ShareLinkButton path={`/wardrobe?item=${editing.id}`} title={editing.name ?? "Item"} />}
+        </ModalHeader>
         <ModalBody className="gap-3">
           {/* Gallery */}
           <div className="flex flex-col gap-2">

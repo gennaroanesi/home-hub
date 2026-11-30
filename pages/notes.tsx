@@ -32,6 +32,8 @@ import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
 import { noteOwnerIds, noteOwnerLabel, noteVisibleTo } from "@/lib/note-owners";
 import { searchNotes } from "@/lib/note-search";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -80,12 +82,13 @@ export default function NotesPage() {
     provider: new Map(),
   });
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<"ALL" | NoteParentType | "STANDALONE">(
-    "ALL"
-  );
-  const [search, setSearch] = useState("");
+  // Filters live in the URL (?show ?q ?person): a refresh keeps them.
+  const [filterRaw, setFilterRaw] = useUrlState("show", "ALL");
+  const filter = filterRaw as "ALL" | NoteParentType | "STANDALONE";
+  const setFilter = (v: "ALL" | NoteParentType | "STANDALONE") => setFilterRaw(v);
+  const [search, setSearch] = useUrlState("q");
   const [people, setPeople] = useState<Person[]>([]);
-  const [personFilter, setPersonFilter] = useState<string>("all");
+  const [personFilter, setPersonFilter] = useUrlState("person", "all");
   // The note being edited in place ("new" = the blank one at the top).
   const [editingId, setEditingId] = useState<string | null>(null);
 
@@ -95,7 +98,7 @@ export default function NotesPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps

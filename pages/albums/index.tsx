@@ -22,6 +22,7 @@ import DefaultLayout from "@/layouts/default";
 import { photoUrl } from "@/lib/image-loader";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -47,7 +48,7 @@ export default function AlbumsPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, []);

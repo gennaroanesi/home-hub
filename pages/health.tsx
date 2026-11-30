@@ -88,6 +88,8 @@ import {
 } from "@/lib/pregnancy";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 const TZ = HEALTH_TZ;
@@ -139,7 +141,10 @@ export default function HealthPage() {
   const [visits, setVisits] = useState<Visit[]>([]);
   const [labs, setLabs] = useState<LabResult[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
-  const [personId, setPersonId] = useState<string>("");
+  // Whose page this is lives in the URL (?person=…), so a refresh stays on them.
+  const [personParam, setPersonId] = useUrlState("person");
+  const [defaultPerson, setDefaultPerson] = useState("");
+  const personId = personParam || defaultPerson;
   const [showClosedCare, setShowClosedCare] = useState(false);
   const [openLabFiles, setOpenLabFiles] = useState<string | null>(null);
 
@@ -160,7 +165,7 @@ export default function HealthPage() {
       try {
         await getCurrentUser();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
         return;
       }
       await loadAll();
@@ -185,7 +190,7 @@ export default function HealthPage() {
       setLabs(lab);
       setProviders(prov.filter((p) => p.active !== false));
       // Default to whoever is pregnant, else the first person.
-      setPersonId((cur) => cur || defaultHealthPersonId(preg, household, ppl));
+      setDefaultPerson(defaultHealthPersonId(preg, household, ppl));
     } catch (err) {
       console.error("Failed to load health data:", err);
     } finally {

@@ -30,6 +30,7 @@ import { listSpendGroups, listTransactions } from "@/lib/finance/data";
 import { fmtDate } from "@/lib/finance/dates";
 import { groupAutoAssignCandidates, groupNetSpend, listGroupTransactions } from "@/lib/finance/group-spend";
 import { SPEND_GROUP_KINDS, SPEND_GROUP_KIND_LABELS, type SpendGroupKind } from "@/lib/finance/spend-groups";
+import { useUrlState } from "@/components/use-url-state";
 
 const KINDS = SPEND_GROUP_KINDS;
 type Kind = SpendGroupKind;
@@ -46,7 +47,9 @@ export default function GroupsPage() {
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  // The open group lives in the URL (?group=…): refresh / share.
+  const [detailParam, setDetailId] = useUrlState("group");
+  const detailId: string | null = detailParam || null;
 
   const load = useCallback(async () => {
     setLoading(true);

@@ -32,6 +32,8 @@ import { DAY_STATUS_COLORS, HOUSEHOLD_SWATCH, TRIP_TYPE_COLORS, personEventStyle
 import type { Schema } from "@/amplify/data/resource";
 
 import "react-big-calendar/lib/css/react-big-calendar.css";
+import { loginHref } from "@/lib/login-redirect";
+import { useUrlState } from "@/components/use-url-state";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
@@ -133,15 +135,27 @@ export default function CalendarPage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [feeds, setFeeds] = useState<Schema["homeCalendarFeed"]["type"][]>([]);
   const [days, setDays] = useState<Map<string, Day[]>>(new Map()); // dateStr → Day[] (one per person)
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [currentView, setCurrentView] = useState<View>(Views.WEEK);
+  // The view, the date shown and the open event live in the URL
+  // (?view ?date ?event): a refresh lands on the same week, a link opens the event.
+  const [viewParam, setViewParam] = useUrlState("view");
+  const [defaultView, setDefaultView] = useState<View>(Views.WEEK);
+  const currentView: View = ([Views.MONTH, Views.WEEK, Views.DAY] as View[]).includes(viewParam as View) ? (viewParam as View) : defaultView;
+  const setCurrentView = (v: View) => setViewParam(v === defaultView ? null : v);
+  const [dateParam, setDateParam] = useUrlState("date");
+  const currentDate = useMemo(() => (/^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? new Date(`${dateParam}T12:00:00`) : new Date()), [dateParam]);
+  const setCurrentDate = (d: Date) => {
+    const ymd = dayjs(d).format("YYYY-MM-DD");
+    setDateParam(ymd === dayjs().format("YYYY-MM-DD") ? null : ymd);
+  };
+  const [eventParam, setEventParam] = useUrlState("event");
+  const restoredEvent = useRef(false);
   const [loading, setLoading] = useState(true);
   const [legendOpen, setLegendOpen] = useState(false);
 
   // Detect mobile viewport once on mount and default to day view
   useEffect(() => {
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
-      setCurrentView(Views.DAY);
+      setDefaultView(Views.DAY);
     }
   }, []);
 
@@ -178,7 +192,7 @@ export default function CalendarPage() {
         await getCurrentUser();
         await loadAll();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
   }, []);
@@ -477,7 +491,19 @@ export default function CalendarPage() {
   function openEditEvent(event: Event) {
     setSelectedEvent(event);
     eventModalDisclosure.onOpen();
+    if (event.id) setEventParam(event.id);
   }
+
+  // ?event=… opens that event once events are in (and shows its day).
+  useEffect(() => {
+    if (restoredEvent.current || loading) return;
+    restoredEvent.current = true;
+    if (!eventParam) return;
+    const ev = events.find((e) => e.id === eventParam);
+    if (!ev) return setEventParam(null);
+    openEditEvent(ev);
+    if (!dateParam && ev.startAt) setCurrentDate(new Date(ev.startAt));
+  }, [loading, events]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openNewTrip() {
     setSelectedTrip(null);
@@ -685,7 +711,10 @@ export default function CalendarPage() {
         {/* ── Event Modal (create + edit) ──────────────────────────────── */}
         <EventModal
           isOpen={eventModalDisclosure.isOpen}
-          onOpenChange={eventModalDisclosure.onOpenChange}
+          onOpenChange={(open) => {
+            eventModalDisclosure.onOpenChange();
+            if (!open) setEventParam(null);
+          }}
           event={selectedEvent}
           people={people}
           trips={trips}

@@ -41,6 +41,8 @@ import { listTransactions } from "@/lib/finance/data";
 import { normalizeCategoryName, rememberCategories } from "@/lib/finance/category-list";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, ledgerLabel, ledgerParts, ledgerPeople } from "@/lib/finance/ledger";
 import { SearchSelect } from "@/components/search-select";
+import { setUrlQuery, useUrlState } from "@/components/use-url-state";
+import { ShareLinkButton } from "@/components/share-link";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -124,6 +126,7 @@ export default function TransactionsPage() {
   const [query, setQuery] = useState("");
   const [ledgerFilter, setLedgerFilter] = useState("");
   const [filtersReady, setFiltersReady] = useState(false);
+  const [sort, setSort] = useState<TxSort>("newest");
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<any | null>(null);
@@ -136,7 +139,8 @@ export default function TransactionsPage() {
     if (!router.isReady || filtersReady) return;
     const q = router.query;
     setAccounts(list(qs(q.account)));
-    setCats(qs(q.uncategorized) === "1" ? [UNCATEGORIZED] : list(qs(q.category)));
+    setCats([...list(qs(q.category)), ...(qs(q.uncategorized) === "1" ? [UNCATEGORIZED] : [])]);
+    if (qs(q.sort) in TX_SORT_LABELS) setSort(qs(q.sort) as TxSort);
     setPersons(list(qs(q.person)));
     setGroup(qs(q.group));
     setDirection(qs(q.dir));
@@ -154,6 +158,59 @@ export default function TransactionsPage() {
     else if (qs(q.group) || qs(q.uncategorized) === "1") setPeriod(LAST_90);
     setFiltersReady(true);
   }, [router.isReady, router.query, filtersReady]);
+
+  // …and back into it as they change, so a refresh (or a copied URL) keeps them.
+  useEffect(() => {
+    if (!filtersReady) return;
+    const named = cats.filter((c) => c !== UNCATEGORIZED);
+    setUrlQuery({
+      account: accounts.join(",") || null,
+      category: named.join(",") || null,
+      uncategorized: cats.includes(UNCATEGORIZED) ? "1" : null,
+      person: persons.join(",") || null,
+      group: group || null,
+      dir: direction || null,
+      q: query || null,
+      ledger: ledgerFilter || null,
+      sort: sort === "newest" ? null : sort,
+      period: period === CUSTOM || period === today.slice(0, 7) ? null : period,
+      month: null,
+      from: period === CUSTOM ? customFrom : null,
+      to: period === CUSTOM ? customTo : null,
+    });
+  }, [filtersReady, accounts, cats, persons, group, direction, query, ledgerFilter, sort, period, customFrom, customTo, today]);
+
+  // ?tx=… (a shared link, or a refresh with a transaction open): open it,
+  // loading it by id when it isn't in the rows on screen, and show its month.
+  const [txParam, setTxParam] = useUrlState("tx");
+  const restoredTx = useRef(false);
+  useEffect(() => {
+    if (restoredTx.current || !filtersReady || loading) return;
+    restoredTx.current = true;
+    if (!txParam) return;
+    const here = txs.find((t) => t.id === txParam);
+    if (here) return setEditing(here);
+    void (async () => {
+      const { data } = await financeClient.models.homeFinanceTransaction.get({ id: txParam }).catch(() => ({ data: null }));
+      if (!data) {
+        setTxParam(null);
+        addToast({ title: "That transaction isn't here", description: "It may have been deleted.", color: "warning" });
+        return;
+      }
+      setEditing(data);
+      const q = router.query;
+      if (!qs(q.period) && !qs(q.month) && !qs(q.from) && data.date) setPeriod(data.date.slice(0, 7));
+    })();
+  }, [filtersReady, loading, txs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function openTx(t: any) {
+    setEditing(t);
+    setTxParam(t.id);
+  }
+  function closeTx() {
+    setEditing(null);
+    setTxParam(null);
+  }
 
   const range: DateRange = useMemo(
     () =>
@@ -258,7 +315,6 @@ export default function TransactionsPage() {
   const owners = useMemo(() => ledgerPeople(refs.people as any[]), [refs.people]);
   const groupName = useMemo(() => new Map(refs.groups.map((g) => [g.id, g.name])), [refs.groups]);
 
-  const [sort, setSort] = useState<TxSort>("newest");
   // Same rules as list_finance_transactions (lib/finance/tx-filter.ts).
   const rows = useMemo(() => {
     const shown = filterTransactions(
@@ -453,7 +509,7 @@ export default function TransactionsPage() {
           {rows.map((t) => {
             const src = sourceLabel(t.categorySource);
             return (
-              <div key={t.id} className="flex items-center gap-3 px-3 py-2 hover:bg-default-50 cursor-pointer" onClick={() => setEditing(t)}>
+              <div key={t.id} className="flex items-center gap-3 px-3 py-2 hover:bg-default-50 cursor-pointer" onClick={() => openTx(t)}>
                 <div onClick={(e) => e.stopPropagation()}>
                   <Checkbox size="sm" aria-label="Select" isSelected={selected.has(t.id)} onValueChange={() => toggle(t.id)} />
                 </div>
@@ -523,10 +579,10 @@ export default function TransactionsPage() {
           accountName={accName.get(editing.accountId) ?? ""}
           accountLedgerKey={accLedger.get(editing.accountId) ?? HOUSEHOLD_LEDGER}
           owners={owners}
-          onClose={() => setEditing(null)}
+          onClose={closeTx}
           onSaved={(r) => {
             const id = editing.id;
-            setEditing(null);
+            closeTx();
             if (r.deleted) setTxs((ts) => ts.filter((x) => x.id !== id));
             else if (r.patch) patchTxs([id], r.patch);
             // A new rule can recategorize other rows: pick it up in the background.
@@ -684,8 +740,11 @@ function EditModal({
   return (
     <Modal isOpen onClose={onClose} size="2xl" scrollBehavior="inside">
       <ModalContent>
-        <ModalHeader className="flex flex-col gap-0.5">
-          <span className="truncate">{tx.description || "(no description)"}</span>
+        <ModalHeader className="flex flex-col gap-0.5 pr-10">
+          <span className="flex items-center gap-1 min-w-0">
+            <span className="truncate">{tx.description || "(no description)"}</span>
+            <ShareLinkButton path={`/finance/transactions?tx=${tx.id}`} title={tx.description || "Transaction"} />
+          </span>
           <span className="text-xs font-normal text-default-500">
             {fmtDate(tx.date, { month: "short", day: "numeric", year: "numeric" })} · {accountName} · <Money value={tx.amount} sign />
             {tx.status === "PENDING" ? " · pending" : ""}

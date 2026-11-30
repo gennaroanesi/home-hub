@@ -28,6 +28,7 @@ import { listAllPages } from "@/lib/list-all";
 import { householdMembers } from "@/lib/household";
 import { FEED_USES, FEED_USE_LABELS, canLinkToICloud, feedOwnerMode, isTwoWayFeed, type FeedUse } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
+import { loginHref } from "@/lib/login-redirect";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -74,7 +75,7 @@ export default function CalendarFeedsPage() {
         await getCurrentUser();
         await loadFeeds();
       } catch {
-        router.push("/login");
+        router.push(loginHref());
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
