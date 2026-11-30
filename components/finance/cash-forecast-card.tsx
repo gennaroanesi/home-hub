@@ -27,7 +27,7 @@ export function CashForecastCard({ forecast, accountCount }: { forecast: CashFor
       <CardBody className="gap-3 pt-0">
         <div className="grid grid-cols-3 gap-2 text-sm">
           <div>
-            <div className="text-xs text-default-500">Cash today</div>
+            <div className="text-xs text-default-500">Checking today</div>
             <Money value={f.start} className="font-semibold" />
           </div>
           <div>
@@ -53,7 +53,7 @@ export function CashForecastCard({ forecast, accountCount }: { forecast: CashFor
               </>
             ) : (
               <>
-                Cash drops to <Money value={first.balance} /> on {fmtDate(first.date)} ({first.description}), below {f.buffer > 0 ? <>the <Money value={f.buffer} /> buffer</> : "zero"}.
+                Checking drops to <Money value={first.balance} /> on {fmtDate(first.date)} ({first.description}), below {f.buffer > 0 ? <>the <Money value={f.buffer} /> buffer</> : "zero"}.
               </>
             )}
             {dips.length > 1 && ` ${dips.length - 1} more dip${dips.length > 2 ? "s" : ""} below.`}
@@ -65,7 +65,7 @@ export function CashForecastCard({ forecast, accountCount }: { forecast: CashFor
           <ul className="text-sm flex flex-col divide-y divide-default-100">
             <li className="flex items-center justify-between py-1.5 gap-2 text-default-500">
               <span className="w-14 shrink-0">Today</span>
-              <span className="flex-1">Cash on hand{accountCount > 1 ? ` (${accountCount} accounts)` : ""}</span>
+              <span className="flex-1">Checking{accountCount > 1 ? ` (${accountCount} accounts)` : ""}</span>
               <span className="w-24 text-right" />
               <Money value={f.start} className="w-24 text-right" />
             </li>

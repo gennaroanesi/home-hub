@@ -1,5 +1,5 @@
 // The cash-flow forecast on the finance overview (web, and the phone through
-// get_finance_overview): today's balance across the cash accounts, then each
+// get_finance_summary): today's balance across the checking accounts, then each
 // scheduled payment in the next weeks with the balance after it, so a dip
 // below the buffer shows before it happens.
 //

@@ -144,7 +144,7 @@ export default function FinanceOverview() {
           <Card title="Cash flow · next 30 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
             <View style={fs.rowBetween}>
               <View>
-                <Text style={fs.muted}>Cash today</Text>
+                <Text style={fs.muted}>Checking today</Text>
                 <Money value={s.forecast.start} />
               </View>
               <View style={{ alignItems: "center" }}>
@@ -169,7 +169,7 @@ export default function FinanceOverview() {
                 <Text style={[fs.muted, { color: WARN }]}>
                   {d.lowAccount
                     ? `${d.lowAccount.name} drops to ${fmtCurrency(d.lowAccount.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below its ${fmtCurrency(d.lowAccount.min, { cents: false })} minimum`
-                    : `Cash drops to ${fmtCurrency(d.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below ${s.forecast.buffer > 0 ? `the ${fmtCurrency(s.forecast.buffer, { cents: false })} buffer` : "zero"}`}
+                    : `Checking drops to ${fmtCurrency(d.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below ${s.forecast.buffer > 0 ? `the ${fmtCurrency(s.forecast.buffer, { cents: false })} buffer` : "zero"}`}
                 </Text>
               );
             })()}

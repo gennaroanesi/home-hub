@@ -228,11 +228,12 @@ describe("outlookAccounts", () => {
     { id: "card", type: "CREDIT_CARD", ownerPersonIds: [] },
     { id: "closed", type: "CHECKING", ownerPersonIds: [], active: false },
   ];
-  it("household sees every cash account (a paycheck into a personal checking is still upcoming)", () => {
-    expect(outlookAccounts(accounts, "household").map((a) => a.id)).toEqual(["joint", "g-check", "c-save"]);
-    expect(outlookAccounts(accounts, "all").map((a) => a.id)).toEqual(["joint", "g-check", "c-save"]);
+  it("household sees every checking account, not savings (a paycheck into a personal checking is still upcoming)", () => {
+    expect(outlookAccounts(accounts, "household").map((a) => a.id)).toEqual(["joint", "g-check"]);
+    expect(outlookAccounts(accounts, "all").map((a) => a.id)).toEqual(["joint", "g-check"]);
   });
   it("a person sees their own", () => {
     expect(outlookAccounts(accounts, "g").map((a) => a.id)).toEqual(["g-check"]);
+    expect(outlookAccounts(accounts, "c")).toEqual([]);
   });
 });

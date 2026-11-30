@@ -182,7 +182,7 @@ export const getFinanceSummary = defineOp({
       .object({
         fromIso: z.string(),
         toIso: z.string(),
-        start: z.number().describe("Total cash balance today (the cash accounts in this view)"),
+        start: z.number().describe("Total balance today across the checking accounts in this view (savings left out)"),
         buffer: z.number().describe("Sum of those accounts' minimum balances; 0 when none set"),
         end: z.number(),
         lowest: z.object({ date: z.string(), balance: z.number() }).nullable(),
@@ -191,7 +191,7 @@ export const getFinanceSummary = defineOp({
             date: z.string(),
             description: z.string(),
             recurringId: z.string(),
-            amount: z.number().describe("Change to the total (0 for a transfer between two cash accounts)"),
+            amount: z.number().describe("Change to the total (0 for a transfer between two checking accounts; into savings counts as money out)"),
             scheduled: z.number(),
             account: z.string(),
             toAccount: z.string().nullable(),
@@ -235,8 +235,8 @@ export const getFinanceSummary = defineOp({
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, window, today)
         : ledgerBudget(ledger, lines, txs, schedules, accounts, window, today);
 
-    // Next 14 days of scheduled money movement on cash accounts (outlookAccounts:
-    // every cash account for the household, a person's own for theirs).
+    // Next 14 days of scheduled money movement on checking accounts (outlookAccounts:
+    // every checking account for the household, a person's own for theirs).
     const horizon = addDays(today, 14);
     const upcoming: Array<{ date: string; description: string; amount: number; account: string }> = [];
     let lowPoint: { account: string; date: string; balance: number; belowBuffer: boolean } | null = null;
