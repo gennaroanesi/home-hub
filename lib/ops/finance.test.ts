@@ -341,6 +341,8 @@ describe("save_finance_budget", () => {
     // Open-ended from a date replaces everything after it.
     await runOp(ctx, "save_finance_budget", { seriesId: "car", amount: 3000, effectiveFrom: "2026-12-01", effectiveTo: null });
     expect(rows()).toEqual([[3000, "2026-12-01", null]]);
+    // Gone from the table, not switched off.
+    expect(tables.homeFinanceBudget.filter((b) => b.seriesId === "car")).toHaveLength(1);
   });
 
   it("ends a series that has a change staged for later by cancelling the staged version", async () => {
@@ -952,5 +954,23 @@ describe("invoices", () => {
     await runOp(ctx, "save_invoice", { invoiceId: "inv1", ownerNames: ["Cristine"] });
     expect(((await runOp(ctx, "list_invoices", { personName: "Gennaro" })) as any).result.invoices.map((i: any) => i.id)).toEqual(["inv2"]);
     expect(tables.homeInvoice.find((i: any) => i.id === "inv1").ownerPersonIds).toEqual(["cris"]);
+  });
+});
+
+describe("purge_finance_budget_trash", () => {
+  it("deletes only switched-off rows, and lists them on a dry run", async () => {
+    const { ctx, tables } = setup({
+      homePerson: people,
+      homeFinanceBudget: [
+        { id: "a", seriesId: "s", name: "Car", amount: 100, effectiveFrom: "2026-01-01", active: true },
+        { id: "b", seriesId: "s", name: "Car", amount: 90, effectiveFrom: "2025-01-01", active: false },
+      ],
+    });
+    const dry: any = await runOp(ctx, "purge_finance_budget_trash", { dryRun: true });
+    expect(dry.result).toMatchObject({ dryRun: true, deleted: 0, rows: [{ id: "b" }] });
+    expect(tables.homeFinanceBudget).toHaveLength(2);
+    const done: any = await runOp(ctx, "purge_finance_budget_trash", {});
+    expect(done.result.deleted).toBe(1);
+    expect(tables.homeFinanceBudget.map((b: any) => b.id)).toEqual(["a"]);
   });
 });

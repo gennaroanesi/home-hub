@@ -778,7 +778,12 @@ const BudgetOut = z.object({
 async function applySeriesWrites(ctx: { client: any }, writes: SeriesWrite[]): Promise<any> {
   let first: any = null;
   for (const [i, w] of writes.entries()) {
-    const r = w.op === "insert" ? await ctx.client.models.homeFinanceBudget.create(w.row) : await ctx.client.models.homeFinanceBudget.update({ id: w.id, ...w.patch });
+    const r =
+      w.op === "insert"
+        ? await ctx.client.models.homeFinanceBudget.create(w.row)
+        : w.op === "delete"
+          ? await ctx.client.models.homeFinanceBudget.delete({ id: w.id })
+          : await ctx.client.models.homeFinanceBudget.update({ id: w.id, ...w.patch });
     if (r.errors?.length || !r.data) {
       const msg = r.errors?.[0]?.message ?? "Save failed";
       throw new Error(i === 0 ? msg : `Saved ${i} of ${writes.length} changes, then: ${msg}`);
@@ -1843,6 +1848,34 @@ export const importFinanceTransactions = defineOp({
   },
 });
 
+export const purgeFinanceBudgetTrash = defineOp({
+  name: "purge_finance_budget_trash",
+  domain: "finance",
+  access: "write",
+  description:
+    "Delete budget rows that earlier versions of the app switched off instead of deleting (replaced or removed versions, active = false). They're invisible everywhere, just clutter in the table. dryRun lists them without deleting. Budget changes delete versions for real now, so this is a one-time cleanup.",
+  input: z.object({ dryRun: z.boolean().optional() }),
+  output: z.object({
+    dryRun: z.boolean(),
+    deleted: z.number(),
+    rows: z.array(z.object({ id: z.string(), name: z.string(), effectiveFrom: z.string().nullable(), effectiveTo: z.string().nullable(), amount: z.number().nullable() })),
+  }),
+  async run(ctx, input) {
+    const off = (await listBudgetLines(ctx.client)).filter((l: any) => l.active === false);
+    if (!input.dryRun) {
+      for (const l of off) {
+        const r = await ctx.client.models.homeFinanceBudget.delete({ id: l.id });
+        if (r.errors?.length) throw new OpError(`Deleting ${l.name} (${l.id}): ${r.errors[0].message}`);
+      }
+    }
+    return {
+      dryRun: !!input.dryRun,
+      deleted: input.dryRun ? 0 : off.length,
+      rows: off.map((l: any) => ({ id: l.id, name: l.name ?? "", effectiveFrom: l.effectiveFrom ?? null, effectiveTo: l.effectiveTo ?? null, amount: l.amount ?? null })),
+    };
+  },
+});
+
 export const financeOps = [
   getFinanceSummary,
   getFinanceBudget,
@@ -1851,6 +1884,7 @@ export const financeOps = [
   listFinanceTransactions,
   updateFinanceTransaction,
   saveFinanceBudget,
+  purgeFinanceBudgetTrash,
   listFinanceSchedules,
   saveFinanceSchedule,
   linkFinanceSchedules,

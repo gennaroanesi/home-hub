@@ -245,9 +245,12 @@ export function planBudgetChange(
   };
 }
 
+// Versions that go away are deleted from the table, not switched off (old
+// rows switched off by earlier code: `purge_finance_budget_trash`).
 export type SeriesWrite =
   | { op: "insert"; row: Omit<BudgetLine, "id"> }
-  | { op: "update"; id: string; patch: Partial<Omit<BudgetLine, "id">> };
+  | { op: "update"; id: string; patch: Partial<Omit<BudgetLine, "id">> }
+  | { op: "delete"; id: string };
 
 type LineValues = Omit<BudgetLine, "id" | "effectiveFrom" | "effectiveTo" | "active">;
 
@@ -316,7 +319,7 @@ export function planSeriesChange(versions: BudgetLine[], next: LineValues, from:
       updates.push({ op: "update", id: v.id, patch: { effectiveTo: previousDay(from) } });
     } else if (startsBefore) updates.push({ op: "update", id: v.id, patch: { effectiveTo: previousDay(from) } });
     else if (endsAfter) updates.push({ op: "update", id: v.id, patch: { effectiveFrom: addDays(to!, 1) } });
-    else updates.push({ op: "update", id: v.id, patch: { active: false } }); // wholly replaced
+    else updates.push({ op: "delete", id: v.id }); // wholly replaced
   }
   return [...inserts, ...updates];
 }
@@ -338,9 +341,9 @@ export function planRemoveVersion(versions: BudgetLine[], id: string): SeriesWri
     // The version after may be the other half of a split of prev: rejoin them.
     const rejoin = after && v.effectiveTo != null && after.effectiveFrom === addDays(v.effectiveTo, 1) && sameValues(prev, after);
     writes.push({ op: "update", id: prev.id, patch: { effectiveTo: rejoin ? after.effectiveTo ?? null : v.effectiveTo ?? null } });
-    if (rejoin) writes.push({ op: "update", id: after.id, patch: { active: false } });
+    if (rejoin) writes.push({ op: "delete", id: after.id });
   }
-  writes.push({ op: "update", id: v.id, patch: { active: false } });
+  writes.push({ op: "delete", id: v.id });
   return writes;
 }
 
