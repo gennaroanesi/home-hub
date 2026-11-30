@@ -47,8 +47,8 @@ export function CashForecastCard({
               </button>
             ))}
           </div>
-          <NextLink href="/finance/scheduled" className="text-xs text-primary">
-            Scheduled →
+          <NextLink href={scope === "savings" ? "/finance/cash-flow?view=savings" : "/finance/cash-flow"} className="text-xs text-primary">
+            Plan →
           </NextLink>
         </div>
       </CardHeader>
