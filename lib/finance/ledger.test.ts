@@ -259,25 +259,24 @@ describe("schedulesInOtherBudgets", () => {
   });
 });
 
-describe("household income lines that name categories", () => {
-  it("count the person's tagged income in their own accounts; their contribution line doesn't change", () => {
+describe("RSUs: personal income, then a contribution when sold into the joint account", () => {
+  it("counts the vest in the owner's budget and the Schwab → joint transfer as their contribution", () => {
     const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
     const accounts = [
       { id: "joint", type: "CHECKING", ownerPersonIds: ["g", "c"] },
       { id: "schwab", type: "BROKERAGE", ownerPersonIds: ["g"] },
-      { id: "gchk", type: "CHECKING", ownerPersonIds: ["g"] },
     ];
     const L = (o: Record<string, unknown>) => ({ id: o.seriesId, name: o.seriesId, kind: "INCOME", period: "MONTHLY", effectiveFrom: "2026-01-01", ...o }) as any;
-    const lines = [L({ seriesId: "monthly", personId: "g", amount: 10000 }), L({ seriesId: "rsus", personId: "g", period: "QUARTERLY", amount: 50000, categories: ["Income: RSUs"] })];
+    const lines = [L({ seriesId: "rsu", personId: "g", ledger: "g", period: "QUARTERLY", amount: 15000, categories: ["Income: RSUs"] }), L({ seriesId: "gen", personId: "g", amount: 10000 })];
     const txs = [
-      { id: "vest", accountId: "schwab", date: "2026-11-19", amount: 6199.87, category: "Income: RSUs", status: "POSTED" },
-      { id: "xfer", accountId: "gchk", toAccountId: "joint", date: "2026-11-02", amount: -5000, category: "Transfer", status: "POSTED" },
-      { id: "in", accountId: "joint", date: "2026-11-02", amount: 5000, category: "Contribution", personId: "g", status: "POSTED" },
+      { id: "vest", accountId: "schwab", date: "2026-11-19", amount: 6200, category: "Income: RSUs", status: "POSTED" },
+      { id: "sell-out", accountId: "schwab", toAccountId: "joint", type: "TRANSFER", date: "2026-11-25", amount: -6000, category: "Transfer", status: "POSTED" },
+      { id: "sell-in", accountId: "joint", toAccountId: "schwab", type: "TRANSFER", date: "2026-11-25", amount: 6000, category: "Transfer", status: "POSTED" },
     ] as any[];
-    const v = ledgerBudget("household", lines, txs, [], accounts, nov, "2026-11-30");
-    const by = new Map(v.incomeViews.map((x) => [x.line.seriesId, x.spent]));
-    expect(by.get("rsus")).toBeCloseTo(6199.87);
-    expect(by.get("monthly")).toBe(5000);
-    expect(v.received).toBeCloseTo(11199.87);
+    const mine = ledgerBudget("g", lines, txs, [], accounts, nov, "2026-11-30");
+    expect(mine.incomeViews.find((v) => v.line.seriesId === "rsu")!.spent).toBe(6200);
+    expect(mine.toHousehold?.sent).toBe(6000);
+    const home = ledgerBudget("household", lines, txs, [], accounts, nov, "2026-11-30");
+    expect(home.incomeViews.find((v) => v.line.seriesId === "gen")!.spent).toBe(6000);
   });
 });

@@ -700,13 +700,6 @@ export function householdBudget(
   todayIso: string,
   /** Contributions that didn't arrive as money in, per person (paid for the household directly; lib/finance/ledger.ts). */
   inKind?: Map<string, number>,
-  /**
-   * Where an income line that names categories looks for that person's
-   * income, when not just `txs`: the household's lines also read the
-   * person's own accounts (an RSU vest in their brokerage, planned as a
-   * household contribution).
-   */
-  incomeRowsFor?: (personId: string) => TxLike[],
 ): HouseholdBudgetView {
   const inForce = linesForWindow(
     lines.filter((l) => !isSpanLine(l)),
@@ -731,14 +724,10 @@ export function householdBudget(
   // Income lines that name categories measure those ("Income: RSU": a vest
   // tagged so); the others share what's left of their person's income.
   const incomeCatLines = inForce.filter((l) => budgetKind(l) === "INCOME" && bucketCategories(l).length > 0);
-  const allIncomeCats = incomeCatLines.flatMap(bucketCategories);
-  const incomeByCat = rollUpCategories(receivedByCategory(txs, window), allIncomeCats);
-  const sumCats = (m: Map<string, number>, l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (m.get(c) ?? 0), 0);
-  const catIncomeOf = (l: BudgetLine) =>
-    incomeRowsFor ? sumCats(rollUpCategories(receivedByCategory(incomeRowsFor(l.personId ?? ""), window), allIncomeCats), l) : sumCats(incomeByCat, l);
-  // Only what the category lines took from `txs` comes out of the person's other income.
+  const incomeByCat = rollUpCategories(receivedByCategory(txs, window), incomeCatLines.flatMap(bucketCategories));
+  const catIncomeOf = (l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (incomeByCat.get(c) ?? 0), 0);
   const takenByPerson = new Map<string, number>();
-  for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + sumCats(incomeByCat, l));
+  for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
   const views = inForce.map((l) => {
     const kind = budgetKind(l);
     if (kind === "INCOME") {
@@ -771,8 +760,7 @@ export function householdBudget(
   return applyKeepLines({
     window,
     planned,
-    // Plus what the household's category lines found in a person's own accounts (RSUs in their brokerage).
-    received: [...received.values()].reduce((s, n) => s + n, 0) + (incomeRowsFor ? incomeCatLines.reduce((s, l) => s + catIncomeOf(l) - sumCats(incomeByCat, l), 0) : 0),
+    received: [...received.values()].reduce((s, n) => s + n, 0),
     receivedByPersonId: received,
     allocated,
     savingsPlanned,

@@ -240,10 +240,7 @@ export function ledgerBudget(
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const myRules = rules.filter((r) => scheduleLedger(r, (id) => byId.get(id)) === ledger);
   const inKind = inKindContributions(txs, accounts, window);
-  const mineOnly = txsForLedger(txs, accounts, ledger);
-  // The household's income lines that name categories also read the person's own accounts (RSUs vesting in their brokerage).
-  const incomeRowsFor = ledger === HOUSEHOLD ? (pid: string) => (pid ? [...mineOnly, ...txsForLedger(txs, accounts, pid)] : mineOnly) : undefined;
-  const view = householdBudget(linesForLedger(lines, ledger), mineOnly, myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined, incomeRowsFor);
+  const view = householdBudget(linesForLedger(lines, ledger), txsForLedger(txs, accounts, ledger), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined);
   if (ledger === HOUSEHOLD) return { ...view, ledger, paidDirectly: inKind, toHousehold: null };
 
   const household = householdBudget(linesForLedger(lines, HOUSEHOLD), txsForLedger(txs, accounts, HOUSEHOLD), [], window, todayIso, inKind);
