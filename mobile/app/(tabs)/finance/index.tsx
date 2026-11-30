@@ -17,20 +17,43 @@ import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "..
 
 type Summary = OpResultOf<"get_finance_summary">;
 
-const SECTIONS = [
-  { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
-  { label: "Transactions", icon: "list-outline", route: "transactions" },
-  { label: "Budget", icon: "pie-chart-outline", route: "budget" },
-  { label: "Scheduled", icon: "calendar-outline", route: "scheduled" },
-  { label: "Goals", icon: "flag-outline", route: "goals" },
-  { label: "Accounts", icon: "wallet-outline", route: "accounts" },
-  { label: "Monthly review", icon: "checkmark-done-outline", route: "review" },
-  { label: "Spend groups", icon: "albums-outline", route: "groups" },
-  { label: "Rules", icon: "git-branch-outline", route: "rules" },
-  { label: "Categories", icon: "pricetags-outline", route: "categories" },
-  { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
-  { label: "Invoices", icon: "receipt-outline", route: "invoices" },
-  { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
+// The finance screens in the same groups as the web's sidebar
+// (config/finance-nav.ts): Spending, Planning, Net worth, Income & tax.
+// Categories is phone-only (the web manages them from Transactions).
+const GROUPS = [
+  {
+    name: "Spending",
+    items: [
+      { label: "Transactions", icon: "list-outline", route: "transactions" },
+      { label: "Budget", icon: "pie-chart-outline", route: "budget" },
+      { label: "Monthly review", icon: "checkmark-done-outline", route: "review" },
+      { label: "Spend groups", icon: "albums-outline", route: "groups" },
+      { label: "Rules", icon: "git-branch-outline", route: "rules" },
+      { label: "Categories", icon: "pricetags-outline", route: "categories" },
+    ],
+  },
+  {
+    name: "Planning",
+    items: [
+      { label: "Scheduled", icon: "calendar-outline", route: "scheduled" },
+      { label: "Goals", icon: "flag-outline", route: "goals" },
+    ],
+  },
+  {
+    name: "Net worth",
+    items: [
+      { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
+      { label: "Accounts", icon: "wallet-outline", route: "accounts" },
+    ],
+  },
+  {
+    name: "Income & tax",
+    items: [
+      { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
+      { label: "Invoices", icon: "receipt-outline", route: "invoices" },
+      { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
+    ],
+  },
 ] as const;
 
 export default function FinanceOverview() {
@@ -300,19 +323,24 @@ export default function FinanceOverview() {
           </Card>
         )}
 
-        <View style={[fs.card, { paddingVertical: 4, gap: 0 }]}>
-          {SECTIONS.map((sec, i) => (
-            <Pressable
-              key={sec.route}
-              onPress={() => openFinance(sec.route)}
-              style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: "#f0f0f0" }, pressed && fs.pressed]}
-            >
-              <Ionicons name={sec.icon} size={20} color={ACCENT} />
-              <Text style={[fs.textFlex, { fontSize: 16 }]}>{sec.label}</Text>
-              <Ionicons name="chevron-forward" size={18} color="#bbb" />
-            </Pressable>
-          ))}
-        </View>
+        {GROUPS.map((group) => (
+          <View key={group.name} style={{ gap: 6 }}>
+            <Text style={[fs.label, { marginLeft: 4 }]}>{group.name}</Text>
+            <View style={[fs.card, { paddingVertical: 4, gap: 0 }]}>
+              {group.items.map((sec, i) => (
+                <Pressable
+                  key={sec.route}
+                  onPress={() => openFinance(sec.route)}
+                  style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: "#f0f0f0" }, pressed && fs.pressed]}
+                >
+                  <Ionicons name={sec.icon} size={20} color={ACCENT} />
+                  <Text style={[fs.textFlex, { fontSize: 16 }]}>{sec.label}</Text>
+                  <Ionicons name="chevron-forward" size={18} color="#bbb" />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ))}
       </ScrollView>
     </SafeAreaView>
   );
