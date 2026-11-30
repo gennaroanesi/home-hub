@@ -12,6 +12,7 @@
 
 import { RRule } from "rrule";
 import type { WeekSections } from "./week-sections";
+import { CARE_STATUSES, CARE_STATUS_LABELS, type CareStatus } from "./person-features";
 
 export const DAY_STATUSES = ["WORKING_OFFICE", "WORKING_HOME", "PTO", "TRAVEL", "VACATION", "CHOICE_DAY", "WEEKEND_HOLIDAY"] as const;
 export type DayStatus = (typeof DAY_STATUSES)[number];
@@ -25,6 +26,16 @@ export const DAY_STATUS_LABELS: Record<DayStatus, string> = {
   CHOICE_DAY: "Choice day",
   WEEKEND_HOLIDAY: "Holiday",
 };
+
+/**
+ * Every status a person's day can have: office / home and friends (someone
+ * with WORK) or care (someone with CARE; lib/person-features.ts). Stored
+ * in the same homeCalendarDay.status.
+ */
+export const PERSON_DAY_STATUSES = [...DAY_STATUSES, ...CARE_STATUSES] as const;
+export type PersonDayStatus = DayStatus | CareStatus;
+export const PERSON_DAY_LABELS: Record<PersonDayStatus, string> = { ...DAY_STATUS_LABELS, ...CARE_STATUS_LABELS };
+export { CARE_STATUSES, CARE_STATUS_LABELS, type CareStatus };
 
 export const PET_DAY_STATUSES = ["DAYCARE", "BOARDING", "SITTER", "WITH_US"] as const;
 export type PetDayStatus = (typeof PET_DAY_STATUSES)[number];
@@ -42,7 +53,7 @@ export const PET_DAY_LABELS: Record<PetDayStatus, string> = {
  * A household member. `tracksWork` false (a kid, no login): no office / home
  * status to set, so no picker and no "not set" nudge. Default true.
  */
-export type PersonRow = { id: string; name: string; tracksWork?: boolean };
+export type PersonRow = { id: string; name: string; tracksWork?: boolean; tracksCare?: boolean };
 export type PetRow = { id: string; name: string };
 export type EventRow = {
   id: string;
@@ -86,7 +97,7 @@ export type WeekEvent = {
 
 export type PersonDay = {
   date: string;
-  status: DayStatus | null;
+  status: PersonDayStatus | null;
   /** set = chosen for that day; trip = implied by a trip; null = nothing. */
   source: "set" | "trip" | null;
   notes: string | null;
@@ -99,14 +110,16 @@ export type PetDay = { date: string; status: PetDayStatus | null; notes: string 
 
 export type Attention =
   | { kind: "unassigned"; date: string; eventKeys: string[]; detail: string }
-  | { kind: "no-status"; personId: string; dates: string[]; detail: string };
+  | { kind: "no-status"; personId: string; dates: string[]; detail: string }
+  | { kind: "no-care"; personId: string; dates: string[]; detail: string }
+  | { kind: "care-gap"; personId: string; dates: string[]; detail: string };
 
 export type WeekPlan = {
   weekStart: string;
   weekEnd: string;
   dates: string[];
   timeZone: string;
-  people: Array<PersonRow & { tracksWork: boolean; days: PersonDay[] }>;
+  people: Array<PersonRow & { tracksWork: boolean; tracksCare: boolean; days: PersonDay[] }>;
   pets: Array<PetRow & { days: PetDay[] }>;
   events: WeekEvent[];
   attention: Attention[];
@@ -258,9 +271,10 @@ export function buildWeekPlan(input: {
     id: p.id,
     name: p.name,
     tracksWork: p.tracksWork !== false,
+    tracksCare: p.tracksCare === true,
     days: dates.map((date): PersonDay => {
       const row = input.days.find((d) => d.personId === p.id && d.date === date);
-      const status = row && (DAY_STATUSES as readonly string[]).includes(row.status ?? "") ? (row.status as DayStatus) : null;
+      const status = row && (PERSON_DAY_STATUSES as readonly string[]).includes(row.status ?? "") ? (row.status as PersonDayStatus) : null;
       const trip = (input.trips ?? []).find((t) => {
         const who = (t.participantIds ?? []).filter((x): x is string => !!x);
         return t.startDate <= date && t.endDate >= date && (who.length ? who : everyone).includes(p.id);
@@ -297,6 +311,34 @@ export function buildWeekPlan(input: {
     const missing = p.days.filter((d) => isWeekday(d.date) && !d.status).map((d) => d.date);
     if (missing.length) {
       attention.push({ kind: "no-status", personId: p.id, dates: missing, detail: `${p.name}: office or home not set for ${missing.map(fmtDay).join(", ")}` });
+    }
+  }
+
+  // Weekdays with no care arrangement for someone with CARE (a baby).
+  for (const p of people) {
+    if (!p.tracksCare) continue;
+    const missing = p.days.filter((d) => isWeekday(d.date) && !d.status).map((d) => d.date);
+    if (missing.length) {
+      attention.push({ kind: "no-care", personId: p.id, dates: missing, detail: `${p.name}: care not set for ${missing.map(fmtDay).join(", ")}` });
+    }
+  }
+
+  // "With us" on a weekday when every adult (WORK) is at the office: nobody's home.
+  const workers = people.filter((p) => p.tracksWork);
+  for (const p of people) {
+    if (!p.tracksCare || !workers.length) continue;
+    const gaps = p.days
+      .filter((d) => isWeekday(d.date) && d.status === "WITH_US")
+      .filter((d) => workers.every((w) => w.days.find((x) => x.date === d.date)?.status === "WORKING_OFFICE"))
+      .map((d) => d.date);
+    if (gaps.length) {
+      const who = workers.length === 2 ? "both" : workers.length > 2 ? "all" : "";
+      attention.push({
+        kind: "care-gap",
+        personId: p.id,
+        dates: gaps,
+        detail: `${p.name} is with us on ${gaps.map(fmtDay).join(", ")}, but ${who ? `you're ${who}` : `${workers[0].name}'s`} at the office: who's watching?`,
+      });
     }
   }
 
@@ -349,6 +391,11 @@ export function weekNudgeText(
   if (noStatus.length) {
     todo.push(`🏢 Office/home not set: ${noStatus.map((a) => `${nameOf(a.personId ?? "")} (${a.dates?.length ?? 0} day${a.dates?.length === 1 ? "" : "s"})`).join(", ")}`);
   }
+  const noCare = plan.attention.filter((a) => a.kind === "no-care");
+  if (noCare.length) {
+    todo.push(`🍼 Care not set: ${noCare.map((a) => `${nameOf(a.personId ?? "")} (${a.dates?.length ?? 0} day${a.dates?.length === 1 ? "" : "s"})`).join(", ")}`);
+  }
+  for (const a of plan.attention.filter((a) => a.kind === "care-gap")) todo.push(`🍼 ${a.detail}`);
   for (const a of plan.attention.filter((a) => a.kind === "overdue" || a.kind === "care" || a.kind === "trip-prep")) {
     todo.push(`${a.kind === "overdue" ? "⏰" : a.kind === "care" ? "🩺" : "🧳"} ${a.detail}`);
   }

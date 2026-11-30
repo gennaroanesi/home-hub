@@ -55,6 +55,7 @@ import { loadSuggestContext, suggestOutfits } from "../../../lib/wardrobe-sugges
 import { listAllPages } from "../../../lib/list-all.js";
 import { eventEditable, eventsFor, type FeedSettings } from "../../../lib/calendar-feeds.js";
 import { ReplyChunker } from "../../../lib/reply-chunker.js";
+import { hasFeature } from "../../../lib/person-features.js";
 import { OPS, findOp, opJsonSchemas, runOp, toolDefinition } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
 import type { OpDef } from "../../../lib/ops/define.js";
@@ -302,6 +303,7 @@ interface PersonLite {
   household: boolean;
   // Has an app login. A kid can be in the household without one.
   login: boolean;
+  both: boolean;
   birthday: string | null;
 }
 
@@ -316,6 +318,8 @@ async function getPeople(): Promise<PersonLite[]> {
     name: p.name,
     household: isHouseholdMember(p),
     login: !!p.cognitoUsername,
+    // In "both" (the adults): lib/person-features.ts.
+    both: hasFeature(p, "BOTH"),
     birthday: p.birthday ?? null,
   }));
   return _peopleCache;
@@ -347,7 +351,7 @@ async function resolvePersonIds(names?: string[] | null): Promise<string[]> {
   const lower = names.map((n) => n.toLowerCase());
   if (lower.includes("both")) {
     const members = await getHouseholdMembers();
-    const adults = members.filter((p) => p.login);
+    const adults = members.filter((p) => p.both);
     return (adults.length > 0 ? adults : members).map((p) => p.id);
   }
   if (lower.some((n) => ["all", "household", "everyone"].includes(n))) {
@@ -5270,7 +5274,7 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
   const now = new Date();
   const people = await getPeople();
   const peopleNames = (await getHouseholdMembers())
-    .map((p) => (p.login ? p.name : `${p.name} (no login, e.g. a kid; not part of "both")`))
+    .map((p) => (p.both ? p.name : `${p.name} (not part of "both", e.g. a kid)`))
     .join(", ");
 
   // Format date and time consistently in the household's local timezone.

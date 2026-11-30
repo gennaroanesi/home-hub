@@ -35,6 +35,9 @@ const STATUS_LABELS: Record<string, string> = {
 };
 // Text / outline shade of each status's calendar color, shared with the web.
 const STATUS_COLORS: Record<string, string> = Object.fromEntries(Object.entries(DAY_STATUS_COLORS).map(([k, sw]) => [k, sw.ink]));
+// Care, for someone with the CARE feature (a baby / kid): lib/person-features.ts.
+const CARE_LABELS: Record<string, string> = { DAYCARE: "Daycare", NANNY: "Nanny", WITH_US: "With us", FAMILY_CARE: "Family" };
+const ALL_STATUS_LABELS: Record<string, string> = { ...STATUS_LABELS, ...CARE_LABELS };
 const PET_LABELS: Record<string, string> = { DAYCARE: "Daycare", BOARDING: "Boarding", SITTER: "Sitter", WITH_US: "With us" };
 
 function addDays(iso: string, n: number): string {
@@ -134,9 +137,9 @@ export default function WeekPlanner() {
     void write("set_pet_day", { petId, dates: [date], status: status as any }); // eslint-disable-line @typescript-eslint/no-explicit-any
   };
 
-  function pickStatus(personId: string, name: string, date: string) {
-    Alert.alert(`${name} · ${fmt(date, { weekday: "long" })}`, undefined, [
-      ...Object.entries(STATUS_LABELS).map(([k, label]) => ({ text: label, onPress: () => setPersonDay(personId, date, k) })),
+  function pickStatus(personId: string, name: string, date: string, care = false) {
+    Alert.alert(`${name} · ${fmt(date, { weekday: "long" })}`, care ? "Who's looking after them?" : undefined, [
+      ...Object.entries(care ? CARE_LABELS : STATUS_LABELS).map(([k, label]) => ({ text: label, onPress: () => setPersonDay(personId, date, k) })),
       { text: "Clear", style: "destructive" as const, onPress: () => setPersonDay(personId, date, null) },
       { text: "Cancel", style: "cancel" as const },
     ]);
@@ -319,6 +322,17 @@ export default function WeekPlanner() {
                     <Text style={styles.personName}>{p.name}</Text>
                     {/* Appointments first: they decide office vs home. */}
                     {mine.map(eventRow)}
+                    {/* Care (daycare, nanny…) for someone with CARE (a baby). */}
+                    {p.tracksWork === false && p.tracksCare && (
+                      <View style={styles.personRow}>
+                        <Text style={styles.hint} />
+                        <Pressable onPress={() => pickStatus(p.id, p.name, date, true)} style={[styles.status, { borderColor: color }]}>
+                          <Text style={[styles.statusText, { color }]}>
+                            {day.status ? `${ALL_STATUS_LABELS[day.status] ?? day.status}${day.source === "trip" ? ` (${day.tripName})` : ""}` : "Care…"}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    )}
                     {/* No office / home for a kid. */}
                     {p.tracksWork !== false && (
                       <View style={styles.personRow}>
@@ -327,7 +341,7 @@ export default function WeekPlanner() {
                         </Text>
                         <Pressable onPress={() => pickStatus(p.id, p.name, date)} style={[styles.status, { borderColor: color }]}>
                           <Text style={[styles.statusText, { color }]}>
-                            {day.status ? `${STATUS_LABELS[day.status]}${day.source === "trip" ? ` (${day.tripName})` : ""}` : "Set…"}
+                            {day.status ? `${ALL_STATUS_LABELS[day.status] ?? day.status}${day.source === "trip" ? ` (${day.tripName})` : ""}` : "Set…"}
                           </Text>
                         </Pressable>
                       </View>

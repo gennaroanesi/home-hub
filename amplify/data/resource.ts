@@ -146,6 +146,10 @@ const schema = a
         // with a 529 / custodial account. Household members with a login
         // always show. See financePeople in lib/finance/ledger.ts.
         showInFinance: a.boolean(),
+        // What they take part in (lib/person-features.ts): WORK, CARE,
+        // FINANCE, WARDROBE, CHORES, BOTH. Null = defaults from the login;
+        // saved from the profile's Features section ([] = none).
+        features: a.string().array(),
         // Per-kind push opt-outs. `notifyPush` is the master kill switch;
         // this array carries exceptions for individual notification kinds
         // ("daily_summary", "reminder", …). Empty = receive everything
@@ -1046,6 +1050,12 @@ const schema = a
           "WEEKEND_HOLIDAY",
           "PTO",
           "CHOICE_DAY",
+          // Care, for someone with the CARE feature (a baby / kid):
+          // lib/person-features.ts CARE_STATUSES.
+          "DAYCARE",
+          "NANNY",
+          "WITH_US",
+          "FAMILY_CARE",
         ]),
         timezone: a.string(),
         location: locationCustomType,

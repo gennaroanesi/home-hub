@@ -140,3 +140,42 @@ describe("kids on the week plan", () => {
     expect(plan.attention.filter((a) => a.kind === "no-status").map((a) => a.personId)).toEqual(["g"]);
   });
 });
+
+describe("care for a baby", () => {
+  const base = {
+    weekStart: "2026-11-16",
+    timeZone: "America/Chicago",
+    people: [
+      { id: "g", name: "Gennaro" },
+      { id: "c", name: "Cris" },
+      { id: "n", name: "Nicky", tracksWork: false, tracksCare: true },
+    ],
+    events: [],
+  };
+  const office = (personId: string, date: string) => ({ id: `${personId}${date}`, personId, date, status: "WORKING_OFFICE" });
+
+  it("asks for care on weekdays without it, and reads care statuses", () => {
+    const plan = buildWeekPlan({ ...base, days: [{ id: "x", personId: "n", date: "2026-11-16", status: "DAYCARE" }] });
+    const nicky = plan.people.find((p) => p.id === "n")!;
+    expect(nicky.days[0].status).toBe("DAYCARE");
+    const ask = plan.attention.find((a) => a.kind === "no-care");
+    expect(ask?.dates).toEqual(["2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]);
+    expect(ask?.detail).toMatch(/^Nicky: care not set for/);
+  });
+
+  it("flags a day the baby is with us while both adults are at the office", () => {
+    const plan = buildWeekPlan({
+      ...base,
+      days: [
+        office("g", "2026-11-17"),
+        office("c", "2026-11-17"),
+        { id: "n1", personId: "n", date: "2026-11-17", status: "WITH_US" },
+        office("g", "2026-11-18"),
+        { id: "n2", personId: "n", date: "2026-11-18", status: "WITH_US" }, // Cris home that day
+      ],
+    });
+    const gap = plan.attention.filter((a) => a.kind === "care-gap");
+    expect(gap.map((a) => a.dates)).toEqual([["2026-11-17"]]);
+    expect(gap[0].detail).toMatch(/you're both at the office: who's watching\?/);
+  });
+});

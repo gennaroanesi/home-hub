@@ -187,7 +187,7 @@ export async function setFinanceSetting(client: Client, key: string, value: unkn
   if (r.errors?.length) throw new Error(r.errors[0].message);
 }
 
-export type HouseholdPerson = { id: string; name: string; color?: string | null; emoji?: string | null; cognitoUsername?: string | null; showInFinance?: boolean | null; groups?: (string | null)[] | null; active?: boolean | null };
+export type HouseholdPerson = { id: string; name: string; color?: string | null; emoji?: string | null; cognitoUsername?: string | null; showInFinance?: boolean | null; features?: (string | null)[] | null; groups?: (string | null)[] | null; active?: boolean | null };
 
 /** Members of the household (home-users). Finance pickers narrow this with financePeople (lib/finance/ledger.ts). */
 export async function listHouseholdPeople(client: Client): Promise<HouseholdPerson[]> {

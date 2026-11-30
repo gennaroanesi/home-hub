@@ -14,6 +14,7 @@ import { listPaychecks, listSchedules, listTransactions } from "../finance/data"
 import { buildWeekSections, type SectionAttention, type WeekSections } from "../week-sections";
 import {
   DAY_STATUSES,
+  PERSON_DAY_STATUSES,
   PET_DAY_STATUSES,
   buildWeekPlan,
   mondayOf,
@@ -28,12 +29,13 @@ import {
 } from "../week-plan";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { hasFeature } from "../person-features";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 
-type Person = { id: string; name: string; active?: boolean | null; groups?: (string | null)[] | null; cognitoUsername?: string | null };
+type Person = { id: string; name: string; active?: boolean | null; groups?: (string | null)[] | null; cognitoUsername?: string | null; features?: (string | null)[] | null; showInFinance?: boolean | null };
 type Pet = { id: string; name: string; active?: boolean | null };
 
 async function household(ctx: OpContext): Promise<Person[]> {
@@ -59,8 +61,8 @@ async function personIds(ctx: OpContext, ids: string[] | undefined, names: strin
       continue;
     }
     if (want === "both") {
-      // The adults: a kid in the household has no login.
-      const adults = folks.filter((p) => p.cognitoUsername);
+      // The adults: members with the BOTH feature (lib/person-features.ts).
+      const adults = folks.filter((p) => hasFeature(p, "BOTH"));
       out.push(...(adults.length ? adults : folks).map((p) => p.id));
       continue;
     }
@@ -153,8 +155,10 @@ export async function loadWeekPlan(client: any, weekStartInput?: string): Promis
   const plan = buildWeekPlan({
     weekStart,
     timeZone,
-    // Office / home is for the members with a login (the adults), not a kid.
-    people: people.map((p) => ({ id: p.id, name: p.name, tracksWork: !!p.cognitoUsername })).sort((a, b) => a.name.localeCompare(b.name)),
+    // Office / home for those with WORK, care (daycare, nanny…) for those with CARE.
+    people: people
+      .map((p) => ({ id: p.id, name: p.name, tracksWork: hasFeature(p, "WORK"), tracksCare: hasFeature(p, "CARE") }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
     pets: pets.map((p) => ({ id: p.id, name: p.name })),
     events,
     days,
@@ -283,10 +287,11 @@ export const getWeekPlan = defineOp({
         id: z.string(),
         name: z.string(),
         tracksWork: z.boolean().describe("false: no office / home status (a kid)"),
+        tracksCare: z.boolean().describe("true: a care status per day instead (daycare, nanny, with us, family)"),
         days: z.array(
           z.object({
             date: z.string(),
-            status: z.enum(DAY_STATUSES).nullable(),
+            status: z.enum(PERSON_DAY_STATUSES).nullable(),
             source: z.enum(["set", "trip"]).nullable(),
             notes: z.string().nullable(),
             tripName: z.string().nullable(),
@@ -305,7 +310,7 @@ export const getWeekPlan = defineOp({
     events: z.array(WeekEventOut),
     attention: z.array(
       z.object({
-        kind: z.enum(["unassigned", "no-status", "overdue", "care", "trip-prep"]),
+        kind: z.enum(["unassigned", "no-status", "no-care", "care-gap", "overdue", "care", "trip-prep"]),
         detail: z.string(),
         date: z.string().optional(),
         dates: z.array(z.string()).optional(),
@@ -334,7 +339,7 @@ export const setDayStatus = defineOp({
   access: "write",
   input: z.object({
     dates: z.array(DATE).min(1).max(31),
-    status: z.enum(DAY_STATUSES).nullable(),
+    status: z.enum(PERSON_DAY_STATUSES).nullable().describe("Office / home… for an adult; DAYCARE, NANNY, WITH_US or FAMILY_CARE for a baby / kid (care)"),
     personId: z.string().optional(),
     personName: z.string().optional(),
     notes: z.string().optional(),

@@ -10,6 +10,7 @@ import { noteOwnerIds, noteVisibleTo, ownersOverlap } from "../note-owners";
 import { noteSnippet, searchNotes } from "../note-search";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { hasFeature } from "../person-features";
 
 const PARENT_TYPES = ["TASK", "EVENT", "TRIP", "VISIT", "PROVIDER"] as const;
 
@@ -26,7 +27,7 @@ const NoteOut = z.object({
   updatedAt: z.string().nullable(),
 });
 
-type Member = { id: string; name: string; cognitoUsername?: string | null; active?: boolean | null; groups?: (string | null)[] | null };
+type Member = { id: string; name: string; cognitoUsername?: string | null; features?: (string | null)[] | null; active?: boolean | null; groups?: (string | null)[] | null };
 
 const household = async (ctx: OpContext) => householdMembers(await listAllPages<Member>(ctx.client.models.homePerson));
 
@@ -69,8 +70,8 @@ function ownerIdsFrom(folks: Member[], ids: string[] | undefined, names: string[
     const want = n.trim().toLowerCase();
     if (want === "household" || want === "everyone") continue;
     if (want === "both") {
-      // The adults: a kid in the household has no login.
-      const adults = folks.filter((p) => p.cognitoUsername);
+      // The adults: members with the BOTH feature (lib/person-features.ts).
+      const adults = folks.filter((p) => hasFeature(p, "BOTH"));
       out.push(...(adults.length ? adults : folks).map((p) => p.id));
       continue;
     }

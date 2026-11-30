@@ -26,7 +26,7 @@ import { toggleTaskCompleted } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
 import { callOp, type OpCallResult } from "@/lib/ops-client";
 import { resolveCurrentPerson } from "@/lib/current-person";
-import { DAY_STATUS_LABELS, DAY_STATUSES, PET_DAY_LABELS, PET_DAY_STATUSES, mondayOf, type DayStatus, type PetDayStatus } from "@/lib/week-plan";
+import { CARE_STATUSES, DAY_STATUS_LABELS, DAY_STATUSES, PERSON_DAY_LABELS, PET_DAY_LABELS, PET_DAY_STATUSES, mondayOf, type PersonDayStatus, type PetDayStatus } from "@/lib/week-plan";
 import { listAllPages } from "@/lib/list-all";
 import { DAY_STATUS_COLORS } from "@/lib/calendar-colors";
 
@@ -44,15 +44,17 @@ type TaskModalState = { defaults?: { dueDate?: string; assignedPersonIds?: strin
 const ATTENTION_LABELS: Record<string, string> = {
   unassigned: "Who's it for?",
   "no-status": "Not set",
+  "no-care": "Care not set",
+  "care-gap": "Who's watching?",
   overdue: "Overdue",
   care: "Care",
   "trip-prep": "Trip prep",
 };
 
 // Text / outline shade of each status's calendar color (lib/calendar-colors.ts).
-const STATUS_COLORS: Record<DayStatus, string> = Object.fromEntries(
+const STATUS_COLORS: Record<PersonDayStatus, string> = Object.fromEntries(
   Object.entries(DAY_STATUS_COLORS).map(([k, sw]) => [k, sw.ink]),
-) as Record<DayStatus, string>;
+) as Record<PersonDayStatus, string>;
 
 function addDays(iso: string, n: number): string {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -163,7 +165,7 @@ export default function WeekPage() {
     return true;
   }
 
-  const setStatus = (personId: string, date: string, status: DayStatus | null) => {
+  const setStatus = (personId: string, date: string, status: PersonDayStatus | null) => {
     // Show it right away; the reload confirms.
     setPlan((p) =>
       p && {
@@ -297,7 +299,7 @@ export default function WeekPage() {
     <select
       aria-label="Where"
       value={day.source === "set" ? day.status ?? "" : ""}
-      onChange={(ev) => setStatus(personId, day.date, (ev.target.value || null) as DayStatus | null)}
+      onChange={(ev) => setStatus(personId, day.date, (ev.target.value || null) as PersonDayStatus | null)}
       className="w-full rounded-md text-xs px-1 py-1 border border-default-200 bg-content1"
       style={day.status ? { borderColor: STATUS_COLORS[day.status], color: STATUS_COLORS[day.status], fontWeight: 600 } : undefined}
     >
@@ -305,6 +307,24 @@ export default function WeekPage() {
       {DAY_STATUSES.map((s) => (
         <option key={s} value={s}>
           {DAY_STATUS_LABELS[s]}
+        </option>
+      ))}
+    </select>
+  );
+
+  // Care (daycare, nanny, with us, family) for someone with CARE (a baby).
+  const careSelect = (personId: string, day: Plan["people"][number]["days"][number]) => (
+    <select
+      aria-label="Care"
+      value={day.source === "set" ? day.status ?? "" : ""}
+      onChange={(ev) => setStatus(personId, day.date, (ev.target.value || null) as PersonDayStatus | null)}
+      className="w-full rounded-md text-xs px-1 py-1 border border-default-200 bg-content1"
+      style={day.status ? { borderColor: STATUS_COLORS[day.status], color: STATUS_COLORS[day.status], fontWeight: 600 } : undefined}
+    >
+      <option value="">{day.source === "trip" ? `Travel (${day.tripName})` : "—"}</option>
+      {CARE_STATUSES.map((s) => (
+        <option key={s} value={s}>
+          {PERSON_DAY_LABELS[s]}
         </option>
       ))}
     </select>
@@ -468,9 +488,10 @@ export default function WeekPage() {
                   ))}
                   {p.days.map((day) => (
                     <div key={`s-${day.date}`} className={`flex flex-col gap-1 pb-2 min-w-0 ${weekendBg(day.date)}`}>
-                      {/* No office / home for a kid. */}
+                      {/* Office / home for those with WORK; care for those with CARE (a baby). */}
                       {p.tracksWork && statusSelect(p.id, day)}
                       {p.tracksWork && dayHint(p.id, day)}
+                      {!p.tracksWork && p.tracksCare && careSelect(p.id, day)}
                     </div>
                   ))}
                 </React.Fragment>
@@ -532,6 +553,7 @@ export default function WeekPage() {
                           {dayHint(p.id, day)}
                         </div>
                       )}
+                      {!p.tracksWork && p.tracksCare && <div className="pl-2">{careSelect(p.id, day)}</div>}
                     </div>
                   );
                 })}

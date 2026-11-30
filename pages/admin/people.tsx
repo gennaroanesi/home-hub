@@ -37,6 +37,8 @@ import { addToast } from "@heroui/react";
 import { FaPen, FaArrowLeft, FaCodeBranch, FaEnvelope } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
+import { PersonFeaturesEditor } from "@/components/person-features-editor";
+import { personFeatures, type PersonFeature } from "@/lib/person-features";
 import { HOUSEHOLD_GROUP } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
 import {
@@ -150,7 +152,9 @@ export default function HouseholdPage() {
   const [notifyWhatsApp, setNotifyWhatsApp] = useState(true);
   const [notifyPush, setNotifyPush] = useState(true);
   const [active, setActive] = useState(true);
-  const [showInFinance, setShowInFinance] = useState(false);
+  // What they take part in (lib/person-features.ts); saved only when changed,
+  // so someone never edited keeps following the defaults from their login.
+  const [features, setFeatures] = useState<PersonFeature[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
 
   const [invite, setInvite] = useState({
@@ -203,7 +207,7 @@ export default function HouseholdPage() {
     setNotifyWhatsApp(p.notifyWhatsApp !== false);
     setNotifyPush(p.notifyPush !== false);
     setActive(p.active !== false);
-    setShowInFinance(p.showInFinance === true);
+    setFeatures(personFeatures(p));
     setGroups(personGroups(p));
     editModal.onOpen();
   }
@@ -223,8 +227,7 @@ export default function HouseholdPage() {
       notifyWhatsApp,
       notifyPush,
       active,
-      // Only meaningful without a login (members with one always show in finances).
-      ...(editing.cognitoUsername ? {} : { showInFinance }),
+      ...(features.join(",") !== personFeatures(editing).join(",") ? { features } : {}),
     });
     if (errors?.length || !saved) {
       addToast({
@@ -481,19 +484,14 @@ export default function HouseholdPage() {
                     >
                       <span className="text-sm">Active</span>
                     </Switch>
-                    {editing && !editing.cognitoUsername && (
-                      <Switch
-                        size="sm"
-                        isSelected={showInFinance}
-                        onValueChange={setShowInFinance}
-                      >
-                        <span className="text-sm">Show in finances</span>
-                        <span className="block text-xs text-default-400">
-                          Show in finances (accounts, paychecks) even without a login
-                        </span>
-                      </Switch>
-                    )}
                   </div>
+
+                  {editing && inHousehold(editing) && (
+                    <div className="flex flex-col gap-2 pt-2 border-t border-default-100">
+                      <p className="text-xs font-medium text-default-500 uppercase tracking-wide">Features</p>
+                      <PersonFeaturesEditor value={features} onChange={setFeatures} />
+                    </div>
+                  )}
 
                   {editing && (
                     <div className="flex flex-col gap-2 pt-2 border-t border-default-100">

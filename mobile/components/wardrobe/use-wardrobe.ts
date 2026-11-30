@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { getClient } from "../../lib/amplify";
 import { usePeople, type Person } from "../../lib/use-people";
+import { hasFeature } from "../../../lib/person-features";
 import { usePerson } from "../../lib/use-person";
 import { listAllPages } from "../../../lib/list-all";
 import { categoriesFor } from "../../../lib/wardrobe";
@@ -24,7 +25,9 @@ export interface WardrobeData {
 }
 
 export function useWardrobe(): WardrobeData {
-  const { people, loading: peopleLoading } = usePeople();
+  const { people: household, loading: peopleLoading } = usePeople();
+  // Closets for those with the Wardrobe feature (not a baby).
+  const people = household.filter((p) => hasFeature(p, "WARDROBE"));
   const me = usePerson();
   const [profiles, setProfiles] = useState<WardrobeProfile[]>([]);
   const [items, setItems] = useState<WardrobeItem[]>([]);

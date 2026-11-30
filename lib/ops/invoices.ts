@@ -31,6 +31,7 @@ import {
 } from "../finance/invoice-screen";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { hasFeature } from "../person-features";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -78,7 +79,7 @@ const InvoiceOut = z.object({
 
 type InvoiceView = z.infer<typeof InvoiceOut>;
 
-type Member = { id: string; name: string; cognitoUsername?: string | null; active?: boolean | null; groups?: (string | null)[] | null };
+type Member = { id: string; name: string; cognitoUsername?: string | null; features?: (string | null)[] | null; active?: boolean | null; groups?: (string | null)[] | null };
 
 const household = async (ctx: OpContext) => householdMembers(await listAllPages<Member>(ctx.client.models.homePerson));
 
@@ -105,7 +106,7 @@ function ownerIdsFrom(folks: Member[], ids: string[] | undefined, names: string[
     const want = n.trim().toLowerCase();
     if (want === "household" || want === "everyone") continue;
     if (want === "both") {
-      const adults = folks.filter((p) => p.cognitoUsername);
+      const adults = folks.filter((p) => hasFeature(p, "BOTH"));
       out.push(...(adults.length ? adults : folks).map((p) => p.id));
       continue;
     }

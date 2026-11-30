@@ -21,6 +21,7 @@ import { FaCog, FaMagic, FaPlus, FaSuitcase, FaTshirt } from "react-icons/fa";
 import DefaultLayout from "@/layouts/default";
 import { DateInput } from "@/components/date-input";
 import { householdMembers } from "@/lib/household";
+import { hasFeature } from "@/lib/person-features";
 import { listAllPages } from "@/lib/list-all";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import {
@@ -178,7 +179,8 @@ export default function WardrobePage() {
         listAllPages<WardrobeLook>(client.models.homeWardrobeLook),
         resolveCurrentPerson<Person>(client),
       ]);
-      const members = householdMembers(ppl);
+      // Closets for household members with the Wardrobe feature (not a baby).
+      const members = householdMembers(ppl).filter((p) => hasFeature(p, "WARDROBE"));
       setPeople(members.length ? members : ppl);
       setProfiles(prof);
       setItems(it);

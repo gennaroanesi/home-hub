@@ -10,7 +10,19 @@
 //   hue, with a darker "ink" of the same hue for text and outlines.
 // Pure (no imports), so the phone can use it too.
 
-export type DayStatusKey = "WORKING_HOME" | "WORKING_OFFICE" | "TRAVEL" | "VACATION" | "WEEKEND_HOLIDAY" | "PTO" | "CHOICE_DAY";
+export type DayStatusKey =
+  | "WORKING_HOME"
+  | "WORKING_OFFICE"
+  | "TRAVEL"
+  | "VACATION"
+  | "WEEKEND_HOLIDAY"
+  | "PTO"
+  | "CHOICE_DAY"
+  // Care (a baby / kid): lib/person-features.ts
+  | "DAYCARE"
+  | "NANNY"
+  | "WITH_US"
+  | "FAMILY_CARE";
 
 export interface Swatch {
   /** Pastel background / stripe. */
@@ -27,6 +39,10 @@ export const DAY_STATUS_COLORS: Record<DayStatusKey, Swatch> = {
   WEEKEND_HOLIDAY: { fill: "#DCEBB4", ink: "#5B7A1F" }, // pistachio
   PTO: { fill: "#D9C8F6", ink: "#5E3FA8" }, // lavender
   CHOICE_DAY: { fill: "#F9C4DD", ink: "#A3326A" }, // pink
+  DAYCARE: { fill: "#FFEC9E", ink: "#7A6400" }, // lemon
+  NANNY: { fill: "#C7E9F1", ink: "#1F6E80" }, // aqua
+  WITH_US: { fill: "#E2D9CF", ink: "#6B5644" }, // oat
+  FAMILY_CARE: { fill: "#F3D4EE", ink: "#8A3B7C" }, // orchid
 };
 
 /** Trip bars and their flights on the calendar (pastel; TRIP_TYPE_CONFIG keeps the strong colors for chips). */

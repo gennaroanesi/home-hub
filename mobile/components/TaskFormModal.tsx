@@ -27,6 +27,7 @@ import { getClient } from "../lib/amplify";
 import { resolveCurrentPerson } from "../lib/current-person";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
+import { choresAssignable } from "../../lib/person-features";
 import { PeoplePicker } from "./PeoplePicker";
 import type { Schema } from "../../amplify/data/resource";
 import { AttachmentSection } from "./AttachmentSection";
@@ -75,7 +76,8 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
   const [recurrence, setRecurrence] = useState<string>(""); // empty = none
   const [busy, setBusy] = useState(false);
   const { people: allPeople } = useAllPeople();
-  const pickable = allPeople.length ? allPeople : people ?? [];
+  // Household members without Chores (a baby) can't be handed a task.
+  const pickable = choresAssignable(allPeople.length ? allPeople : people ?? []);
 
   // Reset form when the modal opens. Avoids stale state leaking across
   // create-then-edit cycles.

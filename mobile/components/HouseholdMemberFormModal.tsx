@@ -30,6 +30,15 @@ import { formStyles as styles } from "./person-form-styles";
 import { HOUSEHOLD_GROUP } from "../../lib/household";
 import { COMMON_TIMEZONES, editableGroups, personGroups, sameGroups } from "../../lib/people";
 import type { RelationshipRow } from "../../lib/relationships";
+import {
+  PERSON_FEATURES,
+  PERSON_FEATURE_LABELS,
+  PERSON_PRESETS,
+  PERSON_PRESET_FEATURES,
+  personFeatures,
+  presetOf,
+  type PersonFeature,
+} from "../../lib/person-features";
 import type { Schema } from "../../amplify/data/resource";
 
 type Person = Schema["homePerson"]["type"];
@@ -57,7 +66,8 @@ export function HouseholdMemberFormModal({ visible, person, people, rels, isAdmi
   const [notifyWhatsApp, setNotifyWhatsApp] = useState(true);
   const [notifyPush, setNotifyPush] = useState(true);
   const [active, setActive] = useState(true);
-  const [showInFinance, setShowInFinance] = useState(false);
+  // What they take part in (lib/person-features.ts); saved only when changed.
+  const [features, setFeatures] = useState<PersonFeature[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const relFlush = useRef<PendingRelationshipFlush | null>(null);
@@ -73,7 +83,7 @@ export function HouseholdMemberFormModal({ visible, person, people, rels, isAdmi
     setNotifyWhatsApp(person.notifyWhatsApp !== false);
     setNotifyPush(person.notifyPush !== false);
     setActive(person.active !== false);
-    setShowInFinance(person.showInFinance === true);
+    setFeatures(personFeatures(person));
     setGroups(personGroups(person));
   }, [visible, person]);
 
@@ -95,8 +105,7 @@ export function HouseholdMemberFormModal({ visible, person, people, rels, isAdmi
         notifyWhatsApp,
         notifyPush,
         active,
-        // Only meaningful without a login (members with one always show in finances).
-        ...(person.cognitoUsername ? {} : { showInFinance }),
+        ...(features.join(",") !== personFeatures(person).join(",") ? { features } : {}),
       });
       if (errors?.length || !saved) {
         Alert.alert("Couldn't save", errors?.[0]?.message ?? "No response");
@@ -261,15 +270,30 @@ export function HouseholdMemberFormModal({ visible, person, people, rels, isAdmi
               <Text style={styles.switchLabel}>Active</Text>
               <Switch value={active} onValueChange={setActive} disabled={busy} />
             </View>
-            {!person.cognitoUsername && (
-              <>
+            <Text style={styles.label}>Features</Text>
+            <View style={styles.chipRow}>
+              {PERSON_PRESETS.map((k) => {
+                const on = presetOf(features) === k;
+                return (
+                  <Pressable key={k} onPress={() => setFeatures([...PERSON_PRESET_FEATURES[k].features])} disabled={busy} style={[styles.chip, on && styles.chipOn]}>
+                    <Text style={[styles.chipText, on && styles.chipTextOn]}>{PERSON_PRESET_FEATURES[k].label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {PERSON_FEATURES.map((f) => (
+              <View key={f}>
                 <View style={styles.switchRow}>
-                  <Text style={styles.switchLabel}>Show in finances</Text>
-                  <Switch value={showInFinance} onValueChange={setShowInFinance} disabled={busy} />
+                  <Text style={styles.switchLabel}>{PERSON_FEATURE_LABELS[f].label}</Text>
+                  <Switch
+                    value={features.includes(f)}
+                    onValueChange={(on) => setFeatures(PERSON_FEATURES.filter((x) => (x === f ? on : features.includes(x))))}
+                    disabled={busy}
+                  />
                 </View>
-                <Text style={styles.hint}>Show in finances (accounts, paychecks) even without a login</Text>
-              </>
-            )}
+                <Text style={styles.hint}>{PERSON_FEATURE_LABELS[f].hint}</Text>
+              </View>
+            ))}
 
             <Text style={styles.label}>Groups{isAdmin ? "" : " (read-only)"}</Text>
             <View style={styles.chipRow}>

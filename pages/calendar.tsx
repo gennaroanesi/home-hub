@@ -27,6 +27,7 @@ import { TRIP_TYPE_CONFIG, type TripType, type LegMode, LEG_MODE_LABEL, LEG_MODE
 import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
 import { eventsFor } from "@/lib/calendar-feeds";
+import { hasFeature } from "@/lib/person-features";
 import { DAY_STATUS_COLORS, HOUSEHOLD_SWATCH, TRIP_TYPE_COLORS, personEventStyle, solid, tint } from "@/lib/calendar-colors";
 import type { Schema } from "@/amplify/data/resource";
 
@@ -55,7 +56,12 @@ type StatusKey =
   | "VACATION"
   | "WEEKEND_HOLIDAY"
   | "PTO"
-  | "CHOICE_DAY";
+  | "CHOICE_DAY"
+  // Care, for someone with CARE (a baby / kid): lib/person-features.ts
+  | "DAYCARE"
+  | "NANNY"
+  | "WITH_US"
+  | "FAMILY_CARE";
 
 interface RbcEvent {
   title: string;
@@ -79,7 +85,12 @@ const STATUS_CONFIG: Record<StatusKey, { label: string; color: string; ink: stri
   WEEKEND_HOLIDAY: { label: "Weekend/Holiday", color: DAY_STATUS_COLORS.WEEKEND_HOLIDAY.fill, ink: DAY_STATUS_COLORS.WEEKEND_HOLIDAY.ink },
   PTO: { label: "PTO", color: DAY_STATUS_COLORS.PTO.fill, ink: DAY_STATUS_COLORS.PTO.ink },
   CHOICE_DAY: { label: "Choice Day", color: DAY_STATUS_COLORS.CHOICE_DAY.fill, ink: DAY_STATUS_COLORS.CHOICE_DAY.ink },
+  DAYCARE: { label: "Daycare", color: DAY_STATUS_COLORS.DAYCARE.fill, ink: DAY_STATUS_COLORS.DAYCARE.ink },
+  NANNY: { label: "Nanny", color: DAY_STATUS_COLORS.NANNY.fill, ink: DAY_STATUS_COLORS.NANNY.ink },
+  WITH_US: { label: "With us", color: DAY_STATUS_COLORS.WITH_US.fill, ink: DAY_STATUS_COLORS.WITH_US.ink },
+  FAMILY_CARE: { label: "Family", color: DAY_STATUS_COLORS.FAMILY_CARE.fill, ink: DAY_STATUS_COLORS.FAMILY_CARE.ink },
 };
+const CARE_KEYS: StatusKey[] = ["DAYCARE", "NANNY", "WITH_US", "FAMILY_CARE"];
 
 const STATUS_KEYS: StatusKey[] = [
   "WORKING_HOME",
@@ -837,7 +848,7 @@ export default function CalendarPage() {
                           >
                             —
                           </Button>
-                          {STATUS_KEYS.map((key) => (
+                          {(hasFeature(person, "WORK") ? STATUS_KEYS : hasFeature(person, "CARE") ? CARE_KEYS : STATUS_KEYS).map((key) => (
                             <Button
                               key={key}
                               size="sm"

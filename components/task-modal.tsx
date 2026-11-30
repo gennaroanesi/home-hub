@@ -21,6 +21,7 @@ import dayjs from "dayjs";
 
 import { AttachmentSection } from "@/components/attachment-section";
 import { PeoplePicker } from "@/components/people-picker";
+import { choresAssignable } from "@/lib/person-features";
 import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForTask } from "@/lib/reminder-defaults";
@@ -59,7 +60,9 @@ interface TaskModalProps {
   defaults?: { dueDate?: string; assignedPersonIds?: string[] };
 }
 
-export function TaskModal({ isOpen, onOpenChange, task, people, onSaved, defaults }: TaskModalProps) {
+export function TaskModal({ isOpen, onOpenChange, task, people: allPeople, onSaved, defaults }: TaskModalProps) {
+  // Household members without Chores (a baby) can't be handed a task.
+  const people = choresAssignable(allPeople);
   const [editingTask, setEditingTask] = useState<Task | null>(task);
   const [formTitle, setFormTitle] = useState("");
   const [formDescription, setFormDescription] = useState("");
