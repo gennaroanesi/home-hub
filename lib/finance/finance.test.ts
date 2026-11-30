@@ -536,3 +536,18 @@ describe("occurrencesBetween: every payment in a window", () => {
     expect(occurrencesBetween({ cadence: "BIWEEKLY", nextDate: "2026-12-04" }, "2026-12-04", "2026-12-30")).toEqual(["2026-12-04", "2026-12-18"]);
   });
 });
+
+describe("catch-up linking: an early mortgage payment that came in pending", () => {
+  const mortgage = { id: "m", accountId: "chk", amount: -3200, cadence: "MONTHLY", nextDate: "2026-12-01", startDate: "2026-01-01", description: "Mortgage", matchPattern: "MR COOPER", active: true } as any;
+  it("links it once it settles and moves the schedule to the next month", () => {
+    const settled = { id: "t1", accountId: "chk", date: "2026-11-24", amount: -3200, description: "MR COOPER PAYMENT", status: "POSTED", recurringId: null };
+    const plan = planScheduleLinks([settled], [mortgage]);
+    expect(plan.map((l) => [l.tx.id, l.nextDate])).toEqual([["t1", "2027-01-01"]]);
+  });
+  it("leaves it while still pending, and never links a payment twice", () => {
+    expect(planScheduleLinks([{ id: "t1", accountId: "chk", date: "2026-11-24", amount: -3200, description: "MR COOPER PAYMENT", status: "PENDING" }], [mortgage])).toEqual([]);
+    const linked = { id: "t0", accountId: "chk", date: "2026-11-24", amount: -3200, description: "MR COOPER PAYMENT", status: "POSTED", recurringId: "m" };
+    const dup = { id: "t1", accountId: "chk", date: "2026-11-25", amount: -3200, description: "MR COOPER PAYMENT", status: "POSTED" };
+    expect(planScheduleLinks([linked, dup], [{ ...mortgage, nextDate: "2027-01-01" }])).toEqual([]);
+  });
+});

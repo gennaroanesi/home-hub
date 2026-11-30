@@ -37,6 +37,8 @@ import { categoryAndDescendants } from "../inventory";
 import { SPEND_GROUP_KINDS, sortSpendGroups, spendGroupFields } from "../finance/spend-groups";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { saveScheduleLinks } from "../finance/schedule-links";
+import { cashForecast } from "../finance/cash-forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -176,6 +178,33 @@ export const getFinanceSummary = defineOp({
     }),
     upcoming: z.array(z.object({ date: z.string(), description: z.string(), amount: z.number(), account: z.string() })),
     lowPoint: z.object({ account: z.string(), date: z.string(), balance: z.number(), belowBuffer: z.boolean() }).nullable(),
+    forecast: z
+      .object({
+        fromIso: z.string(),
+        toIso: z.string(),
+        start: z.number().describe("Total cash balance today (the cash accounts in this view)"),
+        buffer: z.number().describe("Sum of those accounts' minimum balances; 0 when none set"),
+        end: z.number(),
+        lowest: z.object({ date: z.string(), balance: z.number() }).nullable(),
+        rows: z.array(
+          z.object({
+            date: z.string(),
+            description: z.string(),
+            recurringId: z.string(),
+            amount: z.number().describe("Change to the total (0 for a transfer between two cash accounts)"),
+            scheduled: z.number(),
+            account: z.string(),
+            toAccount: z.string().nullable(),
+            balance: z.number().describe("Total cash after this payment"),
+            accountBalance: z.number().describe("The paying account's balance after it"),
+            overdue: z.boolean(),
+            low: z.boolean().describe("Something dips here: totalLow, or lowAccount"),
+            totalLow: z.boolean().describe("Total cash below the buffer (or zero)"),
+            lowAccount: z.object({ name: z.string(), balance: z.number(), min: z.number() }).nullable().describe("An account that drops below its own minimum here"),
+          }),
+        ),
+      })
+      .describe("Cash flow for the next 30 days: today's cash, then each scheduled payment with the balance after it (lib/finance/cash-forecast.ts)"),
     goals: z.array(
       z.object({ id: z.string(), name: z.string(), current: z.number(), target: z.number(), pct: z.number(), targetDate: z.string().nullable(), monthlyNeeded: z.number().nullable(), fundedBy: z.array(z.string()).describe("Accounts whose balance counts; empty = tracked by hand"), milestones: z.array(MilestoneOut) }),
     ),
@@ -268,6 +297,7 @@ export const getFinanceSummary = defineOp({
       },
       upcoming,
       lowPoint,
+      forecast: cashForecast(outlookAccounts(accounts, ledger), schedules as any, today, 30),
       goals: goalProgress(goals, accounts, today)
         .filter((g) => g.goal.active !== false && fundedInLedger(goalAccountIds(g.goal), accounts, ledger))
         .map((g) => ({
@@ -1061,26 +1091,7 @@ export const saveFinanceSchedule = defineOp({
  * linked row. Shared by link_finance_schedules and the CSV import.
  */
 async function applyScheduleLinks(ctx: OpContext, plan: ReturnType<typeof planScheduleLinks>, accounts: any[]): Promise<void> {
-  for (const l of plan) {
-    const tx = l.tx as any;
-    const category = l.rule.category?.trim();
-    const r = await ctx.client.models.homeFinanceTransaction.update({
-      id: tx.id,
-      recurringId: l.rule.id,
-      ...(category && tx.categorySource !== "MANUAL" ? { category, categorySource: "RULE" } : {}),
-      ...(l.rule.ledger?.trim() && canTakeScheduleLedger(tx, accountLedger(accounts.find((a) => a.id === tx.accountId))) ? { ledger: l.rule.ledger.trim(), ledgerSource: "SCHEDULE" } : {}),
-    });
-    if (r.errors?.length) throw new Error(`${tx.date} ${tx.description}: ${r.errors[0].message}`);
-  }
-  const last = new Map<string, (typeof plan)[number]>();
-  for (const l of plan) last.set(l.rule.id, l);
-  for (const l of last.values()) {
-    const current = l.rule.nextDate ?? "";
-    const patch = l.rule.cadence === "ONCE" ? { active: false } : l.nextDate && l.nextDate > current ? { nextDate: l.nextDate } : null;
-    if (!patch) continue;
-    const r = await ctx.client.models.homeFinanceRecurring.update({ id: l.rule.id, ...patch });
-    if (r.errors?.length) throw new Error(`${l.rule.description}: ${r.errors[0].message}`);
-  }
+  await saveScheduleLinks(ctx.client as any, plan, accounts);
 }
 
 export const linkFinanceSchedules = defineOp({

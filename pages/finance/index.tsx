@@ -32,6 +32,8 @@ import { goalAccountIds, goalProgress, type GoalProgress } from "@/lib/finance/g
 import { netWorthNow } from "@/lib/finance/net-worth";
 import { lowestPoint, projectBalance, upcomingEvents, type ProjectedEvent, type ProjectionPoint } from "@/lib/finance/recurring";
 import { listAllPages } from "@/lib/list-all";
+import { CashForecastCard } from "@/components/finance/cash-forecast-card";
+import { cashForecast } from "@/lib/finance/cash-forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -109,7 +111,7 @@ export default function FinanceOverviewPage() {
   }, [data, ledger, refs.accounts, refs.rules]);
 
   const outlooks: AccountOutlook[] = useMemo(() => {
-    const horizon = addDays(today, 14);
+    const horizon = addDays(today, 30);
     return outlookAccounts(refs.accounts, ledger)
       .map((account) => {
         const events = upcomingEvents(account.id, schedules, today, horizon);
@@ -119,13 +121,7 @@ export default function FinanceOverviewPage() {
       });
   }, [refs.accounts, ledger, schedules, today]);
 
-  const upcoming = useMemo(
-    () =>
-      outlooks
-        .flatMap((o) => o.events.map((e) => ({ ...e, accountName: o.account.name })))
-        .sort((a, b) => a.date.localeCompare(b.date)),
-    [outlooks],
-  );
+  const forecast = useMemo(() => cashForecast(outlookAccounts(refs.accounts, ledger), schedules, today, 30), [refs.accounts, ledger, schedules, today]);
 
   const reloadAll = async () => {
     await refs.reload();
@@ -247,38 +243,8 @@ export default function FinanceOverviewPage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Upcoming */}
-          <Card shadow="sm">
-            <CardHeader className="flex justify-between">
-              <span className="font-semibold">Next 14 days</span>
-              <NextLink href="/finance/scheduled" className="text-xs text-primary">
-                Scheduled →
-              </NextLink>
-            </CardHeader>
-            <CardBody className="gap-3 pt-0">
-              {outlooks
-                .filter((o) => o.points.length > 0)
-                .map((o) => (
-                  <ProjectionChart key={o.account.id} outlook={o} today={today} />
-                ))}
-              {upcoming.length === 0 ? (
-                <div className="text-sm text-default-500">Nothing scheduled in the next two weeks.</div>
-              ) : (
-                <ul className="text-sm flex flex-col divide-y divide-default-100">
-                  {upcoming.map((e, i) => (
-                    <li key={`${e.recurringId}-${e.date}-${i}`} className="flex items-center justify-between py-1.5 gap-2">
-                      <span className="text-default-500 w-14 shrink-0">{fmtDate(e.date)}</span>
-                      <span className="flex-1 truncate">
-                        {e.description}
-                        {outlooks.length > 1 && <span className="text-default-400"> · {e.accountName}</span>}
-                      </span>
-                      <Money value={e.amount} sign />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardBody>
-          </Card>
+          {/* Cash flow: today's cash, then each scheduled payment with the balance after it */}
+          <CashForecastCard forecast={forecast} accountCount={outlooks.length} />
 
           {/* Budget headline */}
           <Card shadow="sm">
@@ -392,33 +358,5 @@ export default function FinanceOverviewPage() {
         </div>
       )}
     </FinanceShell>
-  );
-}
-
-function ProjectionChart({ outlook, today }: { outlook: AccountOutlook; today: string }) {
-  const { account, points, belowBuffer, low } = outlook;
-  const data = [{ date: today, balance: account.currentBalance ?? 0 }, ...points.map((p) => ({ date: p.date, balance: Math.round(p.balance * 100) / 100 }))];
-  return (
-    <div>
-      <div className="flex items-center justify-between text-xs text-default-500 mb-1">
-        <span>{account.name} projected</span>
-        {low && (
-          <span className={belowBuffer ? "text-warning-600" : ""}>
-            low {fmtCurrency(low.balance, { cents: false })} on {fmtDate(low.date)}
-          </span>
-        )}
-      </div>
-      <div className="h-28">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-            <XAxis dataKey="date" tickFormatter={(d) => fmtDate(d)} tick={{ fontSize: 10 }} />
-            <YAxis tickFormatter={(v) => fmtCurrency(v, { cents: false })} tick={{ fontSize: 10 }} width={70} domain={["auto", "auto"]} />
-            <Tooltip formatter={(v) => fmtCurrency(Number(v))} labelFormatter={(d) => fmtDate(String(d))} />
-            {account.minBalance != null && <ReferenceLine y={account.minBalance} stroke="#f5a524" strokeDasharray="4 4" />}
-            <Line type="stepAfter" dataKey="balance" stroke="#006fee" strokeWidth={2} dot={{ r: 2 }} />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-    </div>
   );
 }

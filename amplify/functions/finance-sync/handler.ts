@@ -51,7 +51,8 @@ import {
   type TxDraft,
 } from "../../../lib/finance/sync-engine.js";
 import { classifiableCategories, inferCategory, rulesFromDbRows } from "../../../lib/finance/categories.js";
-import { findScheduleMatches, MATCH_AUTO_THRESHOLD, nextDateAfter } from "../../../lib/finance/recurring.js";
+import { findScheduleMatches, MATCH_AUTO_THRESHOLD, nextDateAfter, planScheduleLinks } from "../../../lib/finance/recurring.js";
+import { saveScheduleLinks } from "../../../lib/finance/schedule-links.js";
 import { planLoanCapture } from "../../../lib/finance/loan-capture.js";
 import { refreshAssetValues } from "../../../lib/finance/asset-values.js";
 import { addDays, round2, todayIso } from "../../../lib/finance/dates.js";
@@ -371,9 +372,13 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
   // Reconcile against stored rows (widened window, see above).
   const reconcileFrom = addDays(windowFrom, -RECONCILE_LOOKBACK_DAYS);
   const dedup = new Map<string, DedupIndex>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const storedRows = new Map<string, any[]>();
   try {
     for (const a of mapped) {
-      dedup.set(a.id, buildDedupIndex(await txsForAccount(c, a.id, { ge: reconcileFrom })));
+      const rows = await txsForAccount(c, a.id, { ge: reconcileFrom });
+      storedRows.set(a.id, rows);
+      dedup.set(a.id, buildDedupIndex(rows));
     }
   } catch (e) {
     // Without the stored rows we can't tell new from known: write nothing.
@@ -561,18 +566,62 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
     if (e?.length) errors.push(`schedule ${rule.description}: ${e[0].message}`);
   }
 
+  // Catch-up: stored rows that never got linked. Only posted rows link, so a
+  // payment that came in pending (a mortgage, paid early or on time) was
+  // stored unlinked and its schedule never moved on when it settled. Every
+  // posted, unlinked row in the reconcile window gets the same matching as
+  // link_finance_schedules (planScheduleLinks: one row per occurrence,
+  // early payments count for the coming due date) and the same save.
+  const caught: Array<{ id: string; date: string; amount: number; recurringId: string }> = [];
+  try {
+    const patches = new Map(updates.map((u) => [u.id, u.patch]));
+    const stored = [...storedRows.values()].flat().map((t) => ({ ...t, ...(patches.get(t.id) ?? {}) }));
+    const storedIds = new Set(stored.map((t) => t.id as string));
+    const pool = [
+      ...stored,
+      ...fresh.filter((d) => !storedIds.has(syncedTransactionId(d.accountId, d.sfTransactionId))).map((d) => ({
+        id: syncedTransactionId(d.accountId, d.sfTransactionId),
+        accountId: d.accountId,
+        date: d.date,
+        amount: d.amount,
+        description: d.description,
+        status: d.status,
+        category: links.get(d)?.category?.trim() || d.category || null,
+        categorySource: d.categorySource ?? null,
+        recurringId: links.get(d)?.id ?? null,
+      })),
+    ].filter((t) => !investedIds.has(t.accountId));
+    if (pool.some((t) => !t.recurringId && t.status === "POSTED")) {
+      const current = (await listAllPages<any>(c.models.homeFinanceRecurring)).filter((r) => r.active !== false) as RecurringLike[]; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const plan = planScheduleLinks(pool, current);
+      if (plan.length) {
+        await saveScheduleLinks(c as any, plan, mapped); // eslint-disable-line @typescript-eslint/no-explicit-any
+        for (const l of plan) {
+          caught.push({ id: l.tx.id, date: l.tx.date ?? "", amount: l.tx.amount ?? 0, recurringId: l.rule.id });
+          perAccount.get(l.tx.accountId)!.linked++;
+        }
+      }
+    }
+  } catch (e) {
+    errors.push(`schedule catch-up: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
   // A schedule that pays a loan: record the payment on the loan too
   // (estimated split; the lender's schedule import corrects it later).
   let loanPaymentsCaptured = 0;
-  if (links.size) {
+  const linkedNow = [
+    ...[...links].map(([d, rule]) => ({ id: syncedTransactionId(d.accountId, d.sfTransactionId), date: d.date, amount: d.amount, recurringId: rule.id })),
+    ...caught,
+  ];
+  if (linkedNow.length) {
     try {
       const loans = (await listAllPages<any>(c.models.homeFinanceLoan)).filter((l) => l.recurringId); // eslint-disable-line @typescript-eslint/no-explicit-any
       const linkedRules = new Set(loans.map((l) => l.recurringId as string));
-      const captured = [...links].filter(([, rule]) => linkedRules.has(rule.id));
+      const captured = linkedNow.filter((t) => linkedRules.has(t.recurringId));
       if (captured.length) {
         const [payments, loanAccounts] = await Promise.all([listAllPages<any>(c.models.homeFinanceLoanPayment), listAllPages<any>(c.models.homeFinanceAccount)]); // eslint-disable-line @typescript-eslint/no-explicit-any
         const plan = planLoanCapture({
-          transactions: captured.map(([d, rule]) => ({ id: syncedTransactionId(d.accountId, d.sfTransactionId), date: d.date, amount: d.amount, recurringId: rule.id })),
+          transactions: captured,
           loans,
           accounts: loanAccounts,
           payments,
@@ -640,7 +689,7 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
   await upsertSnapshots(c, allAccounts, today, errors);
 
   const status = txFailed > 0 || errors.length > 0 ? "PARTIAL" : "OK";
-  const counts = { accountsChecked: mapped.length, txPulled, txInserted, txUpdated, balancesUpdated, linked: links.size, holdingsChanged };
+  const counts = { accountsChecked: mapped.length, txPulled, txInserted, txUpdated, balancesUpdated, linked: links.size + caught.length, holdingsChanged };
   console.log(`[finance-sync] ${status}: ${JSON.stringify(counts)} errors=${errors.length}`);
   await log(status, { ...counts, txDuplicate: txDuplicate + txAlreadyStored, txFailed }, perAccountArr);
   return { ok: true, status, ...counts, errors };

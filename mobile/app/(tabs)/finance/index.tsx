@@ -139,28 +139,81 @@ export default function FinanceOverview() {
           ))
         )}
 
-        <Card title="Next 14 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
-          {s.lowPoint && (
-            <Text style={[fs.muted, s.lowPoint.belowBuffer && { color: WARN }]}>
-              {s.lowPoint.account} low {fmtCurrency(s.lowPoint.balance, { cents: false })} on {fmtDate(s.lowPoint.date)}
-              {s.lowPoint.belowBuffer ? " · below the buffer" : ""}
-            </Text>
-          )}
-          {s.upcoming.length === 0 ? (
-            <Text style={fs.muted}>Nothing scheduled in the next two weeks.</Text>
-          ) : (
-            s.upcoming.map((e, i) => (
-              <View key={`${e.date}-${i}`} style={fs.rowBetween}>
-                <Text style={[fs.muted, { width: 52 }]}>{fmtDate(e.date)}</Text>
-                <Text style={fs.textFlex} numberOfLines={1}>
-                  {e.description}
-                  {cash.length > 1 ? <Text style={fs.muted}> · {e.account}</Text> : null}
-                </Text>
-                <Money value={e.amount} sign />
+        {/* Cash flow: today's cash, then each scheduled payment with the balance after it (lib/finance/cash-forecast.ts). */}
+        {s.forecast ? (
+          <Card title="Cash flow · next 30 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
+            <View style={fs.rowBetween}>
+              <View>
+                <Text style={fs.muted}>Cash today</Text>
+                <Money value={s.forecast.start} />
               </View>
-            ))
-          )}
-        </Card>
+              <View style={{ alignItems: "center" }}>
+                <Text style={fs.muted}>Lowest</Text>
+                {s.forecast.lowest ? (
+                  <Text style={[fs.text, s.forecast.rows.some((r) => r.totalLow) && { color: WARN, fontWeight: "600" }]}>
+                    {fmtCurrency(s.forecast.lowest.balance, { cents: false })} <Text style={fs.muted}>{fmtDate(s.forecast.lowest.date)}</Text>
+                  </Text>
+                ) : (
+                  <Text style={fs.muted}>—</Text>
+                )}
+              </View>
+              <View style={{ alignItems: "flex-end" }}>
+                <Text style={fs.muted}>In 30 days</Text>
+                <Money value={s.forecast.end} />
+              </View>
+            </View>
+            {(() => {
+              const d = s.forecast.rows.find((r) => r.low);
+              if (!d) return null;
+              return (
+                <Text style={[fs.muted, { color: WARN }]}>
+                  {d.lowAccount
+                    ? `${d.lowAccount.name} drops to ${fmtCurrency(d.lowAccount.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below its ${fmtCurrency(d.lowAccount.min, { cents: false })} minimum`
+                    : `Cash drops to ${fmtCurrency(d.balance, { cents: false })} on ${fmtDate(d.date)} (${d.description}), below ${s.forecast.buffer > 0 ? `the ${fmtCurrency(s.forecast.buffer, { cents: false })} buffer` : "zero"}`}
+                </Text>
+              );
+            })()}
+            {s.forecast.rows.length === 0 ? (
+              <Text style={fs.muted}>Nothing scheduled in the next 30 days.</Text>
+            ) : (
+              s.forecast.rows.map((r, i) => (
+                <View key={`${r.recurringId}-${r.date}-${i}`} style={fs.rowBetween}>
+                  <Text style={[fs.muted, { width: 48 }, r.overdue && { color: WARN }]}>{r.overdue ? "Due" : fmtDate(r.date)}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={fs.text} numberOfLines={1}>
+                      {r.description}
+                    </Text>
+                    {r.lowAccount && (
+                      <Text style={[fs.muted, { color: WARN }]} numberOfLines={1}>
+                        {r.lowAccount.name} → {fmtCurrency(r.lowAccount.balance, { cents: false })} (min {fmtCurrency(r.lowAccount.min, { cents: false })})
+                      </Text>
+                    )}
+                    <Text style={fs.muted} numberOfLines={1}>
+                      {r.toAccount ? `${r.account} → ${r.toAccount} · ${fmtCurrency(Math.abs(r.scheduled))}` : `${r.amount > 0 ? "+" : ""}${fmtCurrency(r.amount)}${cash.length > 1 ? ` · ${r.account}` : ""}`}
+                    </Text>
+                  </View>
+                  <Text style={[fs.text, { fontWeight: "600" }, r.totalLow && { color: WARN }]}>{fmtCurrency(r.balance, { cents: false })}</Text>
+                </View>
+              ))
+            )}
+          </Card>
+        ) : (
+          <Card title="Next 14 days" link="Scheduled" onLink={() => openFinance("scheduled")}>
+            {s.upcoming.length === 0 ? (
+              <Text style={fs.muted}>Nothing scheduled in the next two weeks.</Text>
+            ) : (
+              s.upcoming.map((e, i) => (
+                <View key={`${e.date}-${i}`} style={fs.rowBetween}>
+                  <Text style={[fs.muted, { width: 52 }]}>{fmtDate(e.date)}</Text>
+                  <Text style={fs.textFlex} numberOfLines={1}>
+                    {e.description}
+                  </Text>
+                  <Money value={e.amount} sign />
+                </View>
+              ))
+            )}
+          </Card>
+        )}
 
         <Card title={`Budget · ${s.month}`} link="Budget" onLink={() => openFinance("budget")}>
           {hasBudget ? (
