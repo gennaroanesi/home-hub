@@ -1163,9 +1163,6 @@ const schema = a
         // Cash buffer for CHECKING: the overview warns when the projected
         // balance (after scheduled debits) dips below it.
         minBalance: a.float(),
-        // Counts in the overview's cash flow (lib/finance/ledger.ts
-        // countsInCashFlow). null = by type: checking yes, the rest no.
-        inCashFlow: a.boolean(),
         creditLimit: a.float(), // CREDIT only
         statementDueDay: a.integer(), // CREDIT only: day of month
         apr: a.float(), // CREDIT/LOAN, decimal (0.0625)

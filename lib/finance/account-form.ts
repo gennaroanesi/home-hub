@@ -9,7 +9,6 @@
 
 import { listHoldings, txIndexQuery } from "./data";
 import { DEFAULT_SIMPLEFIN_CONNECTION, SIMPLEFIN_CONNECTIONS } from "./simplefin-connections";
-import { countsInCashFlow } from "./ledger";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Client = any;
@@ -26,8 +25,6 @@ export type AccountForm = {
   active: boolean;
   sortOrder: string;
   minBalance: string;
-  /** Counts in the overview's cash flow (countsInCashFlow): checking by default. */
-  inCashFlow: boolean;
   creditLimit: string;
   statementDueDay: string;
   /** Percent as typed (6.25); stored as a decimal (0.0625). */
@@ -49,7 +46,6 @@ export const EMPTY_ACCOUNT_FORM: AccountForm = {
   active: true,
   sortOrder: "",
   minBalance: "",
-  inCashFlow: true,
   creditLimit: "",
   statementDueDay: "",
   apr: "",
@@ -63,7 +59,6 @@ export const EMPTY_ACCOUNT_FORM: AccountForm = {
 export const accountTypeFields = (type: string) => ({
   retirementType: type === "RETIREMENT",
   minBalance: type === "CHECKING" || type === "CASH",
-  inCashFlow: type === "CHECKING" || type === "CASH" || type === "SAVINGS",
   creditLimit: type === "CREDIT",
   statementDueDay: type === "CREDIT",
   apr: type === "CREDIT" || type === "LOAN",
@@ -97,7 +92,6 @@ export function accountFormFrom(a: any): AccountForm {
     active: a.active !== false,
     sortOrder: str(a.sortOrder),
     minBalance: str(a.minBalance),
-    inCashFlow: countsInCashFlow(a),
     creditLimit: str(a.creditLimit),
     statementDueDay: str(a.statementDueDay),
     apr: pctIn(a.apr),
@@ -140,8 +134,6 @@ export function accountWriteRow(form: AccountForm, existing: { currentBalance?: 
     active: form.active,
     sortOrder: num(form.sortOrder),
     minBalance: f.minBalance ? num(form.minBalance) : null,
-    // Stored only when it differs from the type's default, so the default follows the type.
-    inCashFlow: f.inCashFlow && form.inCashFlow !== countsInCashFlow({ type: form.type }) ? form.inCashFlow : null,
     creditLimit: f.creditLimit ? num(form.creditLimit) : null,
     statementDueDay: f.statementDueDay ? num(form.statementDueDay) : null,
     apr: f.apr ? pctOut(form.apr) : null,

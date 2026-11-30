@@ -222,15 +222,6 @@ export function AccountFormModal({
         <Input value={form.notes} onChangeText={(v) => set("notes", v)} multiline />
       </Field>
       <View style={ff.box}>
-        {show.inCashFlow && (
-          <View style={ff.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={fs.text}>Count in cash flow</Text>
-              <Text style={fs.muted}>The overview&apos;s forecast. Checking is in by default.</Text>
-            </View>
-            <Switch value={form.inCashFlow} onValueChange={(v) => set("inCashFlow", v)} />
-          </View>
-        )}
         <View style={ff.switchRow}>
           <Text style={fs.textFlex}>Active</Text>
           <Switch value={form.active} onValueChange={(v) => set("active", v)} />

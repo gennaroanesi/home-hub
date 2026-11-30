@@ -237,14 +237,3 @@ describe("outlookAccounts", () => {
     expect(outlookAccounts(accounts, "c")).toEqual([]);
   });
 });
-
-describe("outlookAccounts with the switch", () => {
-  it("takes a savings switched on and leaves out a checking switched off", () => {
-    const accts = [
-      { id: "joint", type: "CHECKING", ownerPersonIds: [] },
-      { id: "bills", type: "CHECKING", ownerPersonIds: [], inCashFlow: false },
-      { id: "sav", type: "SAVINGS", ownerPersonIds: [], inCashFlow: true },
-    ];
-    expect(outlookAccounts(accts, "household").map((a) => a.id)).toEqual(["joint", "sav"]);
-  });
-});

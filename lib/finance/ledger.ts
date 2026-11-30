@@ -301,25 +301,15 @@ export function allLedgersBudget(
 }
 
 /**
- * Whether an account counts in the overview's cash flow: its own switch
- * (homeFinanceAccount.inCashFlow, on the account form) when set, else by
- * type: checking yes; savings (a reserve, not spending money), cards, loans
- * and investments no.
- */
-export function countsInCashFlow(a: { type?: string | null; inCashFlow?: boolean | null }): boolean {
-  return a.inCashFlow ?? a.type === "CHECKING";
-}
-
-/**
- * The accounts the overview's cash flow (cashForecast) runs through: those
- * that count (countsInCashFlow; by default checking). An account left out
- * doesn't prop up the total; a transfer into it is money leaving.
+ * The accounts the overview's cash flow (cashForecast) runs through:
+ * checking only. Savings is a reserve, not spending money, so it doesn't
+ * prop up the total; a transfer into savings is money leaving checking.
  * The household (and everyone) view takes every active checking account,
  * whoever owns it (a paycheck landing in a personal checking is still the
  * household's money moving); a person's view, only their own.
  */
-export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null; inCashFlow?: boolean | null }>(accounts: T[], ledger: string): T[] {
+export function outlookAccounts<T extends AccountLike & { active?: boolean | null; type?: string | null }>(accounts: T[], ledger: string): T[] {
   return accounts.filter(
-    (a) => a.active !== false && countsInCashFlow(a) && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
+    (a) => a.active !== false && a.type === "CHECKING" && (ledger === HOUSEHOLD || ledger === ALL_LEDGERS || accountLedger(a) === ledger),
   );
 }
