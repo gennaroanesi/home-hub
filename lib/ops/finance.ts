@@ -882,6 +882,9 @@ export const saveFinanceBudget = defineOp({
     if (!name) throw new OpError("name is required");
     if (amount == null) throw new OpError("amount is required");
     if (kind === "EXPENSE" && !categories.length) throw new OpError("A spending line needs at least one category");
+    if (kind === "EXPENSE" && categories.every((c) => isIncomeCategory(c))) {
+      throw new OpError(`${categories.join(", ")} ${categories.length === 1 ? "is an income category" : "are income categories"}: make this an INCOME line with them as its categories (it counts money in), not a spending line.`);
+    }
     // A personal income line is the owner's own income.
     const contributor = personId === undefined ? base?.personId ?? (ledger !== HOUSEHOLD ? ledger : null) : personId;
     if (kind === "INCOME" && !contributor) throw new OpError("An income line needs the person who contributes (personId or personName)");

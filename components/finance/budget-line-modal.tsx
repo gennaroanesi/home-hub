@@ -119,6 +119,9 @@ export function BudgetLineModal({
     const amount = Number(d.amount);
     if (!Number.isFinite(amount) || amount <= 0) return addToast({ title: "Enter an amount", color: "warning" });
     if (d.kind === "SAVINGS" && !d.accountId) return addToast({ title: "Pick the savings account, or Keep (no account)", color: "warning" });
+    if (d.kind === "EXPENSE" && d.categories.length && d.categories.every(isIncomeCategory)) {
+      return addToast({ title: "Those are income categories", description: "Make this an Income line, with them under “Counts only”.", color: "warning" });
+    }
     const correcting = d.mode === "correct" && !!d.version;
     if (!correcting && d.effectiveTo && d.effectiveTo < d.effectiveFrom) return addToast({ title: "The end date is before the start", color: "warning" });
     setSaving(true);
@@ -157,7 +160,9 @@ export function BudgetLineModal({
           <Select
             label="Kind"
             selectedKeys={new Set([d.kind])}
-            isDisabled={editing}
+            // Changing a line's kind is a correction of it in place (a spending line meant as income).
+            isDisabled={editing && d.mode !== "correct"}
+            description={editing && d.mode === "correct" ? "Correcting this version: its kind can change too." : undefined}
             onSelectionChange={(k) => set({ kind: (Array.from(k as Set<string>)[0] as BudgetDraft["kind"]) ?? "EXPENSE" })}
           >
             <SelectItem key="EXPENSE">Spending (categories)</SelectItem>

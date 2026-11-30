@@ -377,6 +377,8 @@ describe("savings lines", () => {
     expect(tables.homeFinanceBudget[0]).toMatchObject({ kind: "SAVINGS", accountId: null });
     const bad: any = await runOp(ctx, "save_finance_budget", { name: "RSUs", kind: "INCOME", personId: "gen", amount: 1, categories: ["Dining"] });
     expect(bad.error).toMatch(/income categories/);
+    const asSpending: any = await runOp(ctx, "save_finance_budget", { name: "RSUs", kind: "EXPENSE", amount: 1, categories: ["Income: RSUs"] });
+    expect(asSpending.error).toMatch(/INCOME line/);
   });
   it("creates a savings line by account name and reports it in the summary", async () => {
     const sav = { id: "sav", name: "Joint savings", type: "SAVINGS", currentBalance: 20000, active: true };
