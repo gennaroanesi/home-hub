@@ -585,11 +585,10 @@ export const listFinanceTransactions = defineOp({
     const accName = new Map(accounts.map((a) => [a.id, a.name]));
     const accLedger = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
     const pickedAccounts = [...(input.accountId ? [input.accountId] : []), ...(input.accountIds ?? [])];
-    const txs = await listTransactions(ctx.client, {
-      fromIso,
-      toIso,
-      accountIds: pickedAccounts.length ? [...new Set(pickedAccounts)] : accounts.filter((a) => !isOutsideCashFlow(a.type)).map((a) => a.id),
-    });
+    // Invested accounts: all their rows when picked, else only their income-tagged ones (budgetRows: an RSU vest).
+    const txs = pickedAccounts.length
+      ? await listTransactions(ctx.client, { fromIso, toIso, accountIds: [...new Set(pickedAccounts)] })
+      : budgetRows(await listTransactions(ctx.client, { fromIso, toIso, accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
     // Same rules as the web Transactions page (lib/finance/tx-filter.ts).
     const matched = sortTransactions(
       filterTransactions(

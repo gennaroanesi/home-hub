@@ -43,6 +43,7 @@ import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, ledgerLabel, ledgerParts,
 import { SearchSelect } from "@/components/search-select";
 import { setUrlQuery, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
+import { budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -238,8 +239,12 @@ export default function TransactionsPage() {
       editsDuringLoad.current = new Map();
       if (!opts.quiet) setLoading(true);
       try {
-        // Invested accounts' rows only when one of them is picked in the filter.
-        const next = await listTransactions(financeClient, { fromIso: range.fromIso, toIso: range.toIso, ...(accounts.length ? { accountIds: accounts } : {}) });
+        // Invested accounts: all their rows when one is picked in the filter;
+        // otherwise only their income-tagged ones (an RSU vest), like the budget (budgetRows).
+        if (!accounts.length && refs.loading) return;
+        const next = accounts.length
+          ? await listTransactions(financeClient, { fromIso: range.fromIso, toIso: range.toIso, accountIds: accounts })
+          : budgetRows(await listTransactions(financeClient, { fromIso: range.fromIso, toIso: range.toIso, accountIds: budgetAccounts(refs.accounts).map((a) => a.id) }), refs.accounts);
         if (seq === loadSeq.current) {
           const edits = editsDuringLoad.current ?? new Map();
           editsDuringLoad.current = null;
@@ -251,7 +256,7 @@ export default function TransactionsPage() {
         if (seq === loadSeq.current) setLoading(false);
       }
     },
-    [range.fromIso, range.toIso, accounts],
+    [range.fromIso, range.toIso, accounts, refs.accounts],
   );
   const quietReload = useCallback(() => load({ quiet: true }), [load]);
 

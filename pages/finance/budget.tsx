@@ -278,7 +278,9 @@ export default function BudgetPage() {
                 </p>
               ) : (
                 view.incomeViews.map((v) => {
-                  const direct = ledger === HOUSEHOLD ? view.paidDirectly.get(v.line.personId ?? "") ?? 0 : 0;
+                  const measured = bucketCategories(v.line);
+                  // "Paid directly" is part of their general contribution, not a line that measures its own categories.
+                  const direct = ledger === HOUSEHOLD && !measured.length ? view.paidDirectly.get(v.line.personId ?? "") ?? 0 : 0;
                   return (
                     <PlanRow
                       key={v.line.id}
@@ -286,6 +288,7 @@ export default function BudgetPage() {
                       tag={
                         <span className="flex flex-wrap items-center gap-2">
                           <PersonChip personId={v.line.personId} people={refs.people} />
+                          {measured.length > 0 && <span className="text-xs text-default-500">counts {measured.join(", ")}</span>}
                           {Math.abs(direct) >= 0.01 && (
                             <span className="text-xs text-default-500" title="Household spending paid from their own accounts, minus their personal spending paid with household money">
                               {direct > 0 ? "incl." : "less"} {fmtCurrency(Math.abs(direct))} {direct > 0 ? "paid directly" : "personal from joint"}

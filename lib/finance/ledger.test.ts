@@ -258,3 +258,26 @@ describe("schedulesInOtherBudgets", () => {
     expect(schedulesInOtherBudgets(["Mortgage Payment"], "all", rules, accountLedgerOf)).toEqual([]);
   });
 });
+
+describe("household income lines that name categories", () => {
+  it("count the person's tagged income in their own accounts; their contribution line doesn't change", () => {
+    const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+    const accounts = [
+      { id: "joint", type: "CHECKING", ownerPersonIds: ["g", "c"] },
+      { id: "schwab", type: "BROKERAGE", ownerPersonIds: ["g"] },
+      { id: "gchk", type: "CHECKING", ownerPersonIds: ["g"] },
+    ];
+    const L = (o: Record<string, unknown>) => ({ id: o.seriesId, name: o.seriesId, kind: "INCOME", period: "MONTHLY", effectiveFrom: "2026-01-01", ...o }) as any;
+    const lines = [L({ seriesId: "monthly", personId: "g", amount: 10000 }), L({ seriesId: "rsus", personId: "g", period: "QUARTERLY", amount: 50000, categories: ["Income: RSUs"] })];
+    const txs = [
+      { id: "vest", accountId: "schwab", date: "2026-11-19", amount: 6199.87, category: "Income: RSUs", status: "POSTED" },
+      { id: "xfer", accountId: "gchk", toAccountId: "joint", date: "2026-11-02", amount: -5000, category: "Transfer", status: "POSTED" },
+      { id: "in", accountId: "joint", date: "2026-11-02", amount: 5000, category: "Contribution", personId: "g", status: "POSTED" },
+    ] as any[];
+    const v = ledgerBudget("household", lines, txs, [], accounts, nov, "2026-11-30");
+    const by = new Map(v.incomeViews.map((x) => [x.line.seriesId, x.spent]));
+    expect(by.get("rsus")).toBeCloseTo(6199.87);
+    expect(by.get("monthly")).toBe(5000);
+    expect(v.received).toBeCloseTo(11199.87);
+  });
+});
