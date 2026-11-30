@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { categoryParts, classify, effectiveCategory, parseLineItems, rulesFromDbRows, suggestPattern, CATEGORY_RULES } from "./categories";
 import { addMonthsAnchored, monthRange, occurrencesBetween, todayIso } from "./dates";
-import { budgetTransactions, isRefund, spendByCategory, totalOutflow, filterBudgetView, householdBudget, planBudgetChange, resolveBudgetLines, validateBudgetHistory, budgetedForRange, linesForWindow, type BudgetLine } from "./budget";
+import { budgetTransactions, isRefund, spendByCategory, totalOutflow, filterBudgetView, householdBudget, planBudgetChange, resolveBudgetLines, validateBudgetHistory, budgetedForRange, linesForWindow, applyKeepLines, type BudgetLine } from "./budget";
+import { budgetAccounts, budgetRows } from "./accounts";
 import { findScheduleMatches, planScheduleLinks, lowestPoint, nextDateAfter, nextDueAfterPaid, projectBalance, upcomingEvents } from "./recurring";
 import { goalProgress, milestoneViews } from "./goals";
 import { canTakeRuleLedger, canTakeScheduleLedger } from "./ledger";
@@ -568,5 +569,40 @@ describe("lines that start inside the window", () => {
     expect(by.get("rsu")).toBe(60000);
     expect(by.get("bonus")).toBe(20000);
     expect(by.get("fly")).toBe(30000);
+  });
+});
+
+describe("income by category, invested income, keep", () => {
+  const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+  const L = (o: Record<string, unknown>) => ({ id: o.seriesId, name: o.seriesId, period: "MONTHLY", amount: 0, effectiveFrom: "2026-01-01", ...o }) as any;
+  const lines = [
+    L({ seriesId: "salary", kind: "INCOME", amount: 11800, personId: "g" }),
+    L({ seriesId: "rsu", kind: "INCOME", period: "QUARTERLY", amount: 15000, personId: "g", categories: ["Income: RSU"] }),
+    L({ seriesId: "fun", kind: "EXPENSE", amount: 1000, categories: ["Dining"] }),
+    L({ seriesId: "keep", kind: "SAVINGS", amount: 5000 }),
+  ];
+  const txs = [
+    // A paycheck with salary and an RSU true-up itemized.
+    { id: "p1", accountId: "chk", date: "2026-11-14", amount: 6000, category: "Income", personId: "g", status: "POSTED", lineItems: JSON.stringify([{ category: "Income", amount: 5500 }, { category: "Income: RSU", amount: 500 }]) },
+    // The vest itself, in brokerage, tagged.
+    { id: "v1", accountId: "brk", date: "2026-11-17", amount: 14500, category: "Income: RSU", personId: "g", status: "POSTED" },
+    { id: "d1", accountId: "chk", date: "2026-11-20", amount: -400, category: "Dining", status: "POSTED" },
+  ] as any[];
+  it("measures an income line by its categories and gives the rest to the others", () => {
+    const v = householdBudget(lines, txs, [], nov, "2026-11-30");
+    const inc = new Map(v.incomeViews.map((x) => [x.line.seriesId, x.spent]));
+    expect(inc.get("rsu")).toBe(15000);
+    expect(inc.get("salary")).toBe(5500);
+  });
+  it("keep is what's left: in − out − account savings − sent to the household", () => {
+    const v = householdBudget(lines, txs, [], nov, "2026-11-30");
+    expect(v.savingsViews.find((x) => x.line.seriesId === "keep")!.spent).toBe(20500 - 400);
+    expect(applyKeepLines(v, "2026-11-30", 3000).savingsViews[0].spent).toBe(20500 - 400 - 3000);
+  });
+  it("invested accounts give only their income to a budget", () => {
+    const accounts = [{ id: "chk", type: "CHECKING" }, { id: "brk", type: "BROKERAGE" }, { id: "loan", type: "LOAN" }];
+    const rows = [...txs, { id: "buy", accountId: "brk", date: "2026-11-18", amount: -14500, category: "Transfer", status: "POSTED" }, { id: "div", accountId: "brk", date: "2026-11-18", amount: 12, category: "Dividends", status: "POSTED" }];
+    expect(budgetRows(rows, accounts).map((t) => t.id)).toEqual(["p1", "v1", "d1"]);
+    expect(budgetAccounts(accounts).map((a) => a.id)).toEqual(["chk", "brk"]);
   });
 });

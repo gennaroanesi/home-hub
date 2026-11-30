@@ -370,7 +370,15 @@ describe("save_finance_budget", () => {
 });
 
 describe("savings lines", () => {
-  it("creates a savings line by account name, refuses one without an account, and reports it in the summary", async () => {
+  it("a savings line with no account is a Keep line", async () => {
+    const { ctx, tables } = setup({ homePerson: people, homeFinanceAccount: [joint], homeFinanceBudget: [] });
+    const keep: any = await runOp(ctx, "save_finance_budget", { name: "Keep", kind: "SAVINGS", amount: 2000 });
+    expect(keep.error).toBeUndefined();
+    expect(tables.homeFinanceBudget[0]).toMatchObject({ kind: "SAVINGS", accountId: null });
+    const bad: any = await runOp(ctx, "save_finance_budget", { name: "RSUs", kind: "INCOME", personId: "gen", amount: 1, categories: ["Dining"] });
+    expect(bad.error).toMatch(/income categories/);
+  });
+  it("creates a savings line by account name and reports it in the summary", async () => {
     const sav = { id: "sav", name: "Joint savings", type: "SAVINGS", currentBalance: 20000, active: true };
     const k401 = { id: "k1", name: "Gennaro 401k", type: "RETIREMENT", currentBalance: 300000, active: true };
     const { ctx } = setup({
@@ -382,8 +390,6 @@ describe("savings lines", () => {
         { id: "t2", accountId: "sav", amount: 1000, category: "Transfers", type: "TRANSFER", date: thisMonth, status: "POSTED" },
       ],
     });
-    const missing: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", amount: 2000 });
-    expect(missing.error).toMatch(/account/);
     const unknown: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", accountName: "Nope", amount: 2000 });
     expect(unknown.error).toMatch(/No account Nope/);
     const invested: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", accountId: "k1", amount: 2000 });

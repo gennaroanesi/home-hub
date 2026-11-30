@@ -20,7 +20,7 @@ import { effectiveCategory } from "@/lib/finance/categories";
 import { fmtCurrency, fmtDate, todayIso } from "@/lib/finance/dates";
 import { periodNoun } from "@/lib/finance/periods";
 import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
-import { isOutsideCashFlow } from "@/lib/finance/accounts";
+import { budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
 import { type BudgetLine } from "@/lib/finance/budget";
 import { ALL_LEDGERS, HOUSEHOLD } from "@/lib/finance/ledger";
@@ -48,7 +48,8 @@ export default function ReviewPage() {
   const [schedules, setSchedules] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const accountIds = useMemo(() => refs.accounts.filter((a) => !isOutsideCashFlow(a.type)).map((a) => a.id), [refs.accounts]);
+  // Invested accounts too, for their income only (budgetRows).
+  const accountIds = useMemo(() => budgetAccounts(refs.accounts).map((a) => a.id), [refs.accounts]);
   const accountName = useMemo(() => new Map(refs.accounts.map((a) => [a.id, a.name as string])), [refs.accounts]);
   // Load far enough back for the trend and the "usual" level (lib/finance/review.ts).
   const { loadFrom } = reviewWindow(range);
@@ -62,7 +63,7 @@ export default function ReviewPage() {
         listBudgetLines(financeClient),
         listSchedules(financeClient),
       ]);
-      setTxs(t);
+      setTxs(budgetRows(t, refs.accounts));
       setLines(l);
       setSchedules(s);
     } catch (e) {

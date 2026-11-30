@@ -20,8 +20,8 @@
 //   household's contribution lines are money moving between ledgers, so
 //   they're left out of it.
 
-import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, INCOME_CATEGORIES, TRANSFER_CATEGORY, type LineItem } from "./categories";
-import { householdBudget, receivedByPerson, type BudgetLine, type HouseholdBudgetView } from "./budget";
+import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
+import { applyKeepLines, householdBudget, receivedByPerson, type BudgetLine, type HouseholdBudgetView } from "./budget";
 import type { DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 import { isHouseholdMember } from "../household";
@@ -183,7 +183,7 @@ export function inKindContributions(txs: (TxLike & { ledger?: string | null })[]
       // refund (money in under a spending category) moves it back.
       const sliced = { ...tx, amount: inflow ? part.amount : -part.amount, lineItems: part.items ? JSON.stringify(part.items) : tx.lineItems };
       const counted = categoryParts(sliced)
-        .filter((p) => (inflow ? isRefundableCategory(p.category) : !isExcludedFromBudget(p.category) && !INCOME_CATEGORIES.has(p.category)))
+        .filter((p) => (inflow ? isRefundableCategory(p.category) : !isExcludedFromBudget(p.category) && !isIncomeCategory(p.category)))
         .reduce((s, p) => s + p.amount, 0);
       if (counted <= 0) continue;
       const spend = inflow ? -counted : counted;
@@ -247,7 +247,8 @@ export function ledgerBudget(
   const mine = household.incomeViews.filter((v) => v.line.personId === ledger);
   const planned = mine.reduce((s, v) => s + v.budgeted, 0);
   const sent = household.receivedByPersonId.get(ledger) ?? 0;
-  return { ...view, ledger, paidDirectly: new Map(), toHousehold: { planned, sent }, unallocated: view.unallocated - planned };
+  // What a person sent to the household isn't theirs to keep.
+  return { ...applyKeepLines(view, todayIso, sent), ledger, paidDirectly: new Map(), toHousehold: { planned, sent }, unallocated: view.unallocated - planned };
 }
 
 /**

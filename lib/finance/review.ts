@@ -18,7 +18,7 @@ import {
   totalOutflow,
   type BudgetLine,
 } from "./budget";
-import { CONTRIBUTION_CATEGORY, effectiveCategory, INCOME_CATEGORIES, isExcludedFromBudget } from "./categories";
+import { CONTRIBUTION_CATEGORY, effectiveCategory, isIncomeCategory, isExcludedFromBudget } from "./categories";
 import { monthEnd, monthStart, monthsIn, occurrencesBetween, shiftMonth, type DateRange } from "./dates";
 import { periodContaining, shiftPeriod, type Period } from "./periods";
 import { ALL_LEDGERS, HOUSEHOLD, householdContributions, linesForLedger, txsForLedger } from "./ledger";
@@ -206,7 +206,7 @@ export function buildReview(input: {
     .sort((a, b) => b.month - a.month)
     .map(({ g, month, total }) => ({ g, month, total }));
 
-  const hasOtherIncome = periodTxs.some((t) => (t.amount ?? 0) > 0 && INCOME_CATEGORIES.has(effectiveCategory(t)) && effectiveCategory(t) !== CONTRIBUTION_CATEGORY);
+  const hasOtherIncome = periodTxs.some((t) => (t.amount ?? 0) > 0 && isIncomeCategory(effectiveCategory(t)) && effectiveCategory(t) !== CONTRIBUTION_CATEGORY);
 
   return {
     periodTxs,

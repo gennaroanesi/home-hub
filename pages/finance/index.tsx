@@ -21,7 +21,7 @@ import { FinanceShell } from "@/components/finance/finance-shell";
 import { financeClient } from "@/components/finance/client";
 import { BudgetBar, EmptyState, Money, PersonChip, ago } from "@/components/finance/ui";
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
-import { groupAccountsByType, householdAccounts } from "@/lib/finance/accounts";
+import { groupAccountsByType, householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 import { type HouseholdBudgetView } from "@/lib/finance/budget";
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES, type CashFlowScope } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
@@ -65,12 +65,13 @@ export default function FinanceOverviewPage() {
     if (refs.loading) return;
     setLoading(true);
     try {
-      const active = householdAccounts(refs.accounts);
+      // Invested accounts too, for their income only (budgetRows).
+      const active = budgetAccounts(refs.accounts);
       const [lines, sched, goalRows, txs, logs, assetRows] = await Promise.all([
         listBudgetLines(financeClient),
         listSchedules(financeClient),
         listGoals(financeClient),
-        active.length ? listTransactions(financeClient, { ...month, accountIds: active.map((a) => a.id) }) : Promise.resolve([]),
+        active.length ? listTransactions(financeClient, { ...month, accountIds: active.map((a) => a.id) }).then((t) => budgetRows(t, refs.accounts)) : Promise.resolve([]),
         listAllPages<any>(financeClient.models.homeFinanceSyncLog),
         listAssets(financeClient),
       ]);

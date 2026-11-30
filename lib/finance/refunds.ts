@@ -10,7 +10,7 @@
 // too. Shared by the finance sync, the CSV import and re-apply rules.
 
 import { addDays } from "./dates";
-import { effectiveCategory, isExcludedFromBudget, isRefundableCategory, stripProcessorPrefix, INCOME_CATEGORIES } from "./categories";
+import { effectiveCategory, isExcludedFromBudget, isRefundableCategory, stripProcessorPrefix, isIncomeCategory } from "./categories";
 
 export const REFUND_LOOKBACK_DAYS = 120;
 
@@ -81,7 +81,7 @@ type TxLikeForRefund = {
 export function mayBeRefund(tx: TxLikeForRefund): boolean {
   if ((tx.amount ?? 0) <= 0 || tx.type === "TRANSFER") return false;
   const c = (tx.category ?? "").trim();
-  return !INCOME_CATEGORIES.has(c) && !isExcludedFromBudget(c);
+  return !isIncomeCategory(c) && !isExcludedFromBudget(c);
 }
 
 /**

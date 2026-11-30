@@ -62,6 +62,11 @@ export function coveringCategory(category: string, lineCategories: Iterable<stri
 /** Categories that are money in, not spending. */
 export const INCOME_CATEGORIES = new Set<string>(["Income", CONTRIBUTION_CATEGORY, "Interest"]);
 
+/** Income: the income categories and any sub-category of Income ("Income: RSU", "Income: Bonus"). */
+export function isIncomeCategory(c: string | null | undefined): boolean {
+  return !!c && (INCOME_CATEGORIES.has(c) || c.startsWith("Income: "));
+}
+
 /** Every category the rule table knows, plus the structural ones, sorted. */
 export function allCategories(rules: CategoryRule[] = CATEGORY_RULES): string[] {
   const set = new Set<string>([CONTRIBUTION_CATEGORY, REFUND_CATEGORY, TRANSFER_CATEGORY]);
@@ -134,7 +139,7 @@ export function suggestPattern(description: string | null | undefined): string {
  */
 export function isRefundableCategory(category: string | null | undefined): boolean {
   const c = (category ?? "").trim();
-  return !!c && !EXCLUDED_FROM_BUDGET.has(c) && !INCOME_CATEGORIES.has(c) && c !== REFUND_CATEGORY && c !== UNCATEGORIZED;
+  return !!c && !EXCLUDED_FROM_BUDGET.has(c) && !isIncomeCategory(c) && c !== REFUND_CATEGORY && c !== UNCATEGORIZED;
 }
 
 type InferInput = {

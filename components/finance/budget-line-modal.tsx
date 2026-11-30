@@ -22,6 +22,10 @@ import { isOutsideCashFlow } from "@/lib/finance/accounts";
 import { fmtDate } from "@/lib/finance/dates";
 import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
 import { SearchMultiSelect } from "@/components/search-select";
+import { isIncomeCategory } from "@/lib/finance/categories";
+
+/** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
+const KEEP = "__keep__";
 
 export type BudgetDraft = {
   seriesId?: string;
@@ -63,7 +67,7 @@ export function draftFromLine(line: BudgetLine, effectiveFrom: string, mode?: Bu
     name: line.name,
     categories: bucketCategories(line),
     personId: line.personId ?? "",
-    accountId: line.accountId ?? "",
+    accountId: line.accountId ?? (budgetKind(line) === "SAVINGS" ? KEEP : ""),
     amount: String(line.amount ?? ""),
     period: (line.period ?? "MONTHLY") as BudgetPeriod,
     effectiveFrom: span ? line.effectiveFrom! : effectiveFrom,
@@ -114,6 +118,7 @@ export function BudgetLineModal({
     if (!d) return;
     const amount = Number(d.amount);
     if (!Number.isFinite(amount) || amount <= 0) return addToast({ title: "Enter an amount", color: "warning" });
+    if (d.kind === "SAVINGS" && !d.accountId) return addToast({ title: "Pick the savings account, or Keep (no account)", color: "warning" });
     const correcting = d.mode === "correct" && !!d.version;
     if (!correcting && d.effectiveTo && d.effectiveTo < d.effectiveFrom) return addToast({ title: "The end date is before the start", color: "warning" });
     setSaving(true);
@@ -124,10 +129,8 @@ export function BudgetLineModal({
       ...(d.kind === "EXPENSE"
         ? { categories: d.categories }
         : d.kind === "SAVINGS"
-          ? { accountId: d.accountId || undefined }
-          : personal
-            ? {}
-            : { personId: d.personId || undefined }),
+          ? { accountId: d.accountId === KEEP ? null : d.accountId || undefined }
+          : { categories: d.categories.filter(isIncomeCategory), ...(personal ? {} : { personId: d.personId || undefined }) }),
       ledger: d.ledger,
       amount,
       period: d.period,
@@ -201,28 +204,49 @@ export function BudgetLineModal({
             </>
           ) : d.kind === "SAVINGS" ? (
             <Select
-              label="Savings account"
+              label="Saved where"
               selectedKeys={d.accountId ? new Set([d.accountId]) : new Set()}
               onSelectionChange={(k) => set({ accountId: (Array.from(k as Set<string>)[0] as string) ?? "" })}
-              description="Counts what lands in this account (minus withdrawals, not interest)."
+              description={
+                d.accountId === KEEP
+                  ? "Counts what's left: income − spending − account savings" + (personal ? " − what goes to the household" : "") + ". RSUs you hold count here."
+                  : "Counts what lands in this account (minus withdrawals, not interest)."
+              }
             >
-              {accounts
-                // Inside an invested account, fund buys and dividends would count; goals track those.
-                .filter((a) => (a.active !== false && !isOutsideCashFlow(a.type)) || a.id === d.accountId)
-                .map((a) => (
-                  <SelectItem key={a.id} textValue={a.name}>
-                    {a.name}
-                  </SelectItem>
-                ))}
+              {[
+                <SelectItem key={KEEP} textValue="Keep (no account)">
+                  Keep (no account): what&apos;s left
+                </SelectItem>,
+                ...accounts
+                  // Inside an invested account, fund buys and dividends would count; goals track those.
+                  .filter((a) => (a.active !== false && !isOutsideCashFlow(a.type)) || a.id === d.accountId)
+                  .map((a) => (
+                    <SelectItem key={a.id} textValue={a.name}>
+                      {a.name}
+                    </SelectItem>
+                  )),
+              ]}
             </Select>
-          ) : personal ? null : (
-            <Select label="Contributor" selectedKeys={d.personId ? new Set([d.personId]) : new Set()} onSelectionChange={(k) => set({ personId: (Array.from(k as Set<string>)[0] as string) ?? "" })}>
-              {people.map((p) => (
-                <SelectItem key={p.id} textValue={p.name}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </Select>
+          ) : (
+            <>
+              <SearchMultiSelect
+                label="Counts only (optional)"
+                placeholder="All of their income"
+                value={d.categories.filter(isIncomeCategory)}
+                onChange={(categories) => set({ categories })}
+                description='Income categories this line measures, e.g. "Income: RSU" for vests tagged so (in brokerage too). Empty: a share of their other income.'
+                options={[...new Set([...catOptions.filter(isIncomeCategory), ...d.categories.filter(isIncomeCategory)])].map((c) => ({ key: c, label: c }))}
+              />
+              {personal ? null : (
+                <Select label="Contributor" selectedKeys={d.personId ? new Set([d.personId]) : new Set()} onSelectionChange={(k) => set({ personId: (Array.from(k as Set<string>)[0] as string) ?? "" })}>
+                  {people.map((p) => (
+                    <SelectItem key={p.id} textValue={p.name}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </Select>
+              )}
+            </>
           )}
           <div className="grid grid-cols-2 gap-3">
             <Input label="Amount" type="number" startContent={<span className="text-default-400 text-sm">$</span>} value={d.amount} onValueChange={(amount) => set({ amount })} />

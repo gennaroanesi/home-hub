@@ -6,7 +6,7 @@
 // plan what moves into a savings account (accountId) each period; that money
 // is a transfer, so it never counts as spending.
 
-import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, INCOME_CATEGORIES } from "./categories";
+import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, isIncomeCategory } from "./categories";
 import { addDays, daysBetween, monthEnd, occurrencesBetween, previousDay, type DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 
@@ -413,7 +413,7 @@ export function isRefund(tx: TxLike): boolean {
  */
 export function spendParts(tx: TxLike): Array<{ category: string; amount: number }> {
   const amt = tx.amount ?? 0;
-  if (amt < 0) return categoryParts(tx).filter((p) => !isExcludedFromBudget(p.category) && !INCOME_CATEGORIES.has(p.category));
+  if (amt < 0) return categoryParts(tx).filter((p) => !isExcludedFromBudget(p.category) && !isIncomeCategory(p.category));
   if (amt === 0 || tx.type === "TRANSFER") return [];
   return categoryParts(tx)
     .filter((p) => isRefundableCategory(p.category))
@@ -461,11 +461,24 @@ export function totalOutflow(txs: TxLike[], window: DateRange): number {
 export function receivedByPerson(txs: TxLike[], window: DateRange): Map<string, number> {
   const out = new Map<string, number>();
   for (const tx of txs) {
-    if (tx.status === "PENDING" || !inWindow(tx, window)) continue;
-    const amt = tx.amount ?? 0;
-    if (amt <= 0 || !INCOME_CATEGORIES.has(effectiveCategory(tx))) continue;
+    if (tx.status === "PENDING" || !inWindow(tx, window) || (tx.amount ?? 0) <= 0) continue;
+    // An itemized deposit counts its income items (salary + RSU in one).
+    const amt = categoryParts(tx)
+      .filter((p) => isIncomeCategory(p.category))
+      .reduce((s, p) => s + p.amount, 0);
+    if (!amt) continue;
     const key = tx.personId ?? "";
     out.set(key, (out.get(key) ?? 0) + amt);
+  }
+  return out;
+}
+
+/** Money in per income category ("Income: RSU"…), itemized deposits per item. */
+export function receivedByCategory(txs: TxLike[], window: DateRange): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const tx of txs) {
+    if (tx.status === "PENDING" || !inWindow(tx, window) || (tx.amount ?? 0) <= 0) continue;
+    for (const p of categoryParts(tx)) if (isIncomeCategory(p.category)) out.set(p.category, (out.get(p.category) ?? 0) + p.amount);
   }
   return out;
 }
@@ -708,11 +721,21 @@ export function householdBudget(
     const planned = peers.reduce((s, p) => s + budgetedForRange(p, window), 0);
     return planned > 0 ? (total * budgetedForRange(l, window)) / planned : total / peers.length;
   };
+  // Income lines that name categories measure those ("Income: RSU": a vest
+  // tagged so); the others share what's left of their person's income.
+  const incomeCatLines = inForce.filter((l) => budgetKind(l) === "INCOME" && bucketCategories(l).length > 0);
+  const incomeByCat = rollUpCategories(receivedByCategory(txs, window), incomeCatLines.flatMap(bucketCategories));
+  const catIncomeOf = (l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (incomeByCat.get(c) ?? 0), 0);
+  const takenByPerson = new Map<string, number>();
+  for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
   const views = inForce.map((l) => {
     const kind = budgetKind(l);
     if (kind === "INCOME") {
-      const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && (p.personId ?? "") === (l.personId ?? ""));
-      const mine = new Map([[l.personId ?? "", shareOf(l, peers, received.get(l.personId ?? "") ?? 0)]]);
+      const pid = l.personId ?? "";
+      if (bucketCategories(l).length) return computeLineView(l, window, spentByCat, committed, new Map([[pid, catIncomeOf(l)]]), todayIso, saved);
+      const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
+      const pool = Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0));
+      const mine = new Map([[pid, shareOf(l, peers, pool)]]);
       return computeLineView(l, window, spentByCat, committed, mine, todayIso, saved);
     }
     if (kind === "SAVINGS") {
@@ -734,7 +757,7 @@ export function householdBudget(
   const planned = incomeViews.reduce((s, v) => s + v.budgeted, 0);
   const allocated = expenseViews.reduce((s, v) => s + v.budgeted, 0);
   const savingsPlanned = savingsViews.reduce((s, v) => s + v.budgeted, 0);
-  return {
+  return applyKeepLines({
     window,
     planned,
     received: [...received.values()].reduce((s, n) => s + n, 0),
@@ -752,7 +775,29 @@ export function householdBudget(
     spanViews,
     unassigned,
     issues: validateBudgetHistory(lines, resolutionDate(window, todayIso)),
-  };
+  }, todayIso);
+}
+
+/**
+ * "Keep" savings lines (a savings line with no account: RSUs held, cash
+ * left in checking) measure what's left in the budget: what came in, minus
+ * all money out, minus what went into account-based savings, minus
+ * `alsoOut` (a person's money sent to the household). Several share it by
+ * what they plan. Safe to run again with a different `alsoOut`.
+ */
+export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, alsoOut = 0): HouseholdBudgetView {
+  const keep = view.savingsViews.filter((v) => !v.line.accountId);
+  if (!keep.length) return view;
+  const intoAccounts = view.savingsViews.filter((v) => !!v.line.accountId).reduce((s, v) => s + v.spent, 0);
+  const left = view.received - view.spentTotal - intoAccounts - alsoOut;
+  const planned = keep.reduce((s, v) => s + v.budgeted, 0);
+  const none = new Map<string, number>();
+  const savingsViews = view.savingsViews.map((v) => {
+    if (v.line.accountId) return v;
+    const share = planned > 0 ? (left * v.budgeted) / planned : left / keep.length;
+    return computeLineView(v.line, view.window, none, none, none, todayIso, new Map([["", share]]));
+  });
+  return { ...view, savingsViews, saved: savingsViews.reduce((s, v) => s + v.spent, 0) };
 }
 
 // ── Inventory and seeding ─────────────────────────────────────────────────────

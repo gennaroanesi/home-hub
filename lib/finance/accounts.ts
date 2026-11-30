@@ -1,6 +1,9 @@
 // Account types and what each implies. Shared by the pages, the ops and
 // the finance-sync Lambda.
 
+import { categoryParts } from "./categories";
+import type { TxLike } from "./types";
+
 export const ACCOUNT_TYPES = ["CHECKING", "SAVINGS", "BROKERAGE", "RETIREMENT", "CREDIT", "LOAN", "CASH", "OTHER"] as const;
 
 export const ACCOUNT_TYPE_LABELS: Record<string, string> = {
@@ -69,6 +72,27 @@ export const isOutsideCashFlow = (type: string | null | undefined) => isInvested
 /** Active accounts whose transactions are household cash flow (not invested, not loans). */
 export function householdAccounts<T extends { type?: string | null; active?: boolean | null }>(accounts: T[]): T[] {
   return accounts.filter((a) => a.active !== false && !isOutsideCashFlow(a.type));
+}
+
+/**
+ * Accounts a budget reads: the household cash-flow ones plus invested ones,
+ * whose rows count only as income (budgetRows): an RSU vest tagged
+ * "Income: RSU" lands in brokerage. Loans stay out.
+ */
+export function budgetAccounts<T extends { type?: string | null; active?: boolean | null }>(accounts: T[]): T[] {
+  return accounts.filter((a) => a.active !== false && a.type !== "LOAN");
+}
+
+/**
+ * The rows a budget counts from budgetAccounts: everything from cash-flow
+ * accounts; from invested ones only money in tagged with an "Income: …"
+ * sub-category (an RSU vest as "Income: RSU"). Trades, dividends, interest
+ * and 401k payroll contributions there stay out: the salary they come from
+ * is already counted.
+ */
+export function budgetRows<R extends TxLike>(txs: R[], accounts: Array<{ id: string; type?: string | null }>): R[] {
+  const invested = new Set(accounts.filter((a) => isInvested(a.type)).map((a) => a.id));
+  return txs.filter((t) => !invested.has(t.accountId) || ((t.amount ?? 0) > 0 && categoryParts(t).some((p) => p.category.startsWith("Income: "))));
 }
 
 /** "Retirement · 401(k)", "Brokerage", "Checking". */

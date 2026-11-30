@@ -43,7 +43,7 @@ import { fmtCurrency, fmtDate, monthEnd, monthStart, monthsIn, shiftMonth, today
 import { periodContaining } from "@/lib/finance/periods";
 import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
 import { CadenceFilter, useCadenceFilter } from "@/components/finance/cadence-filter";
-import { householdAccounts } from "@/lib/finance/accounts";
+import { householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, ledgerBudget, ledgerLabel, linesForLedger, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
@@ -72,7 +72,8 @@ export default function BudgetPage() {
   const [pickTarget, setPickTarget] = useState<string>("");
   const [savingCat, setSavingCat] = useState<Set<string>>(new Set());
 
-  const activeAccountIds = useMemo(() => householdAccounts(refs.accounts).map((a) => a.id), [refs.accounts]);
+  // Invested accounts too, for their income only (budgetRows): an RSU vest tagged Income: RSU.
+  const activeAccountIds = useMemo(() => budgetAccounts(refs.accounts).map((a) => a.id), [refs.accounts]);
 
   const load = useCallback(async () => {
     if (refs.loading) return;
@@ -80,7 +81,7 @@ export default function BudgetPage() {
     try {
       const [l, s] = await Promise.all([listBudgetLines(financeClient), listSchedules(financeClient)]);
       // Lines for a stretch of dates count everything since they started.
-      const t = await listTransactions(financeClient, { ...budgetTxRange(l, range), accountIds: activeAccountIds });
+      const t = budgetRows(await listTransactions(financeClient, { ...budgetTxRange(l, range), accountIds: activeAccountIds }), refs.accounts);
       setLines(l);
       setSchedules(s);
       setTxs(t);
@@ -139,7 +140,7 @@ export default function BudgetPage() {
     try {
       const lastFull = shiftMonth(monthStart(today), -1);
       const from = shiftMonth(lastFull, -2);
-      const hist = await listTransactions(financeClient, { fromIso: from, toIso: monthEnd(lastFull), accountIds: activeAccountIds });
+      const hist = budgetRows(await listTransactions(financeClient, { fromIso: from, toIso: monthEnd(lastFull), accountIds: activeAccountIds }), refs.accounts);
       setSeeds(seedFromHistory(txsForLedger(hist, refs.accounts, ledger), monthsIn({ fromIso: from, toIso: lastFull })));
     } finally {
       setSeeding(false);

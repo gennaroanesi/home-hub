@@ -20,11 +20,11 @@ import {
   type SeriesWrite,
 } from "../finance/budget";
 import { filterTransactions, sortTransactions, TX_SORTS } from "../finance/tx-filter";
-import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED } from "../finance/categories";
+import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
 import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldings, listSchedules, listSpendGroups, listTransactions, txIndexQuery } from "../finance/data";
 import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
-import { accountTypeLabel, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
+import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
 import { defaultCadences, periodContaining, periodFromParam, periodRange, periodToParam } from "../finance/periods";
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES } from "../finance/ledger";
@@ -242,7 +242,8 @@ export const getFinanceSummary = defineOp({
     const ledger = (await ledgerRef(ctx, input.ledger, { allowAll: true })) ?? HOUSEHOLD;
     const mine = (a: (typeof accounts)[number]) => ledger === ALL_LEDGERS || accountLedger(a) === ledger;
     const active = accounts.filter((a) => a.active !== false && mine(a));
-    const txs = await listTransactions(ctx.client, { ...window, accountIds: householdAccounts(accounts).map((a) => a.id) });
+    // Invested accounts count only for income (an RSU vest tagged Income: RSU).
+    const txs = budgetRows(await listTransactions(ctx.client, { ...window, accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
     const view =
       ledger === ALL_LEDGERS
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, window, today)
@@ -439,7 +440,7 @@ export const getFinanceBudget = defineOp({
     const include = input.include?.length ? new Set<string>(input.include) : defaultCadences(period.kind);
     const ledger = (await ledgerRef(ctx, input.ledger, { allowAll: true })) ?? HOUSEHOLD;
     const [accounts, lines, schedules, folks] = await Promise.all([listAccounts(ctx.client), listBudgetLines(ctx.client), listSchedules(ctx.client), people(ctx)]);
-    const txs = await listTransactions(ctx.client, { ...budgetTxRange(lines, range), accountIds: householdAccounts(accounts).map((a) => a.id) });
+    const txs = budgetRows(await listTransactions(ctx.client, { ...budgetTxRange(lines, range), accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
     const full =
       ledger === ALL_LEDGERS
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today)
@@ -793,14 +794,14 @@ export const saveFinanceBudget = defineOp({
   domain: "finance",
   access: "write",
   description:
-    "Create or change a household budget line. EXPENSE lines cap spending over a set of categories ('Groceries & dining $1,200/month' covering Groceries, Dining, Food Delivery); INCOME lines record what a person plans to contribute to the joint account each month; SAVINGS lines plan what moves into a savings account each month (accountId or accountName), measured by what actually lands there. A one-off EXPENSE line (period ONCE) with effectiveFrom and effectiveTo is one amount for those dates ('$3,000 on baby furniture until the birth'): tracked against everything spent between them, no monthly pacing (get_finance_budget's spans). Sub-categories are named 'Parent: Child' ('Baby: Furniture'); a line on the parent covers them, a line on the sub-category takes it over. Budgets are versioned: changing one (pass seriesId) sets it from effectiveFrom (default the 1st of this month) to effectiveTo (default: until the next existing version), trimming or splitting the versions around it, so other months keep the budget they had. A change with exactly a version's dates (or versionId alone) corrects it in place; removeVersionId deletes one. Pass endOn with seriesId to stop a budget. A category can only be in one spending line at a time. Use get_finance_summary to see the lines and their seriesIds.",
+    "Create or change a household budget line. EXPENSE lines cap spending over a set of categories ('Groceries & dining $1,200/month' covering Groceries, Dining, Food Delivery); INCOME lines record what a person plans to contribute to the joint account each month; SAVINGS lines plan what moves into a savings account each month (accountId or accountName), measured by what actually lands there, or, with no account, what's kept (income − spending − account savings − sent to the household: RSUs held). INCOME lines may name income categories ('Income: RSU') to measure just those deposits (an RSU vest in brokerage tagged so counts); without, they share the person's other income. A one-off EXPENSE line (period ONCE) with effectiveFrom and effectiveTo is one amount for those dates ('$3,000 on baby furniture until the birth'): tracked against everything spent between them, no monthly pacing (get_finance_budget's spans). Sub-categories are named 'Parent: Child' ('Baby: Furniture'); a line on the parent covers them, a line on the sub-category takes it over. Budgets are versioned: changing one (pass seriesId) sets it from effectiveFrom (default the 1st of this month) to effectiveTo (default: until the next existing version), trimming or splitting the versions around it, so other months keep the budget they had. A change with exactly a version's dates (or versionId alone) corrects it in place; removeVersionId deletes one. Pass endOn with seriesId to stop a budget. A category can only be in one spending line at a time. Use get_finance_summary to see the lines and their seriesIds.",
   input: z.object({
     seriesId: z.string().optional().describe("Budget to change; leave out to create one."),
     name: z.string().optional(),
     kind: z.enum(["INCOME", "SAVINGS", "EXPENSE"]).optional().describe("Default EXPENSE on create."),
     personId: z.string().optional().describe("INCOME: who contributes."),
     personName: z.string().optional(),
-    accountId: z.string().optional().describe("SAVINGS: the account the money goes into."),
+    accountId: z.string().nullable().optional().describe("SAVINGS: the account the money goes into. null (or none on create) = a Keep line: no account, measured as what's left in the budget (income − spending − account savings − what a person sent to the household), e.g. RSUs held."),
     accountName: z.string().optional(),
     categories: z.array(z.string()).optional().describe("EXPENSE: categories the line covers ('Baby' also covers 'Baby: Furniture'). A new sub-category is created just by naming it here."),
     amount: z.number().positive().optional(),
@@ -885,7 +886,10 @@ export const saveFinanceBudget = defineOp({
     // A personal income line is the owner's own income.
     const contributor = personId === undefined ? base?.personId ?? (ledger !== HOUSEHOLD ? ledger : null) : personId;
     if (kind === "INCOME" && !contributor) throw new OpError("An income line needs the person who contributes (personId or personName)");
-    let savingsAccount: string | null = base?.accountId ?? null;
+    if (kind === "INCOME" && categories.some((c) => !isIncomeCategory(c))) {
+      throw new OpError(`An income line measures income categories ("Income: RSU", "Income: Bonus"); not ${categories.filter((c) => !isIncomeCategory(c)).join(", ")}`);
+    }
+    let savingsAccount: string | null = input.accountId === null ? null : (base?.accountId ?? null);
     if (input.accountId || input.accountName) {
       const want = input.accountName?.trim().toLowerCase();
       const acc = accounts.find((a) => (input.accountId ? a.id === input.accountId : a.name.toLowerCase() === want));
@@ -894,7 +898,6 @@ export const saveFinanceBudget = defineOp({
       if (isInvested(acc.type)) throw new OpError(`${acc.name} is an investment account, which a savings line can't track (fund buys and dividends would count). Point a goal at it instead.`);
       savingsAccount = acc.id;
     }
-    if (kind === "SAVINGS" && !savingsAccount) throw new OpError("A savings line needs the account the money goes into (accountId or accountName)");
 
     // A category may sit in only one spending line at a time: check every
     // date in the range where another line's version starts.
@@ -920,7 +923,8 @@ export const saveFinanceBudget = defineOp({
       kind,
       personId: kind === "INCOME" ? contributor : null,
       accountId: kind === "SAVINGS" ? savingsAccount : null,
-      categories: kind === "EXPENSE" ? categories : [],
+      // Income lines may name income categories ("Income: RSU") to measure just those.
+      categories: kind === "EXPENSE" || kind === "INCOME" ? categories : [],
       amount,
       period: input.period ?? base?.period ?? "MONTHLY",
       rollover: base?.rollover ?? false,
