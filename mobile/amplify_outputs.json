@@ -148,6 +148,14 @@
               "isRequired": false,
               "attributes": []
             },
+            "features": {
+              "name": "features",
+              "isArray": true,
+              "type": "String",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
             "mutedPushKinds": {
               "name": "mutedPushKinds",
               "isArray": true,
@@ -5069,6 +5077,44 @@
               "isRequired": false,
               "attributes": []
             },
+            "mode": {
+              "name": "mode",
+              "isArray": false,
+              "type": {
+                "enum": "HomeWardrobeTripPlanMode"
+              },
+              "isRequired": false,
+              "attributes": []
+            },
+            "pickedItemIds": {
+              "name": "pickedItemIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
+            "pickedCopies": {
+              "name": "pickedCopies",
+              "isArray": false,
+              "type": "AWSJSON",
+              "isRequired": false,
+              "attributes": []
+            },
+            "perDay": {
+              "name": "perDay",
+              "isArray": false,
+              "type": "Boolean",
+              "isRequired": false,
+              "attributes": []
+            },
+            "review": {
+              "name": "review",
+              "isArray": false,
+              "type": "AWSJSON",
+              "isRequired": false,
+              "attributes": []
+            },
             "createdAt": {
               "name": "createdAt",
               "isArray": false,
@@ -6581,6 +6627,13 @@
               "isRequired": false,
               "attributes": []
             },
+            "ledgerSource": {
+              "name": "ledgerSource",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
             "sfTransactionId": {
               "name": "sfTransactionId",
               "isArray": false,
@@ -7530,6 +7583,13 @@
               "name": "personId",
               "isArray": false,
               "type": "ID",
+              "isRequired": false,
+              "attributes": []
+            },
+            "ledger": {
+              "name": "ledger",
+              "isArray": false,
+              "type": "String",
               "isRequired": false,
               "attributes": []
             },
@@ -8739,6 +8799,21 @@
               "isRequired": false,
               "attributes": []
             },
+            "ownerPersonIds": {
+              "name": "ownerPersonIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
+            "private": {
+              "name": "private",
+              "isArray": false,
+              "type": "Boolean",
+              "isRequired": false,
+              "attributes": []
+            },
             "createdAt": {
               "name": "createdAt",
               "isArray": false,
@@ -9833,6 +9908,14 @@
               "type": "String",
               "isRequired": false,
               "attributes": []
+            },
+            "ownerPersonIds": {
+              "name": "ownerPersonIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
             },
             "createdAt": {
               "name": "createdAt",
@@ -13724,6 +13807,13 @@
             "FAILED"
           ]
         },
+        "HomeWardrobeTripPlanMode": {
+          "name": "HomeWardrobeTripPlanMode",
+          "values": [
+            "SUGGEST",
+            "PICKED"
+          ]
+        },
         "HomeTripType": {
           "name": "HomeTripType",
           "values": [
@@ -13766,7 +13856,11 @@
             "VACATION",
             "WEEKEND_HOLIDAY",
             "PTO",
-            "CHOICE_DAY"
+            "CHOICE_DAY",
+            "DAYCARE",
+            "NANNY",
+            "WITH_US",
+            "FAMILY_CARE"
           ]
         },
         "HomePetDayStatus": {
@@ -15168,6 +15262,31 @@
               "name": "revision",
               "isArray": false,
               "type": "String",
+              "isRequired": false
+            },
+            "mode": {
+              "name": "mode",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false
+            },
+            "pickedItemIds": {
+              "name": "pickedItemIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "isArrayNullable": true
+            },
+            "pickedCopies": {
+              "name": "pickedCopies",
+              "isArray": false,
+              "type": "AWSJSON",
+              "isRequired": false
+            },
+            "perDay": {
+              "name": "perDay",
+              "isArray": false,
+              "type": "Boolean",
               "isRequired": false
             }
           }
