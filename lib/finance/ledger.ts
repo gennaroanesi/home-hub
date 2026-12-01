@@ -237,6 +237,8 @@ export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accoun
     }
     // Transfers are counted on the household side only, so a pair counts once.
     if (tx.toAccountId && (tx.type === "TRANSFER" || effectiveCategory(tx) === TRANSFER_CATEGORY)) {
+      // Tagged by hand as a contribution with a person: it already counts as theirs (householdContributions).
+      if (tx.personId && (tx.amount ?? 0) > 0 && isIncomeCategory(effectiveCategory(tx))) continue;
       const other = byId.get(tx.toAccountId) ?? HOUSEHOLD;
       if (acct === HOUSEHOLD && other !== HOUSEHOLD) at(other).transfers += tx.amount ?? 0;
       continue;

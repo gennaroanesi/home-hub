@@ -480,3 +480,16 @@ describe("a transfer into joint the sync didn't pair", () => {
     expect(v.contributionParts!.get(G)).toMatchObject({ transfers: 5750 });
   });
 });
+
+describe("a linked transfer also tagged Contribution + person by hand", () => {
+  it("counts once", () => {
+    const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+    const accounts = [{ id: "joint", ownerPersonIds: [] }, { id: "gchk", ownerPersonIds: [G] }];
+    const lines = [line({ seriesId: "gen", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000 })];
+    const txs = [
+      tx({ date: "2026-11-20", accountId: "joint", toAccountId: "gchk", type: "TRANSFER", amount: 5600, category: "Contribution", personId: G }),
+      tx({ date: "2026-11-20", accountId: "gchk", toAccountId: "joint", type: "TRANSFER", amount: -5600, category: TRANSFER_CATEGORY }),
+    ];
+    expect(ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, nov, "2026-11-30").incomeViews[0].spent).toBe(5600);
+  });
+});
