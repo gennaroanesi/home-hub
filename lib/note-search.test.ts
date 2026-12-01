@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noteSnippet, queryWords, searchNotes } from "./note-search";
+import { notePreview, noteSnippet, queryWords, searchNotes } from "./note-search";
 
 const wifi = { id: "w", title: "Wifi", content: "Password for the network is hunter2", updatedAt: "2026-11-01T00:00:00Z" };
 const cafe = { id: "c", title: "Places", content: "Café Medici on 12th, the wifi there is good", updatedAt: "2026-11-03T00:00:00Z" };
@@ -40,5 +40,12 @@ describe("noteSnippet", () => {
   it("is null without a query or a content hit", () => {
     expect(noteSnippet(wifi, "")).toBeNull();
     expect(noteSnippet({ title: "Wifi", content: "abc" }, "wifi")).toBeNull();
+  });
+});
+
+describe("notePreview", () => {
+  it("drops markdown markers and joins lines", () => {
+    expect(notePreview("# Groceries\n- [ ] Milk\n- [x] Eggs\n\n1. **Call** the plumber")).toBe("Groceries · Milk · Eggs · Call the plumber");
+    expect(notePreview("a".repeat(200), 10)).toBe("aaaaaaaaa…");
   });
 });

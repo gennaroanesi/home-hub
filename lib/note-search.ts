@@ -58,3 +58,13 @@ export function noteSnippet(n: SearchableNote, query: string | null | undefined,
   const cut = content.slice(start, start + maxLen);
   return `${start > 0 ? "…" : ""}${cut}${start + maxLen < content.length ? "…" : ""}`;
 }
+
+/** A note's text as one plain line for a list ("Milk · Eggs · Call the plumber"): markdown markers dropped, lines joined, cut at maxLen. */
+export function notePreview(content: string, maxLen = 140): string {
+  const text = content
+    .split("\n")
+    .map((l) => l.replace(/^\s*(#+|[-*+]\s+\[[ xX]\]|[-*+]|\d+\.)\s*/, "").replace(/[*_`>]/g, "").trim())
+    .filter(Boolean)
+    .join(" · ");
+  return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
+}

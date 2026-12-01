@@ -19,7 +19,6 @@ interface ComingRow {
 }
 
 const COMING_ROWS: ComingRow[] = [
-  { label: "Notes", comingPhase: "Coming soon" },
   { label: "Photos", comingPhase: "Coming soon" },
 ];
 
@@ -33,6 +32,7 @@ interface FeatureRow {
 
 const FEATURE_ROWS: FeatureRow[] = [
   { label: "Tasks", icon: "checkmark-circle-outline", route: "/more/tasks" },
+  { label: "Notes", icon: "document-outline", route: "/more/notes" },
   { label: "Home devices", icon: "home-outline", route: "/more/home" },
   { label: "Shopping", icon: "cart-outline", route: "/more/shopping" },
   { label: "Reminders", icon: "alarm-outline", route: "/more/reminders" },

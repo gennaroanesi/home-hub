@@ -19,6 +19,7 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/checklists?open=c1")).toBe("/more/checklists/c1");
     expect(appRouteForWebPath("/wardrobe/gennaro?item=w1")).toBe("/more/wardrobe?item=w1");
     expect(appRouteForWebPath("/finance/budget?period=2026-10")).toBe("/finance/budget");
+    expect(appRouteForWebPath("/notes?q=wifi")).toBe("/more/notes");
     expect(appRouteForWebPath("/")).toBe("/");
     expect(appRouteForWebPath("/security")).toBeNull();
   });

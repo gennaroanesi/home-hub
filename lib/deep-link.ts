@@ -93,6 +93,8 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
       return "/more/health";
     case "shopping":
       return "/more/shopping";
+    case "notes":
+      return "/more/notes";
     case "reminders":
       return "/more/reminders";
     case "devices":
