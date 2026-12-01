@@ -181,9 +181,11 @@ backend.homeAgent.resources.lambda.role?.attachInlinePolicy(schedulerPolicy);
 const agentLambda = backend.homeAgent.resources.lambda as LambdaFunction;
 // The web / phone chat runs a turn in the background by invoking the agent
 // itself asynchronously (AppSync's 30s limit). A separate policy, not the
-// role's default one, so the function doesn't depend on its own ARN.
+// role's default one, so the function doesn't depend on its own ARN; and in
+// the function's own stack (dataStack is homeTask's nested stack, which the
+// agent depends on: a policy there pointing back at the agent is a cycle).
 backend.homeAgent.resources.lambda.role?.attachInlinePolicy(
-  new Policy(dataStack, "homeAgentSelfInvokePolicy", {
+  new Policy(Stack.of(backend.homeAgent.resources.lambda), "homeAgentSelfInvokePolicy", {
     statements: [new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] })],
   }),
 );
