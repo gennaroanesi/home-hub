@@ -459,3 +459,24 @@ describe("a personal budget is what's left after the household", () => {
     expect(mine.expenseViews.map((v) => [v.line.name, v.spent])).toEqual([["Flying", 300]]);
   });
 });
+
+describe("a transfer into joint the sync didn't pair", () => {
+  it("counts for whoever's account the matching withdrawal left, once", () => {
+    const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+    const accounts = [
+      { id: "joint", ownerPersonIds: [] },
+      { id: "gchk", ownerPersonIds: [G] },
+    ];
+    const lines = [line({ seriesId: "gen", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] })];
+    const txs = [
+      tx({ id: "in1", date: "2026-11-20", accountId: "joint", amount: 5600, category: TRANSFER_CATEGORY }),
+      tx({ id: "in2", date: "2026-11-20", accountId: "joint", amount: 150, category: TRANSFER_CATEGORY }),
+      tx({ id: "out1", date: "2026-11-19", accountId: "gchk", amount: -5600, category: TRANSFER_CATEGORY }),
+      tx({ id: "out2", date: "2026-11-20", accountId: "gchk", amount: -150, category: TRANSFER_CATEGORY }),
+      tx({ id: "lonely", date: "2026-11-21", accountId: "joint", amount: 999, category: TRANSFER_CATEGORY }),
+    ];
+    const v = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, nov, "2026-11-30");
+    expect(v.incomeViews[0].spent).toBe(5750);
+    expect(v.contributionParts!.get(G)).toMatchObject({ transfers: 5750 });
+  });
+});

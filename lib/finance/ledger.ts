@@ -191,6 +191,31 @@ export type ContributionParts = {
   fromJoint: number;
 };
 
+/**
+ * Transfers between a household account and a person's own account that the
+ * sync didn't pair (no `toAccountId`, e.g. one side was stored by an earlier
+ * sync): household-side row id → the person. Matched by the opposite amount
+ * on a Transfer row in one person's account within 4 days, each row used
+ * once. Rows naming a contributor (personId) already count and are skipped.
+ */
+export function looseTransferOwners(txs: TxLike[], byId: Map<string, string>): Map<string, string> {
+  const isTransfer = (t: TxLike) => !t.toAccountId && t.status !== "PENDING" && (t.type === "TRANSFER" || effectiveCategory(t) === TRANSFER_CATEGORY || categoryParts(t).some((p) => p.category === TRANSFER_CATEGORY));
+  const home = txs.filter((t) => isTransfer(t) && (byId.get(t.accountId) ?? HOUSEHOLD) === HOUSEHOLD && !t.personId && (t.amount ?? 0) !== 0);
+  const personal = txs.filter((t) => isTransfer(t) && (byId.get(t.accountId) ?? HOUSEHOLD) !== HOUSEHOLD);
+  const used = new Set<string>();
+  const out = new Map<string, string>();
+  const days = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+  for (const h of [...home].sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""))) {
+    const match = personal
+      .filter((p) => !used.has(p.id) && Math.abs((p.amount ?? 0) + (h.amount ?? 0)) < 0.005 && days(p.date ?? "", h.date ?? "") <= 4)
+      .sort((a, b) => days(a.date ?? "", h.date ?? "") - days(b.date ?? "", h.date ?? ""))[0];
+    if (!match) continue;
+    used.add(match.id);
+    out.set(h.id, byId.get(match.accountId)!);
+  }
+  return out;
+}
+
 /** inKindContributions, by part (the household budget shows them under each person's line). */
 export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange): Map<string, ContributionParts> {
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
@@ -199,10 +224,17 @@ export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accoun
     if (!out.has(k)) out.set(k, { transfers: 0, paidDirectly: 0, fromJoint: 0 });
     return out.get(k)!;
   };
+  const loose = looseTransferOwners(txs, byId);
   for (const tx of txs) {
     if (tx.status === "PENDING" || tx.outOfBudget) continue;
     if ((tx.date ?? "") < window.fromIso || (tx.date ?? "") > window.toIso) continue;
     const acct = byId.get(tx.accountId) ?? HOUSEHOLD;
+    // A transfer the sync didn't pair, matched here to the other side in a person's account.
+    const owner = loose.get(tx.id);
+    if (owner) {
+      at(owner).transfers += tx.amount ?? 0;
+      continue;
+    }
     // Transfers are counted on the household side only, so a pair counts once.
     if (tx.toAccountId && (tx.type === "TRANSFER" || effectiveCategory(tx) === TRANSFER_CATEGORY)) {
       const other = byId.get(tx.toAccountId) ?? HOUSEHOLD;
