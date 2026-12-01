@@ -368,6 +368,10 @@ export default function Agent() {
         activeId={conversationId}
         onClose={() => setConvoModalOpen(false)}
         onSelect={selectConversation}
+        // Renamed: don't auto-title it over the new name. Deleted while
+        // open: start a fresh chat.
+        onRenamed={(id) => id === conversationId && setHasTitle(true)}
+        onDeleted={(id) => id === conversationId && void newChat()}
       />
     </SafeAreaView>
   );

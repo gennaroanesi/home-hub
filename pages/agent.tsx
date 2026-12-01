@@ -262,11 +262,10 @@ export default function HomeAgent() {
   async function deleteConversation(id: string) {
     if (!confirm("Delete this conversation?")) return;
     // Delete messages first
-    const { data: msgs } = await client.models.homeAgentMessage.list({
+    const msgs = await listAllPages<{ id: string }>(client.models.homeAgentMessage, {
       filter: { conversationId: { eq: id } },
-      limit: 200,
     });
-    await Promise.all((msgs ?? []).map((m) => client.models.homeAgentMessage.delete({ id: m.id })));
+    await Promise.all(msgs.map((m) => client.models.homeAgentMessage.delete({ id: m.id })));
     await client.models.homeConversation.delete({ id });
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeConvoId === id) {
@@ -569,7 +568,8 @@ export default function HomeAgent() {
                 <Dropdown>
                   <DropdownTrigger>
                     <button
-                      className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-default-200"
+                      // Hidden until hover only where there is hover (not on an iPad).
+                      className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 transition-opacity p-2 -m-1 rounded hover:bg-default-200 text-default-500"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <FaEllipsisV size={10} />

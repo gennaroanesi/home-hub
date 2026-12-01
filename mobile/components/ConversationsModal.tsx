@@ -1,5 +1,5 @@
 // Conversation switcher for the Janet tab. Lists past homeConversation
-// rows newest-first, with row-level delete (cascades through the
+// rows newest-first, with row-level rename and delete (delete cascades through the
 // conversation's homeAgentMessage rows since the schema doesn't auto-
 // cascade). Selecting a conversation hands its id back to the parent;
 // the parent closes the modal and loads its messages.
@@ -19,6 +19,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import { getClient } from "../lib/amplify";
+import { listAllPages } from "../../lib/list-all";
 import type { Schema } from "../../amplify/data/resource";
 
 type Conversation = Schema["homeConversation"]["type"];
@@ -28,17 +29,20 @@ interface Props {
   activeId: string | null;
   onClose: () => void;
   onSelect: (id: string) => void;
+  /** A conversation was renamed / deleted (the open one may need to follow). */
+  onRenamed?: (id: string) => void;
+  onDeleted?: (id: string) => void;
 }
 
-export function ConversationsModal({ visible, activeId, onClose, onSelect }: Props) {
+export function ConversationsModal({ visible, activeId, onClose, onSelect, onRenamed, onDeleted }: Props) {
   const [items, setItems] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homeConversation.list();
-    const sorted = [...(data ?? [])].sort((a, b) =>
+    const data = await listAllPages<Conversation>(client.models.homeConversation);
+    const sorted = [...data].sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
     );
     setItems(sorted);
@@ -73,11 +77,11 @@ export function ConversationsModal({ visible, activeId, onClose, onSelect }: Pro
             try {
               const client = getClient();
               // Cascade through messages — schema has no cascade.
-              const { data: msgs } = await client.models.homeAgentMessage.list({
+              const msgs = await listAllPages<{ id: string }>(client.models.homeAgentMessage, {
                 filter: { conversationId: { eq: c.id } },
               });
               await Promise.all(
-                (msgs ?? []).map((m) =>
+                msgs.map((m) =>
                   client.models.homeAgentMessage.delete({ id: m.id })
                 )
               );
@@ -86,12 +90,32 @@ export function ConversationsModal({ visible, activeId, onClose, onSelect }: Pro
               });
               if (errors?.length) throw new Error(errors[0].message);
               setItems((prev) => prev.filter((x) => x.id !== c.id));
+              onDeleted?.(c.id);
             } catch (err: any) {
               Alert.alert("Delete failed", err?.message ?? String(err));
             }
           },
         },
       ]
+    );
+  }
+
+  function handleRename(c: Conversation) {
+    Alert.prompt(
+      "Rename conversation",
+      undefined,
+      async (value) => {
+        const title = value.trim() || null;
+        const { errors } = await getClient().models.homeConversation.update({ id: c.id, title });
+        if (errors?.length) {
+          Alert.alert("Rename failed", errors[0].message);
+          return;
+        }
+        setItems((prev) => prev.map((x) => (x.id === c.id ? { ...x, title } : x)));
+        onRenamed?.(c.id);
+      },
+      "plain-text",
+      c.title ?? ""
     );
   }
 
@@ -125,6 +149,7 @@ export function ConversationsModal({ visible, activeId, onClose, onSelect }: Pro
                 convo={item}
                 active={item.id === activeId}
                 onSelect={() => onSelect(item.id)}
+                onRename={() => handleRename(item)}
                 onDelete={() => handleDelete(item)}
               />
             )}
@@ -139,11 +164,13 @@ function ConvoRow({
   convo,
   active,
   onSelect,
+  onRename,
   onDelete,
 }: {
   convo: Conversation;
   active: boolean;
   onSelect: () => void;
+  onRename: () => void;
   onDelete: () => void;
 }) {
   const title = convo.title ?? "Untitled";
@@ -161,7 +188,10 @@ function ConvoRow({
         </Text>
         <Text style={styles.rowMeta}>{date}</Text>
       </Pressable>
-      <Pressable onPress={onDelete} hitSlop={8} style={styles.deleteBtn}>
+      <Pressable onPress={onRename} hitSlop={8} style={styles.deleteBtn} accessibilityLabel="Rename">
+        <Ionicons name="pencil-outline" size={18} color="#735f55" />
+      </Pressable>
+      <Pressable onPress={onDelete} hitSlop={8} style={styles.deleteBtn} accessibilityLabel="Delete">
         <Ionicons name="trash-outline" size={18} color="#c44" />
       </Pressable>
     </View>
