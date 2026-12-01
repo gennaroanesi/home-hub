@@ -79,6 +79,9 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
     if (group !== (tx.spendGroupId ?? "")) input.spendGroupId = group || null;
     const rows = items.filter((i) => i.name.trim() || i.amount.trim() || i.category.trim());
     if (rows.some((i) => !(Number(i.amount) > 0) || !i.category.trim())) return Alert.alert("Each item needs an amount and a category");
+    const itemTotal = rows.reduce((s, i) => s + Number(i.amount), 0);
+    if (rows.length && Math.abs(itemTotal - charge) >= 0.01)
+      return Alert.alert("The items don't add up to the charge", `Add the ${fmtCurrency(Math.abs(charge - itemTotal))} difference (tax, tip…) as an item, or fix an amount.`);
     const next = rows.map((i) => ({ name: i.name.trim() || null, amount: Number(i.amount), category: i.category.trim(), ...(i.ledger ? { ledger: i.ledger } : {}) }));
     if (JSON.stringify(next) !== JSON.stringify(storedItems)) input.lineItems = next.length ? next : null;
     if (remember && pattern.trim()) input.rememberPattern = pattern.trim();
@@ -186,7 +189,7 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
               </Pressable>
               <Text style={[fs.muted, Math.abs(itemSum - charge) >= 0.01 && { color: WARN }]}>
                 {fmtCurrency(itemSum)} of {fmtCurrency(charge)}
-                {Math.abs(itemSum - charge) >= 0.01 ? " · scaled" : ""}
+                {Math.abs(itemSum - charge) >= 0.01 ? ` · ${itemSum < charge ? "add" : "remove"} ${fmtCurrency(Math.abs(charge - itemSum))} to save` : ""}
               </Text>
             </View>
           </View>

@@ -384,15 +384,24 @@ export function ledgerBudget(
   // What left for the household, by what funded it; anything no line took is untagged.
   // Only what left their budget comes off it (transfers into joint, bills paid
   // from their accounts); pay deposited straight into joint never was in it.
-  let directPay = 0;
-  for (const [cat, n] of receivedByPersonCategory(withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), window).get(ledger) ?? []) {
-    if (cat !== CONTRIBUTION_CATEGORY) directPay += n;
-  }
-  const leftMine = Math.max(0, sent - directPay);
-  const scale = sent > 0 ? Math.min(1, leftMine / sent) : 0;
-  const sentOut = mine.map((v) => ({ categories: bucketCategories(v.line), amount: v.spent * scale }));
-  const unlined = leftMine - sentOut.reduce((s, o) => s + o.amount, 0);
+  // Each household line's take, in fill order; what no line took is untagged.
+  const sentOut = mine.map((v) => ({ categories: bucketCategories(v.line), amount: v.spent }));
+  const unlined = sent - sentOut.reduce((s, o) => s + o.amount, 0);
   if (unlined > 0.005) sentOut.push({ categories: [], amount: unlined });
+  // Pay deposited straight into joint never was in their budget: take it off
+  // the household line it funded (the one whose categories cover its tag),
+  // then off the untagged part, then the rest in order. No ratios.
+  for (const [cat, n] of receivedByPersonCategory(withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), window).get(ledger) ?? []) {
+    if (cat === CONTRIBUTION_CATEGORY) continue;
+    let left = n;
+    const order = [...sentOut.filter((o) => coveringCategory(cat, o.categories) != null), ...sentOut.filter((o) => !o.categories.length), ...sentOut.filter((o) => o.categories.length && coveringCategory(cat, o.categories) == null)];
+    for (const o of order) {
+      const take = Math.min(left, o.amount);
+      o.amount -= take;
+      left -= take;
+      if (left <= 0.005) break;
+    }
+  }
   const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, undefined, undefined, undefined, sentOut);
   // What left their budget for the household (transfers into joint, household
   // bills paid from their accounts) isn't theirs to keep; pay that landed in

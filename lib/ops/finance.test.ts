@@ -1009,3 +1009,32 @@ describe("purge_finance_budget_trash", () => {
     expect(tables.homeFinanceBudget.map((b: any) => b.id)).toEqual(["a"]);
   });
 });
+
+describe("nothing gets split by ratio", () => {
+  it("refuses a second line that would share one amount, and items that don't add up to the charge", async () => {
+    const { ctx } = setup({
+      homePerson: people,
+      homeFinanceAccount: [joint],
+      homeFinanceTransaction: [{ id: "t", accountId: "joint", amount: -110, description: "TARGET", date: today, status: "POSTED" }],
+    });
+    const ok: any = await runOp(ctx, "save_finance_budget", { name: "Keep", kind: "SAVINGS", amount: 500, accountId: null });
+    expect(ok.error).toBeUndefined();
+    const keep2: any = await runOp(ctx, "save_finance_budget", { name: "Keep 2", kind: "SAVINGS", amount: 100, accountId: null });
+    expect(keep2.error).toMatch(/already the Keep line/);
+    const rest1: any = await runOp(ctx, "save_finance_budget", { name: "Everything else", kind: "EXPENSE", amount: 1000 });
+    expect(rest1.error).toBeUndefined();
+    const rest2: any = await runOp(ctx, "save_finance_budget", { name: "Other", kind: "EXPENSE", amount: 10 });
+    expect(rest2.error).toMatch(/everything-else/);
+    const pay1: any = await runOp(ctx, "save_finance_budget", { name: "G", kind: "INCOME", amount: 10000, personName: "Gennaro" });
+    expect(pay1.error).toBeUndefined();
+    const pay2: any = await runOp(ctx, "save_finance_budget", { name: "G again", kind: "INCOME", amount: 5000, personName: "Gennaro" });
+    expect(pay2.error).toMatch(/Count only/);
+    const rsu: any = await runOp(ctx, "save_finance_budget", { name: "G RSUs", kind: "INCOME", amount: 5000, personName: "Gennaro", categories: ["Income: RSUs"] });
+    expect(rsu.error).toBeUndefined();
+
+    const off: any = await runOp(ctx, "update_finance_transaction", { transactionId: "t", lineItems: [{ name: "a", amount: 50, category: "Groceries" }, { name: "b", amount: 50, category: "Home" }] });
+    expect(off.error).toMatch(/add up to \$100.00 but the charge is \$110.00/);
+    const even: any = await runOp(ctx, "update_finance_transaction", { transactionId: "t", lineItems: [{ name: "a", amount: 50, category: "Groceries" }, { name: "b", amount: 50, category: "Home" }, { name: "tax", amount: 10, category: "Home" }] });
+    expect(even.error).toBeUndefined();
+  });
+});

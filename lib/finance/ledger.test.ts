@@ -496,3 +496,17 @@ describe("a linked transfer also tagged Contribution + person by hand", () => {
     expect(ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, nov, "2026-11-30").incomeViews[0].spent).toBe(5600);
   });
 });
+
+describe("splits without ratios", () => {
+  it("leftover past every budget fills by what came in, in order", async () => {
+    const { splitContribution } = await import("./budget");
+    // $25K sent: monthly $10K (salary $11,677), RSU $10K (vest $50K); the extra $5K: $1,677 more to monthly, then RSU.
+    expect(splitContribution(25000, [{ budgeted: 10000, cap: 11677, rank: 2 }, { budgeted: 10000, cap: 50000, rank: 3 }], false).amounts).toEqual([11677, 13323]);
+  });
+  it("an existing pair of lines that would share an amount shows as an issue", async () => {
+    const { validateBudgetHistory } = await import("./budget");
+    const a = line({ seriesId: "a", name: "Keep A", kind: "SAVINGS", amount: 1 });
+    const b = line({ seriesId: "b", name: "Keep B", kind: "SAVINGS", amount: 1 });
+    expect(validateBudgetHistory([a, b], "2026-11-15").map((i) => i.kind)).toContain("shared-slot");
+  });
+});

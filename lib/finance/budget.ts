@@ -81,6 +81,30 @@ export function rollUpCategories(byCategory: Map<string, number>, lineCategories
  * spent between them, with no monthly pacing, and kept out of the period's
  * totals. Without an end date a one-off line belongs to its start's period.
  */
+/**
+ * What a line measures when it names nothing specific: one person's
+ * (untagged) income, one savings account, what's left (Keep), or spending no
+ * other line covers. Two lines in force in the same budget with the same slot
+ * would have to share one amount, so they aren't allowed (`slotClash`).
+ * Null for lines that measure their own categories (and span lines).
+ */
+export function budgetSlot(line: BudgetLine): { key: string; what: string } | null {
+  if (isSpanLine(line)) return null;
+  const kind = budgetKind(line);
+  const ledger = line.ledger?.trim() || "household";
+  if (kind === "INCOME" && !bucketCategories(line).length) return { key: `${ledger}|income|${line.personId ?? ""}`, what: "income line without Count only categories for this person" };
+  if (kind === "SAVINGS") return line.accountId ? { key: `${ledger}|savings|${line.accountId}`, what: "savings line on this account" } : { key: `${ledger}|keep`, what: "Keep line" };
+  if (kind === "EXPENSE" && !bucketCategories(line).length) return { key: `${ledger}|rest`, what: "everything-else spending line" };
+  return null;
+}
+
+/** Another line in force on `onDate` that `line` would have to share its amount with, if any. */
+export function slotClash(line: BudgetLine, lines: BudgetLine[], onDate: string): BudgetLine | null {
+  const slot = budgetSlot(line);
+  if (!slot) return null;
+  return resolveBudgetLines(lines, onDate).find((l) => l.seriesId !== line.seriesId && budgetSlot(l)?.key === slot.key) ?? null;
+}
+
 export function isSpanLine(line: BudgetLine): boolean {
   return (line.period ?? "MONTHLY") === "ONCE" && budgetKind(line) === "EXPENSE" && !!line.effectiveFrom && !!line.effectiveTo;
 }
@@ -162,7 +186,7 @@ export function resolutionDate(window: DateRange, todayIso: string): string {
 // ── Validation ────────────────────────────────────────────────────────────────
 
 export type BudgetHistoryIssue = {
-  kind: "overlap" | "multiple-open" | "reversed-range" | "missing-from" | "shared-category" | "missing-account";
+  kind: "overlap" | "multiple-open" | "reversed-range" | "missing-from" | "shared-category" | "missing-account" | "shared-slot";
   seriesId: string;
   name: string;
   detail: string;
@@ -209,6 +233,16 @@ export function validateBudgetHistory(lines: BudgetLine[], onDate?: string): Bud
           issues.push({ seriesId: l.seriesId, name: l.name, kind: "shared-category", lineIds: [prev.id, l.id], detail: `"${cat}" is also in "${prev.name}", so its spending would count twice` });
         else owner.set(cat, l);
       }
+    }
+    // Two lines that would have to share one amount (budgetSlot).
+    const bySlot = new Map<string, BudgetLine>();
+    for (const l of resolveBudgetLines(lines, onDate)) {
+      const slot = budgetSlot(l);
+      if (!slot) continue;
+      const prev = bySlot.get(slot.key);
+      if (prev && prev.seriesId !== l.seriesId)
+        issues.push({ seriesId: l.seriesId, name: l.name, kind: "shared-slot", lineIds: [prev.id, l.id], detail: `"${l.name}" and "${prev.name}" are both the ${slot.what}, so they'd split one amount. Give one of them Count only categories (or another account), or end one.` });
+      else bySlot.set(slot.key, l);
     }
   }
   return issues;
@@ -516,12 +550,11 @@ export function receivedByPersonCategory(txs: TxLike[], window: DateRange): Map<
  * what came in under its categories that period (`cap`), in order: shortest
  * period first (`rank`; the regular monthly contribution is covered before a
  * quarterly RSU one), then the order given. What's left goes to the person's
- * untagged lines (`rest`), or when there are none, to the tagged lines with
- * income left to cover it (then by budget). With no RSU income that month,
- * the RSU line gets nothing.
+ * untagged lines (`rest`), or when there are none, to the tagged lines in
+ * the same order up to what came in under each, anything beyond to the first.
+ * With no RSU income that month, the RSU line gets nothing. No ratios.
  */
 export function splitContribution(pool: number, tagged: Array<{ budgeted: number; cap: number; rank?: number }>, hasUntagged: boolean): { amounts: number[]; rest: number } {
-  const sum = (xs: number[]) => xs.reduce((s, n) => s + n, 0);
   let left = Math.max(0, pool);
   const amounts = tagged.map(() => 0);
   const order = tagged.map((t, i) => i).sort((a, b) => (tagged[a].rank ?? 0) - (tagged[b].rank ?? 0) || a - b);
@@ -532,10 +565,14 @@ export function splitContribution(pool: number, tagged: Array<{ budgeted: number
   }
   let rest = left;
   if (!hasUntagged && rest > 0 && tagged.length) {
-    const room = tagged.map((t, i) => Math.max(0, t.cap - amounts[i]));
-    const weights = sum(room) > 0 ? room : tagged.map((t) => Math.max(0, t.budgeted));
-    const total = sum(weights);
-    weights.forEach((w, i) => (amounts[i] += total > 0 ? (rest * w) / total : rest / tagged.length));
+    // No untagged line to take it: past their budgets, up to what came in under
+    // each, in the same order; anything beyond goes to the first line.
+    for (const i of order) {
+      const take = Math.min(rest, Math.max(0, tagged[i].cap - amounts[i]));
+      amounts[i] += take;
+      rest -= take;
+    }
+    if (rest > 0) amounts[order[0]] += rest;
     rest = 0;
   }
   return { amounts, rest };

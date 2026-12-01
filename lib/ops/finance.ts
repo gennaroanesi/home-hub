@@ -15,6 +15,8 @@ import {
   resolveBudgetLines,
   budgetKind,
   budgetTxRange,
+  budgetSlot,
+  slotClash,
   type BudgetLine,
   type SeriesWrite,
 } from "../finance/budget";
@@ -656,7 +658,7 @@ export const updateFinanceTransaction = defineOp({
     spendGroupId: z.string().nullable().optional(),
     goalId: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
-    lineItems: z.array(LineItemSchema).nullable().optional().describe("The full itemization (replaces any existing); null or [] removes it."),
+    lineItems: z.array(LineItemSchema).nullable().optional().describe("The full itemization (replaces any existing); null or [] removes it. The items must add up to the charge: put tax, tip or a fee in an item of its own."),
     ledger: z
       .string()
       .nullable()
@@ -705,6 +707,11 @@ export const updateFinanceTransaction = defineOp({
       patch.ledgerSource = patch.ledger ? "MANUAL" : null;
     }
     if (input.lineItems !== undefined) {
+      // Items must add up to the charge (tax, tip, a fee: an item of their own), so nothing is spread by ratio.
+      const itemTotal = r2((input.lineItems ?? []).reduce((s, i) => s + i.amount, 0));
+      const charge = r2(Math.abs(tx.amount ?? 0));
+      if ((input.lineItems ?? []).length && Math.abs(itemTotal - charge) >= 0.01)
+        throw new OpError(`The items add up to $${itemTotal.toFixed(2)} but the charge is $${charge.toFixed(2)}. Add the difference ($${Math.abs(charge - itemTotal).toFixed(2)}, e.g. tax or tip) as an item of its own, or fix an amount.`);
       const items = [];
       for (const i of input.lineItems ?? []) {
         const ledger = await ledgerRef(ctx, i.ledger ?? undefined);
@@ -944,6 +951,20 @@ export const saveFinanceBudget = defineOp({
     }
 
     const sameRange = base && base.effectiveFrom === effectiveFrom && (base.effectiveTo ?? null) === effectiveTo;
+    // No two lines may have to share one amount (budgetSlot): one untagged
+    // income line per person, one savings line per account, one Keep line,
+    // one everything-else line, per budget.
+    {
+      const probe = { id: "probe", seriesId: input.seriesId ?? "new", name, kind, personId: kind === "INCOME" ? contributor : null, accountId: kind === "SAVINGS" ? savingsAccount : null, categories, amount, period: input.period ?? base?.period ?? "MONTHLY", effectiveFrom, effectiveTo, ledger: ledger === HOUSEHOLD ? null : ledger } as BudgetLine;
+      const slot = budgetSlot(probe);
+      if (slot) {
+        const dates = [effectiveFrom, ...lines.map((l) => l.effectiveFrom ?? "").filter((d) => d > effectiveFrom && (effectiveTo == null || d <= effectiveTo))];
+        for (const d of [...new Set(dates)]) {
+          const clash = slotClash(probe, lines, d);
+          if (clash) throw new OpError(`"${clash.name}" is already the ${slot.what} in this budget on ${d}; two would have to split one amount. Give this one Count only categories (income), another account (savings), or end "${clash.name}" first.`);
+        }
+      }
+    }
     const next = {
       seriesId: input.seriesId ?? crypto.randomUUID(),
       name,

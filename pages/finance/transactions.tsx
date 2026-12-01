@@ -36,7 +36,7 @@ import { SpendGroupPicker } from "@/components/finance/spend-group-picker";
 import { callOp } from "@/lib/ops-client";
 import { NO_SPEND_GROUP, TX_SORT_LABELS, filterTransactions, sortTransactions, type TxSort } from "@/lib/finance/tx-filter";
 import { categoryParts, effectiveCategory, parseLineItems, suggestPattern, UNCATEGORIZED } from "@/lib/finance/categories";
-import { addDays, fmtDate, monthRange, normalizeAmountSign, shiftMonth, todayIso, type DateRange } from "@/lib/finance/dates";
+import { addDays, fmtCurrency, fmtDate, monthRange, normalizeAmountSign, shiftMonth, todayIso, type DateRange } from "@/lib/finance/dates";
 import { listTransactions, scheduleTransactions } from "@/lib/finance/data";
 import { normalizeCategoryName, rememberCategories } from "@/lib/finance/category-list";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, ledgerLabel, ledgerParts, ledgerPeople } from "@/lib/finance/ledger";
@@ -738,6 +738,10 @@ function EditModal({
     if (rows.some((i) => !(Number(i.amount) > 0) || !i.category.trim())) {
       return addToast({ title: "Each item needs an amount and a category", color: "warning" });
     }
+    const itemTotal = rows.reduce((s, i) => s + Number(i.amount), 0);
+    if (rows.length && Math.abs(itemTotal - Math.abs(tx.amount ?? 0)) >= 0.01) {
+      return addToast({ title: "The items don't add up to the charge", description: `Add the ${fmtCurrency(Math.abs(Math.abs(tx.amount ?? 0) - itemTotal))} difference (tax, tip…) as an item, or fix an amount.`, color: "warning" });
+    }
     const next = rows.map((i) => ({ name: i.name.trim() || null, amount: Number(i.amount), category: i.category.trim(), ...(i.ledger ? { ledger: i.ledger } : {}) }));
     const before = (stored ?? []).map((i) => ({ name: i.name ?? null, amount: i.amount, category: i.category, ...(i.ledger ? { ledger: i.ledger } : {}) }));
     if (JSON.stringify(next) !== JSON.stringify(before)) input.lineItems = next.length ? next : null;
@@ -902,7 +906,7 @@ function ItemsEditor({
         </Button>
         <span className={`text-xs ${Math.abs(sum - charge) < 0.01 ? "text-default-500" : "text-warning-600"}`}>
           Items <Money value={sum} /> of <Money value={charge} />
-          {Math.abs(sum - charge) >= 0.01 && " · scaled to the charge"}
+          {Math.abs(sum - charge) >= 0.01 && <> · {sum < charge ? "add" : "remove"} <Money value={Math.abs(charge - sum)} /> (tax, tip…) to save</>}
         </span>
       </div>
     </div>

@@ -564,14 +564,11 @@ names a stored URL sees.
 - `goalId` has no index; the Goals page loads all transactions to total
   tagged ones. Fine for one account, add an index if it gets slow.
 
-## Proportional splits
+## No proportional splits
 
-Where the budget shares an amount by ratio today (change any of them only with the user's say-so):
+The budget never shares an amount by ratio; the setups that would need one are refused (change this only with the user's say-so):
 
-- Several untagged income lines for the same person share what that person brought in, by planned amount (`shareOf` in `householdBudget`).
-- Several savings lines on the same account share what landed there, by planned amount.
-- Several "everything else" spending lines in one budget share the uncovered spending, by planned amount.
-- Several Keep lines share what's left, by planned amount (`applyKeepLines`).
-- An itemized charge whose items don't add up to the total (tax, tip) spreads the difference over the items by size (`ledgerParts`).
-- A personal budget: when a person's household contribution includes pay deposited straight into joint, what came off their own income lines is scaled down by that share (`ledgerBudget`, `sentOut`).
-- Household contribution lines by source: when there's money left after every tagged line is full and the person has no untagged line, it goes to the tagged lines by income still uncovered (`splitContribution`).
+- One line per "slot" in a budget at a time (`budgetSlot` / `slotClash`, lib/finance/budget.ts): one untagged income line per person (more need Count only categories), one savings line per account, one Keep line, one everything-else spending line. `save_finance_budget` refuses a second; existing pairs show as a `shared-slot` issue on the budget page. (The sharing code, `shareOf`, stays only so old data still shows something until it's fixed.)
+- An itemization must add up to the charge (tax, tip, a fee: an item of its own); `update_finance_transaction` and both editors refuse otherwise. Old itemizations that don't add up are still spread by item size until they're edited.
+- Household contribution lines by source fill in a fixed order (shortest period first), past their budgets only up to what came in under each, anything beyond to the first line (`splitContribution`).
+- A personal budget: pay deposited straight into joint comes off the household line its tag funded, then the untagged part, then the rest in order (`ledgerBudget`, `sentOut`).
