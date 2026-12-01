@@ -153,8 +153,8 @@ export default function FinanceBudget() {
               // Funds the household: what came in, less what went to the household, is theirs.
               <Stat
                 label="After the household"
-                value={b.received - b.toHousehold.sent}
-                sub={`${fmtCurrency(b.received, { cents: false })} in − ${fmtCurrency(b.toHousehold.sent, { cents: false })} to the household`}
+                value={b.planned}
+                sub={`received ${fmtCurrency(b.received)} after ${fmtCurrency(b.toHousehold.sent, { cents: false })} to the household`}
               />
             ) : (
               <Stat label={b.ledger === "household" ? "Planned in" : "Planned income"} value={b.planned} sub={`received ${fmtCurrency(b.received)}`} />

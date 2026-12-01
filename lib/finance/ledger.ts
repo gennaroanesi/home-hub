@@ -20,7 +20,7 @@
 //   household's contribution lines are money moving between ledgers, so
 //   they're left out of it.
 
-import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
+import { CONTRIBUTION_CATEGORY, categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
 import { applyKeepLines, bucketCategories, budgetKind, filterBudgetView, householdBudget, receivedByPerson, receivedByPersonCategory, type BudgetLine, type HouseholdBudgetView } from "./budget";
 import { monthRange, monthsIn, type DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
@@ -243,13 +243,14 @@ export type LedgerBudgetView = HouseholdBudgetView & {
  * lines (filterBudgetView) and, on a personal view, what's planned for the
  * household, which comes from the household's contribution lines and must
  * leave out the same cadences (a quarterly RSU contribution line hidden from
- * the household view isn't planned here either).
+ * the household view isn't planned here either). Personal income lines are
+ * already net of the household, so nothing more comes off what's left.
  */
 export function filterLedgerView<V extends HouseholdBudgetView & { toHousehold?: LedgerBudgetView["toHousehold"] }>(view: V, periods: ReadonlySet<string>): V {
   const filtered = { ...view, ...filterBudgetView(view, periods) };
   if (!view.toHousehold) return filtered;
   const planned = Object.entries(view.toHousehold.byPeriod).reduce((s, [p, n]) => s + (periods.has(p) ? n : 0), 0);
-  return { ...filtered, toHousehold: { ...view.toHousehold, planned }, unallocated: filtered.unallocated - planned };
+  return { ...filtered, toHousehold: { ...view.toHousehold, planned } };
 }
 
 /**
@@ -284,8 +285,14 @@ function contributionSplitByMonth(
 
 /**
  * One ledger's budget. `txs` are every cash-flow transaction (all accounts);
- * the ledger's slice is taken here. Personal views take what the person
- * planned to put into the household out of what's left to allocate.
+ * the ledger's slice is taken here.
+ *
+ * A personal budget is what's the person's after the household: its income
+ * lines are planned and measured net of what they sent to the household
+ * (`sentOut`): a line naming income categories ("Income: RSUs") loses what
+ * the household's lines funded by those categories took, the others share
+ * what's left. Plan $1,000 for yourself; it's measured as income minus what
+ * went to the household.
  */
 export function ledgerBudget(
   ledger: string,
@@ -302,19 +309,31 @@ export function ledgerBudget(
   // Each person's income by category, wherever it landed: the household's contribution lines by source use it.
   const fundedBy = receivedByPersonCategory(withAccountContributor(txs, accounts), window);
   const fundedSplit = contributionSplitByMonth(lines, txs, accounts, window, todayIso);
-  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined, ledger === HOUSEHOLD ? fundedBy : undefined, ledger === HOUSEHOLD ? fundedSplit : undefined);
-  if (ledger === HOUSEHOLD) return { ...view, ledger, paidDirectly: inKind, toHousehold: null };
+  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKind, fundedBy, fundedSplit);
+  if (ledger === HOUSEHOLD) return { ...household, ledger, paidDirectly: inKind, toHousehold: null };
 
-  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), [], window, todayIso, inKind, fundedBy, fundedSplit);
   const mine = household.incomeViews.filter((v) => v.line.personId === ledger);
   const planned = mine.reduce((s, v) => s + v.budgeted, 0);
   const byPeriod: Record<string, number> = {};
   for (const v of mine) byPeriod[v.line.period ?? "MONTHLY"] = (byPeriod[v.line.period ?? "MONTHLY"] ?? 0) + v.budgeted;
   const sent = household.receivedByPersonId.get(ledger) ?? 0;
+  // What left for the household, by what funded it; anything no line took is untagged.
+  // Only what left their budget comes off it (transfers into joint, bills paid
+  // from their accounts); pay deposited straight into joint never was in it.
+  let directPay = 0;
+  for (const [cat, n] of receivedByPersonCategory(withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), window).get(ledger) ?? []) {
+    if (cat !== CONTRIBUTION_CATEGORY) directPay += n;
+  }
+  const leftMine = Math.max(0, sent - directPay);
+  const scale = sent > 0 ? Math.min(1, leftMine / sent) : 0;
+  const sentOut = mine.map((v) => ({ categories: bucketCategories(v.line), amount: v.spent * scale }));
+  const unlined = leftMine - sentOut.reduce((s, o) => s + o.amount, 0);
+  if (unlined > 0.005) sentOut.push({ categories: [], amount: unlined });
+  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, undefined, undefined, undefined, sentOut);
   // What left their budget for the household (transfers into joint, household
   // bills paid from their accounts) isn't theirs to keep; pay that landed in
   // the joint account directly never was in their budget, so it doesn't come off.
-  return { ...applyKeepLines(view, todayIso, inKind.get(ledger) ?? 0), ledger, paidDirectly: new Map(), toHousehold: { planned, sent, byPeriod }, unallocated: view.unallocated - planned };
+  return { ...applyKeepLines(view, todayIso, inKind.get(ledger) ?? 0), ledger, paidDirectly: new Map(), toHousehold: { planned, sent, byPeriod } };
 }
 
 /**
@@ -333,7 +352,8 @@ export function allLedgersBudget(
 ): LedgerBudgetView {
   const views = [HOUSEHOLD, ...ledgers.filter((l) => l !== HOUSEHOLD)].map((l) => ledgerBudget(l, lines, txs, rules, accounts, window, todayIso));
   const tag = <V extends { line: BudgetLine }>(vs: V[], ledger: string) => vs.map((v) => ({ ...v, line: { ...v.line, ledger } }));
-  const incomeViews = views.filter((v) => v.ledger !== HOUSEHOLD).flatMap((v) => tag(v.incomeViews, v.ledger));
+  // Personal income lines are net of what went to the household, so the household's contribution lines count too.
+  const incomeViews = views.flatMap((v) => tag(v.incomeViews, v.ledger));
   const savingsViews = views.flatMap((v) => tag(v.savingsViews, v.ledger));
   const expenseViews = views.flatMap((v) => tag(v.expenseViews, v.ledger)).sort((a, b) => b.budgeted - a.budgeted);
   const spanViews = views.flatMap((v) => tag(v.spanViews, v.ledger)).sort((a, b) => b.budgeted - a.budgeted);

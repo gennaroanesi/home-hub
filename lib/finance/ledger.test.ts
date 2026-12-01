@@ -127,19 +127,20 @@ describe("ledger budgets", () => {
 
   it("personal: their income, their spending, and what went to the household", () => {
     const v = ledgerBudget(C, lines, txs, [], accounts, window, TODAY);
-    expect(v.incomeViews.map((e) => [e.line.name, e.spent])).toEqual([["Cristine pay", 5000]]);
+    // Net of what she sent the household ($1,500 transfer + $120 paid directly).
+    expect(v.incomeViews.map((e) => [e.line.name, e.spent])).toEqual([["Cristine pay", 5000 - 1620]]);
     expect(v.expenseViews.map((e) => [e.line.name, e.spent])).toEqual([["Cristine fun", 90]]);
     expect(v.spentTotal).toBe(90); // the household groceries and the transfer aren't hers
     expect(v.toHousehold).toMatchObject({ planned: 2000, sent: 1620 });
-    expect(v.unallocated).toBe(5000 - 300 - 2000);
+    expect(v.unallocated).toBe(5000 - 300); // her pay line is planned net of the household already
 
     const g = ledgerBudget(G, lines, txs, [], accounts, window, TODAY);
     expect(g.expenseViews.map((e) => [e.line.name, e.spent])).toEqual([["Gennaro fun", 40]]);
   });
 
-  it("everything: each line in its own ledger, no household contribution lines", () => {
+  it("everything: each line in its own ledger; personal pay is net, so contributions count too", () => {
     const v = allLedgersBudget([G, C], lines, txs, [], accounts, window, TODAY);
-    expect(v.incomeViews.map((e) => e.line.name)).toEqual(["Cristine pay"]);
+    expect(v.incomeViews.map((e) => e.line.name)).toEqual(["Cristine → household", "Gennaro → household", "Cristine pay"]);
     expect(v.expenseViews.map((e) => [e.line.name, e.line.ledger, e.spent])).toEqual([
       ["Groceries", HOUSEHOLD, 420],
       ["Cristine fun", C, 90],
@@ -305,7 +306,7 @@ describe("where pay counts", () => {
       { id: "out", accountId: "gchk", toAccountId: "joint", type: "TRANSFER", date: "2026-11-15", amount: -10000, category: "Transfers", status: "POSTED" },
       { id: "in", accountId: "joint", toAccountId: "gchk", type: "TRANSFER", date: "2026-11-15", amount: 10000, category: "Transfers", status: "POSTED" },
     ]);
-    expect(spent(mine, "salary")).toBe(12000);
+    expect(spent(mine, "salary")).toBe(2000); // net of the $10K that went to joint
     expect(spent(mine, "keep")).toBe(2000);
     expect(spent(home, "contrib")).toBe(10000);
   });
@@ -334,7 +335,7 @@ describe("filterLedgerView", () => {
     };
     const v = filterLedgerView(base, new Set(["MONTHLY", "ONCE"]));
     expect(v.toHousehold).toEqual({ planned: 10000, sent: 100, byPeriod: { MONTHLY: 10000, QUARTERLY: 16667 } });
-    expect(v.unallocated).toBe(-10500);
+    expect(v.unallocated).toBe(-500); // the household plan doesn't come off personal (net) lines
     expect(filterLedgerView(base, new Set(["MONTHLY", "QUARTERLY"])).toHousehold!.planned).toBe(26667);
   });
 });
@@ -419,5 +420,37 @@ describe("splitContribution", () => {
     expect(splitContribution(10000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 0 }], false)).toEqual({ amounts: [10000, 0], rest: 0 });
     expect(splitContribution(5000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 10000 }], false).amounts).toEqual([2500, 2500]);
     expect(splitContribution(15000, [{ budgeted: 10000, cap: 11677 }], true)).toEqual({ amounts: [10000], rest: 5000 });
+  });
+});
+
+describe("a personal budget is what's left after the household", () => {
+  const accounts = [
+    { id: "joint", ownerPersonIds: [] },
+    { id: "gchk", ownerPersonIds: [G] },
+    { id: "schwab", ownerPersonIds: [G] },
+  ];
+  const lines = [
+    line({ seriesId: "h-monthly", name: "Gennaro's monthly", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] }),
+    line({ seriesId: "h-rsu", name: "Gennaro's RSUs", kind: "INCOME", personId: G, amount: 10000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
+    line({ seriesId: "p-salary", name: "Salary for personal use", kind: "INCOME", personId: G, ledger: G, amount: 1000, categories: ["Income: Salary"] }),
+    line({ seriesId: "p-rsu", name: "RSUs", kind: "INCOME", personId: G, ledger: G, amount: 25000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
+    line({ seriesId: "flying", name: "Flying", categories: ["Flying"], amount: 900, ledger: G }),
+  ];
+  const feb = { fromIso: "2027-02-01", toIso: "2027-02-28", label: "Feb" };
+  const txs = [
+    tx({ date: "2027-02-15", accountId: "gchk", amount: 11677, category: "Income: Salary" }),
+    tx({ date: "2027-02-18", accountId: "schwab", amount: 50000, category: "Income: RSUs" }),
+    tx({ date: "2027-02-19", accountId: "joint", amount: 17500, category: "Contribution", personId: G }),
+    tx({ date: "2027-02-20", accountId: "gchk", amount: -2500, category: "Mortgage", ledger: HOUSEHOLD }),
+    tx({ date: "2027-02-21", accountId: "gchk", amount: -300, category: "Flying" }),
+  ];
+
+  it("each personal income line is its income minus what the household line it funds took", () => {
+    const home = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, feb, "2027-02-28");
+    expect(Object.fromEntries(home.incomeViews.map((v) => [v.line.seriesId, v.spent]))).toEqual({ "h-monthly": 10000, "h-rsu": 10000 });
+    const mine = ledgerBudget(G, lines, txs, [], accounts, feb, "2027-02-28");
+    expect(Object.fromEntries(mine.incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]))).toEqual({ "p-salary": 1677, "p-rsu": 40000 });
+    expect(mine.toHousehold).toMatchObject({ sent: 20000 });
+    expect(mine.expenseViews.map((v) => [v.line.name, v.spent])).toEqual([["Flying", 300]]);
   });
 });

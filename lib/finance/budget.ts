@@ -771,6 +771,12 @@ export function householdBudget(
   fundedBy?: Map<string, Map<string, number>>,
   /** Already-split amounts per contribution line (seriesId), e.g. summed month by month over a quarter (ledger.ts). */
   fundedSplit?: Map<string, number>,
+  /**
+   * A personal view: what the person sent to the household, by what funded
+   * it (the household line's income categories; [] = untagged). Income lines
+   * are measured net of it (ledger.ts ledgerBudget).
+   */
+  sentOut?: Array<{ categories: string[]; amount: number }>,
 ): HouseholdBudgetView {
   const inForce = linesForWindow(
     lines.filter((l) => !isSpanLine(l)),
@@ -800,6 +806,11 @@ export function householdBudget(
   const catIncomeOf = (l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (incomeByCat.get(c) ?? 0), 0);
   const takenByPerson = new Map<string, number>();
   for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
+  // Personal view: what went to the household comes off the income lines it was funded by.
+  const out = sentOut ?? [];
+  const overlaps = (a: string[], b: string[]) => a.length > 0 && b.length > 0 && (a.some((c) => coveringCategory(c, b) != null) || b.some((c) => coveringCategory(c, a) != null));
+  const outFor = (l: BudgetLine) => out.filter((o) => overlaps(o.categories, bucketCategories(l))).reduce((s, o) => s + o.amount, 0);
+  const unmatchedOut = out.filter((o) => !incomeCatLines.some((l) => overlaps(o.categories, bucketCategories(l)))).reduce((s, o) => s + o.amount, 0);
   // Household contribution lines by source (fundedBy): a share of what each person sent.
   const fundedShare = new Map<string, number>();
   const fundedRest = new Map<string, number>();
@@ -825,9 +836,12 @@ export function householdBudget(
     const kind = budgetKind(l);
     if (kind === "INCOME") {
       const pid = l.personId ?? "";
-      if (bucketCategories(l).length) return computeLineView(l, window, spentByCat, committed, new Map([[pid, fundedBy ? fundedShare.get(l.id) ?? 0 : catIncomeOf(l)]]), todayIso, saved);
+      if (bucketCategories(l).length) {
+        const got = fundedBy ? fundedShare.get(l.id) ?? 0 : catIncomeOf(l) - outFor(l);
+        return computeLineView(l, window, spentByCat, committed, new Map([[pid, Math.max(0, got)]]), todayIso, saved);
+      }
       const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
-      const pool = fundedBy ? (fundedRest.get(pid) ?? received.get(pid) ?? 0) : Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0));
+      const pool = fundedBy ? (fundedRest.get(pid) ?? received.get(pid) ?? 0) : Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0) - unmatchedOut);
       const mine = new Map([[pid, shareOf(l, peers, pool)]]);
       return computeLineView(l, window, spentByCat, committed, mine, todayIso, saved);
     }

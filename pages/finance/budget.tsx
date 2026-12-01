@@ -240,19 +240,17 @@ export default function BudgetPage() {
           {/* Headline */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {view.toHousehold && (view.toHousehold.planned > 0 || view.toHousehold.sent > 0) ? (
-              // A personal budget that funds the household: what came in, less
-              // what went to the household, is what's theirs (no plan needed).
+              // A personal budget that funds the household: its income lines are
+              // planned and measured after the household (ledger.ts ledgerBudget).
               <Stat
                 label={`${whose}'s, after the household`}
-                value={view.received - view.toHousehold.sent}
+                value={view.planned}
                 sub={
                   <>
-                    income <Money value={view.received} /> − to the household <Money value={view.toHousehold.sent} />
-                    {view.planned > 0 && (
-                      <span className="block text-default-400">
-                        planned <Money value={view.planned - view.toHousehold.planned} cents={false} /> ({fmtCurrency(view.planned, { cents: false })} − {fmtCurrency(view.toHousehold.planned, { cents: false })})
-                      </span>
-                    )}
+                    <IncomeGap planned={view.planned} received={view.received} inProgress={range.toIso >= today} />
+                    <span className="block text-default-400">
+                      after <Money value={view.toHousehold.sent} /> went to the household
+                    </span>
                   </>
                 }
               />
@@ -274,7 +272,6 @@ export default function BudgetPage() {
                     <>{fmtCurrency(view.unallocated)} not allocated</>
                   )}
                   {view.savingsPlanned > 0 && <> after {fmtCurrency(view.savingsPlanned, { cents: false })} to savings</>}
-                  {view.toHousehold && view.toHousehold.planned > 0 && <> and {fmtCurrency(view.toHousehold.planned, { cents: false })} to the household</>}
                 </>
               }
             />
