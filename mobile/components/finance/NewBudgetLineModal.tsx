@@ -62,7 +62,8 @@ export function NewBudgetLineModal({
 
   const span = how === "SPAN";
   const n = Number(amount);
-  const canSave = cats.length > 0 && (cats.length === 1 || !!name.trim()) && n > 0 && !!start && (!span || (!!end && end >= start));
+  // No categories = "everything else" (needs a name): what no other line covers.
+  const canSave = (cats.length === 1 || !!name.trim()) && n > 0 && !!start && (!span || (!!end && end >= start));
 
   function pickHow(h: How) {
     setHow(h);
@@ -92,7 +93,7 @@ export function NewBudgetLineModal({
   return (
     <FormSheet visible={visible} title="New spending line" onClose={onClose} onSave={save} busy={busy} canSave={canSave}>
       <Text style={fs.muted}>In the {ledger === "all" ? "household" : ledgerName === "Household" ? "household" : `${ledgerName}'s`} budget.</Text>
-      <Field label="Categories" hint='A sub-category is "Parent: Child" (Baby: Furniture); a line on the parent covers them all.'>
+      <Field label="Categories" hint='A sub-category is "Parent: Child" (Baby: Furniture); a line on the parent covers them all. None = everything no other line covers (an allowance).'>
         <View style={fs.chipRow}>
           {cats.map((c) => (
             <Chip key={c} label={`${c} ✕`} on onPress={() => setCats(cats.filter((x) => x !== c))} />

@@ -181,7 +181,11 @@ export function BudgetLineModal({
                 label="Categories"
                 value={d.categories}
                 onChange={(categories) => set({ categories })}
-                description={`A category can be in only one spending line at a time in ${personal ? `${whose}'s` : "the household"} budget.`}
+                description={
+                  d.categories.length
+                    ? `A category can be in only one spending line at a time in ${personal ? `${whose}'s` : "the household"} budget.`
+                    : `None: everything else. This line takes all of ${personal ? `${whose}'s` : "the household's"} spending no other line covers (e.g. a personal allowance).`
+                }
                 options={catOptions.map((c) => ({ key: c, label: c }))}
               />
               <div className="flex gap-2 items-end">

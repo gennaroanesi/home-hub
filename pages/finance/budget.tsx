@@ -27,6 +27,8 @@ import { callOp } from "@/lib/ops-client";
 import {
   BUDGET_PERIOD_LABELS,
   bucketCategories,
+  isCatchAllLine,
+  uncoveredTransactions,
   budgetTransactions,
   budgetTxRange,
   spanRange,
@@ -176,6 +178,10 @@ export default function BudgetPage() {
     }
   }
   const txList = (rows: any[], allHref?: string) => <BudgetTxList txs={rows} categories={refs.categories} rules={refs.rules} saving={savingCat} onRecategorize={recategorize} allHref={allHref} />;
+  // What the other spending lines in a ledger cover (all of them, whatever the
+  // cadence filter shows): an "everything else" line lists the rest.
+  const coveredIn = (lineLedger: string | null | undefined) =>
+    [...fullView.expenseViews, ...fullView.spanViews].filter((v) => (v.line.ledger?.trim() || HOUSEHOLD) === (lineLedger?.trim() || HOUSEHOLD)).flatMap((v) => bucketCategories(v.line));
   const txHref = (cats: string[], r: { fromIso: string; toIso: string }) => `/finance/transactions?category=${cats.map(encodeURIComponent).join(",")}&from=${r.fromIso}&to=${r.toIso > today ? today : r.toIso}`;
 
   function addToLine(category: string) {
@@ -233,18 +239,20 @@ export default function BudgetPage() {
 
           {/* Headline */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {view.toHousehold && view.toHousehold.planned > 0 ? (
-              // A personal budget that funds the household: the income lines
-              // are the whole paycheck; what's theirs is what's left after it.
+            {view.toHousehold && (view.toHousehold.planned > 0 || view.toHousehold.sent > 0) ? (
+              // A personal budget that funds the household: what came in, less
+              // what went to the household, is what's theirs (no plan needed).
               <Stat
                 label={`${whose}'s, after the household`}
-                value={view.planned - view.toHousehold.planned}
+                value={view.received - view.toHousehold.sent}
                 sub={
                   <>
-                    <IncomeGap planned={view.planned - view.toHousehold.planned} received={view.received - view.toHousehold.sent} inProgress={range.toIso >= today} />
-                    <span className="block text-default-400">
-                      income <Money value={view.received} /> − sent to the household <Money value={view.toHousehold.sent} />
-                    </span>
+                    income <Money value={view.received} /> − to the household <Money value={view.toHousehold.sent} />
+                    {view.planned > 0 && (
+                      <span className="block text-default-400">
+                        planned <Money value={view.planned - view.toHousehold.planned} cents={false} /> ({fmtCurrency(view.planned, { cents: false })} − {fmtCurrency(view.toHousehold.planned, { cents: false })})
+                      </span>
+                    )}
                   </>
                 }
               />
@@ -410,7 +418,13 @@ export default function BudgetPage() {
                       share={view.allocated > 0 ? v.budgeted / view.allocated : null}
                       open={expanded === v.line.seriesId}
                       onToggle={() => setExpanded(expanded === v.line.seriesId ? null : v.line.seriesId)}
-                      list={expanded === v.line.seriesId ? txList(budgetTransactions(txsOf(v.line.ledger), range, bucketCategories(v.line)), txHref(bucketCategories(v.line), range)) : null}
+                      list={
+                        expanded !== v.line.seriesId
+                          ? null
+                          : isCatchAllLine(v.line)
+                            ? txList(uncoveredTransactions(txsOf(v.line.ledger), range, coveredIn(v.line.ledger)))
+                            : txList(budgetTransactions(txsOf(v.line.ledger), range, bucketCategories(v.line)), txHref(bucketCategories(v.line), range))
+                      }
                       owner={ledger === ALL_LEDGERS ? ledgerLabel(v.line.ledger, refs.people) : undefined}
                       elsewhere={
                         ledger === ALL_LEDGERS
@@ -772,7 +786,11 @@ function ExpenseRow({
         )}
       </span>
       {owner && <span className="block text-xs text-secondary-600">{owner}</span>}
-      {(cats.length > 1 || cats[0] !== v.line.name) && <span className="block text-xs text-default-400 truncate">{cats.join(", ")}</span>}
+      {!cats.length ? (
+        <span className="block text-xs text-default-400 truncate">Everything no other line covers</span>
+      ) : (
+        (cats.length > 1 || cats[0] !== v.line.name) && <span className="block text-xs text-default-400 truncate">{cats.join(", ")}</span>
+      )}
     </button>
   );
   return (

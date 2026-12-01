@@ -338,3 +338,39 @@ describe("filterLedgerView", () => {
     expect(filterLedgerView(base, new Set(["MONTHLY", "QUARTERLY"])).toHousehold!.planned).toBe(26667);
   });
 });
+
+describe("Gennaro's month: $10K to the household, an allowance for himself", () => {
+  // Salary $11,677 lands in his account; $8K moves to joint; $2.5K of bills he
+  // pays himself but marks Household; $900 of his own spending.
+  const lines = [
+    line({ name: "Gennaro", kind: "INCOME", personId: G, amount: 10000 }),
+    line({ name: "Mortgage", categories: ["Mortgage"], amount: 3600 }),
+    line({ name: "Gennaro's", amount: 1000, ledger: G }), // no categories: everything else
+    line({ name: "Flying", categories: ["Flying"], amount: 300, ledger: G }),
+  ];
+  const txs = [
+    tx({ accountId: "gCard", amount: 11677, category: "Income: Salary" }),
+    tx({ accountId: "gCard", amount: -8000, category: TRANSFER_CATEGORY }),
+    tx({ accountId: "joint", amount: 8000, category: "Contribution", personId: G }),
+    tx({ accountId: "gCard", amount: -2500, category: "Mortgage", ledger: HOUSEHOLD }),
+    tx({ accountId: "gCard", amount: -600, category: "Apparel" }),
+    tx({ accountId: "gCard", amount: -300, category: "Dining" }),
+    tx({ accountId: "gCard", amount: -120, category: "Flying" }),
+  ];
+
+  it("the household counts $10.5K from him (transfer + paid directly)", () => {
+    const v = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, window, TODAY);
+    expect(v.incomeViews.map((e) => [e.line.name, e.spent])).toEqual([["Gennaro", 10500]]);
+    expect(v.expenseViews.map((e) => [e.line.name, e.spent])).toEqual([["Mortgage", 2500]]);
+  });
+
+  it("his everything-else line takes the $900 no other line covers; Flying keeps its own", () => {
+    const v = ledgerBudget(G, lines, txs, [], accounts, window, TODAY);
+    expect(Object.fromEntries(v.expenseViews.map((e) => [e.line.name, e.spent]))).toEqual({ "Gennaro's": 900, Flying: 120 });
+    expect(v.unassigned).toEqual([]);
+    expect(v.received).toBe(11677);
+    expect(v.toHousehold).toMatchObject({ planned: 10000, sent: 10500 });
+    // What the "after the household" card shows: $11,677 − $10,500.
+    expect(v.received - v.toHousehold!.sent).toBe(1177);
+  });
+});

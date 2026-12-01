@@ -149,12 +149,12 @@ export default function FinanceBudget() {
           )}
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-            {b.toHousehold && b.toHousehold.planned > 0 ? (
-              // Funds the household: the income lines are the whole paycheck; theirs is what's left after it.
+            {b.toHousehold && (b.toHousehold.planned > 0 || b.toHousehold.sent > 0) ? (
+              // Funds the household: what came in, less what went to the household, is theirs.
               <Stat
                 label="After the household"
-                value={b.planned - b.toHousehold.planned}
-                sub={`received ${fmtCurrency(b.received - b.toHousehold.sent)} (${fmtCurrency(b.received, { cents: false })} − ${fmtCurrency(b.toHousehold.sent, { cents: false })} sent)`}
+                value={b.received - b.toHousehold.sent}
+                sub={`${fmtCurrency(b.received, { cents: false })} in − ${fmtCurrency(b.toHousehold.sent, { cents: false })} to the household`}
               />
             ) : (
               <Stat label={b.ledger === "household" ? "Planned in" : "Planned income"} value={b.planned} sub={`received ${fmtCurrency(b.received)}`} />
@@ -212,7 +212,7 @@ export default function FinanceBudget() {
             ) : (
               b.lines.map((l, i) => {
                 const leftPct = l.budgeted > 0 ? Math.round((Math.abs(l.remaining) / l.budgeted) * 100) : null;
-                const showCats = l.categories.length > 1 || l.categories[0] !== l.name;
+                const showCats = l.categories.length !== 1 || l.categories[0] !== l.name;
                 return (
                   <View key={l.id} style={[{ gap: 4, paddingTop: i ? 10 : 0 }, i > 0 && { borderTopWidth: 1, borderTopColor: "#f0f0f0" }]}>
                     <View style={fs.rowBetween}>
@@ -225,7 +225,7 @@ export default function FinanceBudget() {
                         {b.ledger === "all" && <Text style={[fs.muted, { color: ACCENT }]}>{b.ledgers.find((x) => x.key === l.ledger)?.name ?? "Household"}</Text>}
                         {showCats && (
                           <Text style={fs.muted} numberOfLines={1}>
-                            {l.categories.join(", ")}
+                            {l.categories.length ? l.categories.join(", ") : "Everything no other line covers"}
                           </Text>
                         )}
                       </Pressable>

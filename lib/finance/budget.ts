@@ -437,6 +437,22 @@ export function spendByCategory(txs: TxLike[], window: DateRange): Map<string, n
  * spendByCategory; an itemized charge is listed under each line one of its
  * items counts toward.
  */
+/**
+ * A spending line with no categories: "everything else", the budget's
+ * spending no other line covers (what would otherwise sit under Not
+ * budgeted). E.g. a personal allowance of $1,000 for whatever it goes on.
+ */
+export function isCatchAllLine(line: BudgetLine): boolean {
+  return budgetKind(line) === "EXPENSE" && bucketCategories(line).length === 0;
+}
+
+/** A catch-all line's transactions: spending with a part no line in `covered` takes. */
+export function uncoveredTransactions<T extends TxLike>(txs: T[], window: DateRange, covered: string[]): T[] {
+  return txs
+    .filter((tx) => countsTowardBudget(tx, window) && spendParts(tx).some((p) => coveringCategory(p.category, covered) == null))
+    .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+}
+
 export function budgetTransactions<T extends TxLike>(txs: T[], window: DateRange, categories: string[]): T[] {
   return txs
     .filter((tx) => countsTowardBudget(tx, window) && spendParts(tx).some((p) => coveringCategory(p.category, categories) != null))
@@ -711,6 +727,7 @@ export function householdBudget(
   );
   const spans = spanLinesFor(lines, window);
   const lineCats = inForce.filter((l) => budgetKind(l) === "EXPENSE").flatMap(bucketCategories);
+  const coveredBySpans = spans.flatMap(bucketCategories);
   const spentByCat = rollUpCategories(spendByCategory(txs, window), lineCats);
   const committed = rollUpCategories(committedByCategory(rules, window), lineCats);
   const received = receivedByPerson(txs, window);
@@ -746,6 +763,14 @@ export function householdBudget(
       const mine = new Map([[l.accountId ?? "", shareOf(l, peers, saved.get(l.accountId ?? "") ?? 0)]]);
       return computeLineView(l, window, spentByCat, committed, received, todayIso, mine);
     }
+    if (isCatchAllLine(l)) {
+      // Everything no line covers, shared by plan when there are several.
+      const peers = inForce.filter((p) => isCatchAllLine(p));
+      const REST = "\u0000rest";
+      const rest = (m: Map<string, number>) => [...m.entries()].filter(([c]) => coveringCategory(c, coveredBySpans) == null && coveringCategory(c, lineCats) == null).reduce((s, [, n]) => s + n, 0);
+      const v = computeLineView({ ...l, categories: [REST] }, window, new Map([[REST, shareOf(l, peers, rest(spentByCat))]]), new Map([[REST, shareOf(l, peers, rest(committed))]]), received, todayIso, saved);
+      return { ...v, line: l };
+    }
     return computeLineView(l, window, spentByCat, committed, received, todayIso, saved);
   });
   const incomeViews = views.filter((v) => budgetKind(v.line) === "INCOME").sort((a, b) => a.line.name.localeCompare(b.line.name));
@@ -753,8 +778,10 @@ export function householdBudget(
   const expenseViews = views.filter((v) => budgetKind(v.line) === "EXPENSE").sort((a, b) => b.budgeted - a.budgeted);
   const spanViews = spans.map((l) => spanLineView(l, txs, rules, todayIso)).sort((a, b) => b.budgeted - a.budgeted);
   const covered = [...lineCats, ...spans.flatMap(bucketCategories)];
+  // An "everything else" line takes all of it.
+  const hasCatchAll = inForce.some(isCatchAllLine);
   const unassigned = [...spentByCat.entries()]
-    .filter(([c]) => coveringCategory(c, covered) == null)
+    .filter(([c]) => !hasCatchAll && coveringCategory(c, covered) == null)
     .map(([category, spent]) => ({ category, spent }))
     .sort((a, b) => b.spent - a.spent);
   const planned = incomeViews.reduce((s, v) => s + v.budgeted, 0);
