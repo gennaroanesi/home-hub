@@ -563,3 +563,15 @@ names a stored URL sees.
 - Loans (mortgage / car amortization) if the payoff view is wanted here.
 - `goalId` has no index; the Goals page loads all transactions to total
   tagged ones. Fine for one account, add an index if it gets slow.
+
+## Proportional splits
+
+Where the budget shares an amount by ratio today (change any of them only with the user's say-so):
+
+- Several untagged income lines for the same person share what that person brought in, by planned amount (`shareOf` in `householdBudget`).
+- Several savings lines on the same account share what landed there, by planned amount.
+- Several "everything else" spending lines in one budget share the uncovered spending, by planned amount.
+- Several Keep lines share what's left, by planned amount (`applyKeepLines`).
+- An itemized charge whose items don't add up to the total (tax, tip) spreads the difference over the items by size (`ledgerParts`).
+- A personal budget: when a person's household contribution includes pay deposited straight into joint, what came off their own income lines is scaled down by that share (`ledgerBudget`, `sentOut`).
+- Household contribution lines by source: when there's money left after every tagged line is full and the person has no untagged line, it goes to the tagged lines by income still uncovered (`splitContribution`).

@@ -13,6 +13,7 @@ Home management app for a two-person household.
 - Amplify App ID, region, and S3 bucket name come from local sandbox config / Amplify Hosting env vars (not committed).
 
 ## Key decisions
+- Never introduce a proportional split of money (sharing an amount across lines, people or categories by ratio) without asking the user first and explaining it plainly; prefer explicit rules (tags, an order, a fixed priority). Existing proportional splits are listed in docs/finance-handoff.md ("Proportional splits")
 - Auth uses Cognito `home-users` group for all home models
 - Agent Lambda invoked via AppSync custom mutation (not Lambda Function URL — blocked by account-level public access policy). AppSync gives up after 30s, so the web / phone chat passes `conversationId`: the mutation only starts the turn (the Lambda invokes itself async, `startWebTurn` / `runWebTurn`) and returns `pending`; the reply is saved as a `homeAgentMessage` row the chat polls for (`waitForAgentReply`, lib/agent-chat.ts)
 - Recurring tasks: on-completion creates next occurrence + daily EventBridge sweep as safety net. The open `homeTaskOccurrence` is the source of truth and `homeTask.dueDate` mirrors it; anything that changes a recurring task's date must go through `taskOccurrenceAction` RESCHEDULE (`rescheduleIfMoved` in lib/task-actions.ts)
