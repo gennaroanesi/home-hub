@@ -176,9 +176,29 @@ export function txsForLedger<T extends TxLike & { ledger?: string | null }>(txs:
  * in a spend group kept out of the budget; card payments and other transfers aren't spending.
  */
 export function inKindContributions(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange): Map<string, number> {
-  const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const out = new Map<string, number>();
-  const add = (k: string, n: number) => out.set(k, (out.get(k) ?? 0) + n);
+  for (const [person, p] of inKindParts(txs, accounts, window)) out.set(person, p.transfers + p.paidDirectly - p.fromJoint);
+  return out;
+}
+
+/** What a person's contribution is made of, per person (not counting Contribution rows: see householdContributions). */
+export type ContributionParts = {
+  /** Moved from their own accounts into household ones (paired transfers, net of any moved back). */
+  transfers: number;
+  /** Household spending paid from their own accounts (net of refunds). */
+  paidDirectly: number;
+  /** Their personal spending paid with household money (net of refunds): comes off. */
+  fromJoint: number;
+};
+
+/** inKindContributions, by part (the household budget shows them under each person's line). */
+export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange): Map<string, ContributionParts> {
+  const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
+  const out = new Map<string, ContributionParts>();
+  const at = (k: string) => {
+    if (!out.has(k)) out.set(k, { transfers: 0, paidDirectly: 0, fromJoint: 0 });
+    return out.get(k)!;
+  };
   for (const tx of txs) {
     if (tx.status === "PENDING" || tx.outOfBudget) continue;
     if ((tx.date ?? "") < window.fromIso || (tx.date ?? "") > window.toIso) continue;
@@ -186,7 +206,7 @@ export function inKindContributions(txs: (TxLike & { ledger?: string | null })[]
     // Transfers are counted on the household side only, so a pair counts once.
     if (tx.toAccountId && (tx.type === "TRANSFER" || effectiveCategory(tx) === TRANSFER_CATEGORY)) {
       const other = byId.get(tx.toAccountId) ?? HOUSEHOLD;
-      if (acct === HOUSEHOLD && other !== HOUSEHOLD) add(other, tx.amount ?? 0);
+      if (acct === HOUSEHOLD && other !== HOUSEHOLD) at(other).transfers += tx.amount ?? 0;
       continue;
     }
     const inflow = (tx.amount ?? 0) > 0;
@@ -202,8 +222,8 @@ export function inKindContributions(txs: (TxLike & { ledger?: string | null })[]
         .reduce((s, p) => s + p.amount, 0);
       if (counted <= 0) continue;
       const spend = inflow ? -counted : counted;
-      if (part.ledger === HOUSEHOLD && acct !== HOUSEHOLD) add(acct, spend);
-      else if (acct === HOUSEHOLD && part.ledger !== HOUSEHOLD) add(part.ledger, -spend);
+      if (part.ledger === HOUSEHOLD && acct !== HOUSEHOLD) at(acct).paidDirectly += spend;
+      else if (acct === HOUSEHOLD && part.ledger !== HOUSEHOLD) at(part.ledger).fromJoint += spend;
     }
   }
   return out;
@@ -230,6 +250,8 @@ export type LedgerBudgetView = HouseholdBudgetView & {
   ledger: string;
   /** Household view: per person, what they paid for the household directly (in-kind, already in `received`). */
   paidDirectly: Map<string, number>;
+  /** Household view: per person, what their contribution is made of (`received` = these + Contribution rows). */
+  contributionParts?: Map<string, ContributionParts & { other: number }>;
   /**
    * Personal view: what goes to the household: planned (the household's
    * contribution lines for this person) and sent (transfers in + paid
@@ -310,7 +332,15 @@ export function ledgerBudget(
   const fundedBy = receivedByPersonCategory(withAccountContributor(txs, accounts), window);
   const fundedSplit = contributionSplitByMonth(lines, txs, accounts, window, todayIso);
   const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKind, fundedBy, fundedSplit);
-  if (ledger === HOUSEHOLD) return { ...household, ledger, paidDirectly: inKind, toHousehold: null };
+  if (ledger === HOUSEHOLD) {
+    const contributionParts = new Map<string, ContributionParts & { other: number }>();
+    for (const [person, got] of household.receivedByPersonId) {
+      const p = inKindParts(txs, accounts, window).get(person) ?? { transfers: 0, paidDirectly: 0, fromJoint: 0 };
+      // Contribution / income rows into joint naming them (a Zelle, pay deposited there).
+      contributionParts.set(person, { ...p, other: got - (p.transfers + p.paidDirectly - p.fromJoint) });
+    }
+    return { ...household, ledger, paidDirectly: inKind, contributionParts, toHousehold: null };
+  }
 
   const mine = household.incomeViews.filter((v) => v.line.personId === ledger);
   const planned = mine.reduce((s, v) => s + v.budgeted, 0);

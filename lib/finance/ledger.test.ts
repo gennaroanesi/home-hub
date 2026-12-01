@@ -122,6 +122,11 @@ describe("ledger budgets", () => {
     const contrib = Object.fromEntries(v.incomeViews.map((e) => [e.line.personId, e.spent]));
     expect(contrib).toEqual({ [G]: 2000 - 40, [C]: 1500 + 120 });
     expect(Object.fromEntries(v.paidDirectly)).toEqual({ [C]: 120, [G]: -40 });
+    // What each contribution is made of, shown under their line.
+    expect(Object.fromEntries(v.contributionParts!)).toEqual({
+      [G]: { transfers: 0, paidDirectly: 0, fromJoint: 40, other: 2000 },
+      [C]: { transfers: 0, paidDirectly: 120, fromJoint: 0, other: 1500 },
+    });
     expect(v.spentTotal).toBe(420);
   });
 

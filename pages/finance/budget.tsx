@@ -303,8 +303,18 @@ export default function BudgetPage() {
               ) : (
                 view.incomeViews.map((v) => {
                   const measured = bucketCategories(v.line);
-                  // "Paid directly" is part of their general contribution, not a line that measures its own categories.
-                  const direct = ledger === HOUSEHOLD && !measured.length ? view.paidDirectly.get(v.line.personId ?? "") ?? 0 : 0;
+                  // What the person's contribution is made of (all their lines share it), on their first line.
+                  const parts = ledger === HOUSEHOLD && view.incomeViews.find((x) => x.line.personId === v.line.personId) === v ? view.contributionParts?.get(v.line.personId ?? "") : undefined;
+                  const partText = parts
+                    ? [
+                        Math.abs(parts.transfers) >= 0.01 ? `transfers ${fmtCurrency(parts.transfers)}` : null,
+                        Math.abs(parts.paidDirectly) >= 0.01 ? `paid directly ${fmtCurrency(parts.paidDirectly)}` : null,
+                        Math.abs(parts.other) >= 0.01 ? `deposits ${fmtCurrency(parts.other)}` : null,
+                        Math.abs(parts.fromJoint) >= 0.01 ? `less ${fmtCurrency(parts.fromJoint)} of theirs paid from joint` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "";
                   return (
                     <PlanRow
                       key={v.line.id}
@@ -313,9 +323,9 @@ export default function BudgetPage() {
                         <span className="flex flex-wrap items-center gap-2">
                           <PersonChip personId={v.line.personId} people={refs.people} />
                           {measured.length > 0 && <span className="text-xs text-default-500">counts {measured.join(", ")}</span>}
-                          {Math.abs(direct) >= 0.01 && (
-                            <span className="text-xs text-default-500" title="Household spending paid from their own accounts, minus their personal spending paid with household money">
-                              {direct > 0 ? "incl." : "less"} {fmtCurrency(Math.abs(direct))} {direct > 0 ? "paid directly" : "personal from joint"}
+                          {partText && (
+                            <span className="text-xs text-default-500" title="What they sent: transfers from their accounts into joint, household spending paid from their accounts, contribution or pay deposits into joint naming them, less their own spending paid with household money">
+                              {partText}
                             </span>
                           )}
                         </span>
