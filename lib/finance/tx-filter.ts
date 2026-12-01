@@ -31,6 +31,8 @@ export type TxFilter = {
   direction?: "in" | "out" | "spending";
   /** Counts (at least partly) in this budget: "household" or a person id. */
   ledger?: string;
+  /** Linked to any of these scheduled transactions (`recurringId`). */
+  recurringIds?: string[];
 };
 
 type Row = TxLike & { notes?: string | null };
@@ -43,6 +45,7 @@ export function txMatches(
   const rules = ctx.rules ?? CATEGORY_RULES;
   const amount = t.amount ?? 0;
   if (f.accountIds?.length && !f.accountIds.includes(t.accountId)) return false;
+  if (f.recurringIds?.length && !f.recurringIds.includes(t.recurringId ?? "")) return false;
   if (f.direction === "in" && amount <= 0) return false;
   if (f.direction === "out" && amount >= 0) return false;
   if (f.direction === "spending" && (t.status === "PENDING" || t.outOfBudget || spendParts(t).length === 0)) return false;

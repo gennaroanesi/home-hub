@@ -37,7 +37,7 @@ import { callOp } from "@/lib/ops-client";
 import { NO_SPEND_GROUP, TX_SORT_LABELS, filterTransactions, sortTransactions, type TxSort } from "@/lib/finance/tx-filter";
 import { categoryParts, effectiveCategory, parseLineItems, suggestPattern, UNCATEGORIZED } from "@/lib/finance/categories";
 import { addDays, fmtDate, monthRange, normalizeAmountSign, shiftMonth, todayIso, type DateRange } from "@/lib/finance/dates";
-import { listTransactions } from "@/lib/finance/data";
+import { listTransactions, scheduleTransactions } from "@/lib/finance/data";
 import { normalizeCategoryName, rememberCategories } from "@/lib/finance/category-list";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, ledgerLabel, ledgerParts, ledgerPeople } from "@/lib/finance/ledger";
 import { SearchSelect } from "@/components/search-select";
@@ -181,6 +181,19 @@ export default function TransactionsPage() {
     });
   }, [filtersReady, accounts, cats, persons, group, direction, query, ledgerFilter, sort, period, customFrom, customTo, today]);
 
+  // ?schedule=… : only the payments linked to that scheduled transaction, all
+  // dates (the row icon, and "Open in Transactions" on its history).
+  const [scheduleFilter, setScheduleFilter] = useUrlState("schedule");
+  const [scheduleName, setScheduleName] = useState<string | null>(null);
+  useEffect(() => {
+    setScheduleName(null);
+    if (!scheduleFilter) return;
+    void financeClient.models.homeFinanceRecurring
+      .get({ id: scheduleFilter })
+      .then((r: any) => setScheduleName(r?.data?.description ?? "a deleted schedule"))
+      .catch(() => setScheduleName("Scheduled"));
+  }, [scheduleFilter]);
+
   // ?tx=… (a shared link, or a refresh with a transaction open): open it,
   // loading it by id when it isn't in the rows on screen, and show its month.
   const [txParam, setTxParam] = useUrlState("tx");
@@ -242,7 +255,9 @@ export default function TransactionsPage() {
         // Invested accounts: all their rows when one is picked in the filter;
         // otherwise only their income-tagged ones (an RSU vest), like the budget (budgetRows).
         if (!accounts.length && refs.loading) return;
-        const next = accounts.length
+        const next = scheduleFilter
+          ? await scheduleTransactions(financeClient, scheduleFilter)
+          : accounts.length
           ? await listTransactions(financeClient, { fromIso: range.fromIso, toIso: range.toIso, accountIds: accounts })
           : budgetRows(await listTransactions(financeClient, { fromIso: range.fromIso, toIso: range.toIso, accountIds: budgetAccounts(refs.accounts).map((a) => a.id) }), refs.accounts);
         if (seq === loadSeq.current) {
@@ -256,7 +271,7 @@ export default function TransactionsPage() {
         if (seq === loadSeq.current) setLoading(false);
       }
     },
-    [range.fromIso, range.toIso, accounts, refs.accounts],
+    [range.fromIso, range.toIso, accounts, refs.accounts, scheduleFilter],
   );
   const quietReload = useCallback(() => load({ quiet: true }), [load]);
 
@@ -333,6 +348,7 @@ export default function TransactionsPage() {
         spendGroupId: group || undefined,
         direction: (direction || undefined) as "in" | "out" | undefined,
         ledger: ledgerFilter || undefined,
+        recurringIds: scheduleFilter ? [scheduleFilter] : undefined,
       },
       { rules: refs.rules, accountLedger: (id) => accLedger.get(id) ?? HOUSEHOLD_LEDGER },
     );
@@ -342,7 +358,7 @@ export default function TransactionsPage() {
       _cats: categoryParts(t, refs.rules).map((p) => p.category),
       _ledgers: ledgerParts(t, accLedger.get(t.accountId) ?? HOUSEHOLD_LEDGER).map((p) => p.ledger),
     }));
-  }, [txs, refs.rules, accLedger, accounts, cats, persons, group, direction, query, ledgerFilter, sort]);
+  }, [txs, refs.rules, accLedger, accounts, cats, persons, group, direction, query, ledgerFilter, sort, scheduleFilter]);
 
   const totals = useMemo(() => {
     let inflow = 0;
@@ -378,8 +394,10 @@ export default function TransactionsPage() {
   function clearFilters() {
     setFilters(NO_WEB_TX_FILTERS);
     setQuery("");
+    setScheduleFilter(null);
   }
   const activeChips: Array<{ key: string; label: string; warn?: boolean; remove: () => void }> = [
+    ...(scheduleFilter ? [{ key: "schedule", label: `Paid “${scheduleName ?? "…"}” · all dates`, remove: () => setScheduleFilter(null) }] : []),
     ...(cats.includes(UNCATEGORIZED) ? [{ key: "uncat", label: "Needs category", warn: true, remove: () => setCats(cats.filter((c) => c !== UNCATEGORIZED)) }] : []),
     ...(direction ? [{ key: "dir", label: direction === "in" ? "Money in" : direction === "spending" ? "Spending" : "Money out", remove: () => setDirection("") }] : []),
     ...(ledgerFilter ? [{ key: "ledger", label: `Counts in ${ledgerLabel(ledgerFilter, refs.people)}`, remove: () => setLedgerFilter("") }] : []),
@@ -434,7 +452,7 @@ export default function TransactionsPage() {
         matching={rows.length}
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
-        <Select {...FILTER_SELECT} size="sm" label="Period" selectedKeys={[period]} onChange={(e) => e.target.value && setPeriod(e.target.value)}>
+        <Select {...FILTER_SELECT} size="sm" label="Period" isDisabled={!!scheduleFilter} description={scheduleFilter ? "All dates: showing one schedule's payments" : undefined} selectedKeys={[period]} onChange={(e) => e.target.value && setPeriod(e.target.value)}>
           {periodOptions.map((o) => (
             <SelectItem key={o.key}>{o.label}</SelectItem>
           ))}
@@ -529,8 +547,8 @@ export default function TransactionsPage() {
                     )}
                     {t.recurringId && (
                       <NextLink
-                        href="/finance/scheduled"
-                        title="Matched to a scheduled transaction"
+                        href={`/finance/scheduled?schedule=${t.recurringId}`}
+                        title="Matched to a scheduled transaction: see its payments"
                         className="text-default-400 hover:text-primary"
                         onClick={(e) => e.stopPropagation()}
                       >

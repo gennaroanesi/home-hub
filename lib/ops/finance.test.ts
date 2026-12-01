@@ -33,6 +33,7 @@ function setup(seed: Record<string, any[]> = {}) {
         Object.assign(row, patch);
         return { data: row };
       },
+      listHomeFinanceTransactionByRecurringId: async ({ recurringId }: any) => ({ data: rows.filter((r) => r.recurringId === recurringId), nextToken: null }),
       listHomeFinanceTransactionBySpendGroupId: async ({ spendGroupId }: any) => ({ data: rows.filter((r) => r.spendGroupId === spendGroupId), nextToken: null }),
       // Runtime name (capital H), not the typed one: see txIndexQuery.
       listHomeFinanceTransactionByAccountIdAndDate: async ({ accountId, date }: any) => ({
@@ -46,7 +47,7 @@ function setup(seed: Record<string, any[]> = {}) {
       }),
     };
   };
-  const names = ["homePerson", "homeFinanceAccount", "homeFinanceTransaction", "homeFinanceRecurring", "homeFinanceBudget", "homeFinanceSavingsGoal", "homeFinanceSpendGroup", "homeFinanceCategoryRule", "homeFinanceHolding", "homeFinanceGoalMilestone", "homeFinanceSyncLog", "homeFinanceSetting", "homeFinanceCategory", "homeInvoice", "homeInvoiceLink"];
+  const names = ["homePerson", "homeFinanceAccount", "homeFinanceTransaction", "homeFinanceRecurring", "homeFinanceBudget", "homeFinanceSavingsGoal", "homeFinanceSpendGroup", "homeFinanceCategoryRule", "homeFinanceHolding", "homeFinanceGoalMilestone", "homeFinanceSyncLog", "homeFinanceSetting", "homeFinanceCategory", "homeInvoice", "homeInvoiceLink", "homeFinanceLoanPayment"];
   const models = Object.fromEntries(names.map((m) => [m, model(m)]));
   const ctx: OpContext = {
     client: { models },
@@ -130,6 +131,38 @@ describe("get_finance_summary", () => {
     const mine = ((await runOp(ctx, "get_finance_summary", { ledger: "me" })) as any).result;
     expect(mine).toMatchObject({ ledger: "gen" });
     expect((await runOp({ ...ctx, actor: { ...ctx.actor, groupChat: true } }, "get_finance_summary", { ledger: "me" })) as any).toMatchObject({ error: expect.any(String) });
+  });
+});
+
+describe("a schedule's payment history", () => {
+  it("lists every linked payment across dates and accounts, and unlinks one with its bank loan payment", async () => {
+    const card = { id: "card", name: "Card", type: "CREDIT", currentBalance: 0, active: true };
+    const { ctx, tables } = setup({
+      homePerson: people,
+      homeFinanceAccount: [joint, card],
+      homeFinanceRecurring: [{ id: "m", accountId: "joint", amount: -2500, type: "EXPENSE", description: "Mortgage", cadence: "MONTHLY", nextDate: "2027-01-01", active: true }],
+      homeFinanceTransaction: [
+        { id: "old", accountId: "joint", amount: -2500, description: "ROCKET", date: "2025-03-01", status: "POSTED", recurringId: "m", category: "Mortgage" },
+        { id: "new", accountId: "card", amount: -2500, description: "ROCKET", date: "2026-11-01", status: "POSTED", recurringId: "m", category: "Mortgage" },
+        { id: "other", accountId: "joint", amount: -40, description: "HEB", date: "2026-11-02", status: "POSTED" },
+      ],
+      homeFinanceLoanPayment: [
+        { id: "lp1", loanId: "L", transactionId: "new", source: "BANK" },
+        { id: "lp2", loanId: "L", transactionId: "new", source: "LENDER" },
+        { id: "lp3", loanId: "L", transactionId: "old", source: "BANK" },
+      ],
+    });
+    const list = async (input: Record<string, unknown>) => ((await runOp(ctx, "list_finance_transactions", input)) as any).result;
+    expect((await list({ recurringId: "m" })).transactions.map((t: any) => t.id)).toEqual(["new", "old"]);
+    expect((await list({ recurringId: "m", from: "2026-01-01" })).transactions.map((t: any) => t.id)).toEqual(["new"]);
+    expect((await list({ recurringId: "m", accountIds: ["joint"] })).transactions.map((t: any) => t.id)).toEqual(["old"]);
+
+    const out: any = await runOp(ctx, "update_finance_transaction", { transactionId: "new", unlinkSchedule: true });
+    expect(out.result.loanPaymentsRemoved).toBe(1);
+    expect(tables.homeFinanceTransaction.find((t) => t.id === "new")).toMatchObject({ recurringId: null, category: "Mortgage" });
+    expect(tables.homeFinanceLoanPayment.map((p) => p.id)).toEqual(["lp2", "lp3"]);
+    expect((await list({ recurringId: "m" })).transactions.map((t: any) => t.id)).toEqual(["old"]);
+    expect(await runOp(ctx, "update_finance_transaction", { transactionId: "other", unlinkSchedule: true })).toMatchObject({ error: expect.stringContaining("isn't linked") });
   });
 });
 

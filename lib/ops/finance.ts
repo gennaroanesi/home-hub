@@ -22,7 +22,7 @@ import {
 import { filterTransactions, sortTransactions, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
-import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldings, listSchedules, listSpendGroups, listTransactions, txIndexQuery } from "../finance/data";
+import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
 import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
@@ -551,7 +551,7 @@ export const listFinanceTransactions = defineOp({
   domain: "finance",
   access: "read",
   description:
-    "Search the household account transactions, newest first. Default: the last 30 days, every account except 401k / IRA / brokerage ones (pass that accountId to see theirs). Filter by words in the description or notes, categories, contributors, accounts, budget (ledger), direction or spend group, or only uncategorized ones; sort by date, size or description. Returns the matching count and their total. Answers 'what did we spend at Costco this month?', 'show the uncategorized transactions', 'when did the mortgage go out?'. Use it to get a transactionId for update_finance_transaction.",
+    "Search the household account transactions, newest first. Default: the last 30 days, every account except 401k / IRA / brokerage ones (pass that accountId to see theirs). Filter by words in the description or notes, categories, contributors, accounts, budget (ledger), direction or spend group, or only uncategorized ones; sort by date, size or description. With recurringId: the payments linked to that scheduled transaction (list_finance_schedules), all dates unless from / to are given. Returns the matching count and their total. Answers 'what did we spend at Costco this month?', 'show the uncategorized transactions', 'when did the mortgage go out?', 'every payment of the car loan'. Use it to get a transactionId for update_finance_transaction.",
   input: z.object({
     from: DATE.optional(),
     to: DATE.optional(),
@@ -565,6 +565,7 @@ export const listFinanceTransactions = defineOp({
     accountId: z.string().optional(),
     accountIds: z.array(z.string()).optional().describe("Any of these accounts (an invested account's rows only when it's listed)."),
     spendGroupId: z.string().optional(),
+    recurringId: z.string().optional().describe("Only the transactions linked to this scheduled transaction (its payment history); all dates unless from / to are given."),
     direction: z.enum(["in", "out", "spending"]).optional().describe('"spending" = money out as the budget counts it (no transfers, card payments or pending)'),
     ledger: z.string().optional().describe('Only what counts in this budget: "household" or a person\'s name or id (an itemized charge matches when any item does).'),
     sort: z
@@ -576,8 +577,9 @@ export const listFinanceTransactions = defineOp({
   output: z.object({ count: z.number(), total: z.number(), transactions: z.array(TxOut) }),
   async run(ctx, input) {
     const today = todayIso();
-    const fromIso = input.from ?? addDays(today, -30);
-    const toIso = input.to ?? today;
+    // A schedule's history spans all dates unless a range is asked for.
+    const fromIso = input.from ?? (input.recurringId ? "0000-01-01" : addDays(today, -30));
+    const toIso = input.to ?? (input.recurringId ? "9999-12-31" : today);
     const personId = await personRef(ctx, input);
     const wantLedger = await ledgerRef(ctx, input.ledger);
     const [accounts, folks, ruleRows] = await Promise.all([listAccounts(ctx.client), people(ctx), listCategoryRules(ctx.client)]);
@@ -586,9 +588,12 @@ export const listFinanceTransactions = defineOp({
     const accLedger = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
     const pickedAccounts = [...(input.accountId ? [input.accountId] : []), ...(input.accountIds ?? [])];
     // Invested accounts: all their rows when picked, else only their income-tagged ones (budgetRows: an RSU vest).
-    const txs = pickedAccounts.length
-      ? await listTransactions(ctx.client, { fromIso, toIso, accountIds: [...new Set(pickedAccounts)] })
-      : budgetRows(await listTransactions(ctx.client, { fromIso, toIso, accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
+    // A schedule's payments come straight off the recurringId index (any account).
+    const txs = input.recurringId
+      ? (await scheduleTransactions(ctx.client, input.recurringId)).filter((t) => (t.date ?? "") >= fromIso && (t.date ?? "") <= toIso)
+      : pickedAccounts.length
+        ? await listTransactions(ctx.client, { fromIso, toIso, accountIds: [...new Set(pickedAccounts)] })
+        : budgetRows(await listTransactions(ctx.client, { fromIso, toIso, accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
     // Same rules as the web Transactions page (lib/finance/tx-filter.ts).
     const matched = sortTransactions(
       filterTransactions(
@@ -601,6 +606,8 @@ export const listFinanceTransactions = defineOp({
           spendGroupId: input.spendGroupId,
           direction: input.direction,
           ledger: wantLedger ?? undefined,
+          accountIds: input.recurringId && pickedAccounts.length ? pickedAccounts : undefined,
+          recurringIds: input.recurringId ? [input.recurringId] : undefined,
         },
         { rules, accountLedger: (id) => accLedger.get(id) ?? HOUSEHOLD },
       ),
@@ -641,7 +648,7 @@ export const updateFinanceTransaction = defineOp({
   domain: "finance",
   access: "write",
   description:
-    "Change a transaction's category, ledger (whose budget it counts in: household or a person), contributor (money in only), spend group, goal, notes or itemization (only what's given; null clears). lineItems splits one charge across categories (an Amazon order with diapers and a patio cover): its spending then counts per item category instead of the charge's. A category set here is MANUAL and never overwritten by the sync. Pass rememberPattern (a word or phrase from the description, e.g. 'BLUE BOTTLE') to also add a rule so future transactions like it get the same category, person and budget (ledger, when this call sets one) automatically. Find the transactionId with list_finance_transactions.",
+    "Change a transaction's category, ledger (whose budget it counts in: household or a person), contributor (money in only), spend group, goal, notes or itemization (only what's given; null clears). unlinkSchedule takes it off the scheduled transaction it was matched to (a wrong match): the bank-estimated loan payment recorded from that match is removed too, while its category and budget stay as they are. lineItems splits one charge across categories (an Amazon order with diapers and a patio cover): its spending then counts per item category instead of the charge's. A category set here is MANUAL and never overwritten by the sync. Pass rememberPattern (a word or phrase from the description, e.g. 'BLUE BOTTLE') to also add a rule so future transactions like it get the same category, person and budget (ledger, when this call sets one) automatically. Find the transactionId with list_finance_transactions.",
   input: z.object({
     transactionId: z.string(),
     category: z.string().nullable().optional(),
@@ -657,6 +664,7 @@ export const updateFinanceTransaction = defineOp({
       .optional()
       .describe('Whose budget the whole charge counts in: "household" or a person\'s name or id; null = the account\'s default (joint accounts → household, a personal account → its owner). For a mixed purchase, itemize and set ledger per item instead.'),
     rememberPattern: z.string().optional().describe("Substring or /regex/flags; creates a rule at the top of the rule list."),
+    unlinkSchedule: z.boolean().optional().describe("Take it off the scheduled transaction it's linked to (recurringId)."),
   }),
   output: z.object({
     transactionId: z.string(),
@@ -664,6 +672,7 @@ export const updateFinanceTransaction = defineOp({
     personId: z.string().nullable(),
     ruleCreated: z.boolean(),
     newCategories: z.array(z.string()).describe("Categories this save created (now offered by list_finance_categories)"),
+    loanPaymentsRemoved: z.number().optional().describe("With unlinkSchedule: bank-estimated loan payments removed with the link"),
   }),
   async run(ctx, input) {
     const { data: tx } = await ctx.client.models.homeFinanceTransaction.get({ id: input.transactionId });
@@ -704,6 +713,18 @@ export const updateFinanceTransaction = defineOp({
       }
       patch.lineItems = items.length ? JSON.stringify(items) : null;
     }
+    let unlinkedLoanPayments = 0;
+    if (input.unlinkSchedule) {
+      if (!tx.recurringId) throw new OpError("That transaction isn't linked to a scheduled transaction");
+      patch.recurringId = null;
+      // The loan payment the sync recorded from this match (source BANK) goes with it.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const payments = await listAllPages<any>(ctx.client.models.homeFinanceLoanPayment, { filter: { transactionId: { eq: tx.id } } });
+      for (const p of payments.filter((p) => p.transactionId === tx.id && p.source === "BANK")) {
+        await ctx.client.models.homeFinanceLoanPayment.delete({ id: p.id });
+        unlinkedLoanPayments++;
+      }
+    }
     if (!Object.keys(patch).length && !input.rememberPattern) throw new OpError("Nothing to change");
 
     let saved = tx;
@@ -743,7 +764,7 @@ export const updateFinanceTransaction = defineOp({
         console.error("[finance] remembering new categories failed", e);
       }
     }
-    return { transactionId: saved.id, category: effectiveCategory(saved), personId: saved.personId ?? null, ruleCreated, newCategories };
+    return { transactionId: saved.id, category: effectiveCategory(saved), personId: saved.personId ?? null, ruleCreated, newCategories, ...(input.unlinkSchedule ? { loanPaymentsRemoved: unlinkedLoanPayments } : {}) };
   },
 });
 

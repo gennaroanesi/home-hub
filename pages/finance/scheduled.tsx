@@ -18,7 +18,7 @@ import { Select, SelectItem } from "@heroui/select";
 import { Switch } from "@heroui/switch";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 import { addToast, Spinner } from "@heroui/react";
-import { FaCheck, FaExternalLinkAlt, FaLink, FaPen, FaPlus, FaSearch } from "react-icons/fa";
+import { FaCheck, FaExternalLinkAlt, FaHistory, FaLink, FaPen, FaPlus, FaSearch } from "react-icons/fa";
 
 import { FinanceShell } from "@/components/finance/finance-shell";
 import { financeClient } from "@/components/finance/client";
@@ -28,10 +28,12 @@ import { FreeCombobox } from "@/components/free-combobox";
 import { callOp } from "@/lib/ops-client";
 import NextLink from "next/link";
 import { listLoans, listSchedules, listTransactions, txIndexQuery } from "@/lib/finance/data";
-import { addDays, occurrencesBetween, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
+import { addDays, occurrencesBetween, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtCurrency, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
 import { findScheduleMatches, isScheduleLive, nextDateAfter, nextDueAfterPaid } from "@/lib/finance/recurring";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, canTakeScheduleLedger, ledgerLabel, ledgerPeople } from "@/lib/finance/ledger";
 import { SearchSelect } from "@/components/search-select";
+import { ScheduleHistoryModal } from "@/components/finance/schedule-history-modal";
+import { useUrlState } from "@/components/use-url-state";
 
 type Schedule = any;
 const ACCOUNT_LEDGER = "__account";
@@ -120,6 +122,9 @@ export default function ScheduledPage() {
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [matchFor, setMatchFor] = useState<Schedule | null>(null);
+  // The schedule whose payment history is open (?schedule=…: shareable, and the Transactions row link lands here).
+  const [historyId, setHistoryId] = useUrlState("schedule");
+  const historyFor = useMemo(() => schedules.find((s) => s.id === historyId) ?? null, [schedules, historyId]);
 
   const today = todayIso();
 
@@ -293,7 +298,10 @@ export default function ScheduledPage() {
             {CADENCE_LABELS[(s.cadence ?? "MONTHLY") as Cadence]} · {accountName(s.accountId)}
             {s.type === "TRANSFER" && s.toAccountId ? ` → ${accountName(s.toAccountId)}` : ""}
             {s.category ? ` · ${s.category}` : ""}
-            {last ? ` · last ${fmtDate(last.date)} (${last.amount < 0 ? "-" : ""}$${Math.abs(last.amount).toFixed(2)})` : " · no matched transaction yet"}
+            {" · "}
+            <button type="button" className="hover:text-primary hover:underline" onClick={() => setHistoryId(s.id, { push: true })}>
+              {last ? `last ${fmtDate(last.date)} (${fmtCurrency(last.amount)})` : "no matched transaction yet"}
+            </button>
           </div>
         </div>
         <div className="text-right w-28">
@@ -308,6 +316,9 @@ export default function ScheduledPage() {
               <FaCheck />
             </Button>
           )}
+          <Button size="sm" variant="light" isIconOnly aria-label="Payments" title="Payments linked to it" onPress={() => setHistoryId(s.id, { push: true })}>
+            <FaHistory />
+          </Button>
           <Button size="sm" variant="light" isIconOnly aria-label="Find matches" title="Find matching transactions" onPress={() => setMatchFor(s)}>
             <FaSearch />
           </Button>
@@ -481,6 +492,8 @@ export default function ScheduledPage() {
           )}
         </ModalContent>
       </Modal>
+
+      <ScheduleHistoryModal schedule={historyFor} accountName={accountName} onClose={() => setHistoryId(null)} onChanged={load} />
 
       <MatchModal accounts={refs.accounts}
         schedule={matchFor}

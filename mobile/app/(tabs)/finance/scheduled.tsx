@@ -9,6 +9,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp } from "../../../lib/ops";
 import { ScheduleFormModal, type FinanceSchedule } from "../../../components/finance/ScheduleFormModal";
+import { ScheduleHistorySheet } from "../../../components/finance/ScheduleHistorySheet";
+import { useLinkParam } from "../../../components/useLinkParam";
 import { Card, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
 import { addDays, occurrencesBetween, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
 import { isScheduleLive, nextDueAfterPaid } from "../../../../lib/finance/recurring";
@@ -21,6 +23,8 @@ export default function FinanceScheduled() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [form, setForm] = useState<{ schedule: FinanceSchedule | null } | null>(null);
+  // The schedule whose payments are open (also from a /finance/scheduled?schedule= link).
+  const [historyFor, setHistoryFor] = useState<FinanceSchedule | null>(null);
   const today = todayIso();
 
   const load = useCallback(async () => {
@@ -33,6 +37,11 @@ export default function FinanceScheduled() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useLinkParam("schedule", !!data, (id) => {
+    const s = data?.schedules.find((x) => x.id === id);
+    if (s) setHistoryFor(s);
+  });
 
   async function onRefresh() {
     setRefreshing(true);
@@ -67,6 +76,7 @@ export default function FinanceScheduled() {
   function act(s: FinanceSchedule) {
     const next = s.active ? nextDueAfterPaid(s) : null;
     Alert.alert(s.description, `${fmtCurrency(s.amount, { sign: true })} · ${CADENCE_LABELS[(s.cadence ?? "MONTHLY") as Cadence] ?? s.cadence}`, [
+      { text: "Payments", onPress: () => setHistoryFor(s) },
       { text: "Edit", onPress: () => setForm({ schedule: s }) },
       ...(s.active
         ? [
@@ -105,6 +115,7 @@ export default function FinanceScheduled() {
           {groups.inactive.length > 0 && <Group title="Stopped" rows={groups.inactive} today={today} onPress={act} muted />}
         </ScrollView>
       )}
+      <ScheduleHistorySheet schedule={historyFor} onClose={() => setHistoryFor(null)} onChanged={() => void load()} />
       <ScheduleFormModal
         visible={!!form}
         schedule={form?.schedule ?? null}

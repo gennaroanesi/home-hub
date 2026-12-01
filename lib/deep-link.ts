@@ -50,6 +50,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "finance": {
       if (!b) return "/finance";
       if (b === "transactions") {
+        if (q("schedule") && !q("tx")) return withQuery("/finance/scheduled", { schedule: q("schedule") });
         const period = q("period") ?? q("month");
         return withQuery("/finance/transactions", {
           tx: q("tx"),
@@ -61,6 +62,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
         });
       }
       if (b === "invoices") return withQuery("/finance/invoices", { invoice: q("invoice") });
+      if (b === "scheduled") return withQuery("/finance/scheduled", { schedule: q("schedule") });
       if (b === "groups") return withQuery("/finance/groups", { id: q("group") });
       if (b === "accounts" && parts[2]) return withQuery("/finance/account", { id: parts[2] });
       if (b === "loans" && parts[2]) return withQuery("/finance/loan", { id: parts[2] });

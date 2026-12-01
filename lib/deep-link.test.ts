@@ -13,6 +13,9 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/calendar?event=e1&view=day")).toBe("/calendar?event=e1");
     expect(appRouteForWebPath("/tasks?task=k1")).toBe("/more/tasks?task=k1");
     expect(appRouteForWebPath("/finance/invoices?invoice=v1")).toBe("/finance/invoices?invoice=v1");
+    expect(appRouteForWebPath("/finance/scheduled?schedule=s1")).toBe("/finance/scheduled?schedule=s1");
+    expect(appRouteForWebPath("/finance/transactions?schedule=s1")).toBe("/finance/scheduled?schedule=s1");
+    expect(appRouteForWebPath("/finance/scheduled")).toBe("/finance/scheduled");
     expect(appRouteForWebPath("/finance/groups?group=g1")).toBe("/finance/groups?id=g1");
     expect(appRouteForWebPath("/finance/accounts/a1")).toBe("/finance/account?id=a1");
     expect(appRouteForWebPath("/trips/t9")).toBe("/more/trips/t9");

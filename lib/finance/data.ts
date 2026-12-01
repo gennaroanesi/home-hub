@@ -102,6 +102,19 @@ export async function listTransactions(
   return per.flat().sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "") || (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
 }
 
+/** Every transaction linked to one scheduled transaction (`recurringId`), all dates, newest first. */
+export async function scheduleTransactions(client: Client, recurringId: string): Promise<any[]> {
+  const out: any[] = [];
+  let nextToken: string | null | undefined;
+  do {
+    const res = await txIndexQuery(client, "RecurringId")({ recurringId }, { limit: 1000, nextToken });
+    if (res.errors?.length) throw new Error(res.errors[0].message);
+    out.push(...(res.data ?? []));
+    nextToken = res.nextToken;
+  } while (nextToken);
+  return out.sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+}
+
 export async function listSchedules(client: Client): Promise<any[]> {
   return listAllPages<any>(client.models.homeFinanceRecurring);
 }
