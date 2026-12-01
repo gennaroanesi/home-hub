@@ -33,6 +33,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getClient } from "../../lib/amplify";
 import { usePerson } from "../../lib/use-person";
 import { ConversationsModal } from "../../components/ConversationsModal";
+import { useMessageActions } from "../../components/MessageActions";
 import type { Schema } from "../../../amplify/data/resource";
 import { awaitingReply, waitForAgentReply } from "../../../lib/agent-chat";
 import { listAllPages } from "../../../lib/list-all";
@@ -75,6 +76,8 @@ export default function Agent() {
   const [sending, setSending] = useState(false);
   const [convoModalOpen, setConvoModalOpen] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  // Press and hold a message: Copy / Select text / Share.
+  const messageActions = useMessageActions();
   // The conversation on screen, for a reply that lands after switching away.
   const activeRef = useRef<string | null>(null);
 
@@ -332,7 +335,7 @@ export default function Agent() {
                 </View>
               ) : null
             }
-            renderItem={({ item }) => <Bubble message={item} />}
+            renderItem={({ item }) => <Bubble message={item} onLongPress={() => messageActions.open(item.content)} />}
           />
 
           <View style={styles.inputRow}>
@@ -363,6 +366,7 @@ export default function Agent() {
         </KeyboardAvoidingView>
       )}
 
+      {messageActions.sheet}
       <ConversationsModal
         visible={convoModalOpen}
         activeId={conversationId}
@@ -379,16 +383,20 @@ export default function Agent() {
 
 // ── Bubble ─────────────────────────────────────────────────────────────────
 
-function Bubble({ message }: { message: ChatMessage }) {
+function Bubble({ message, onLongPress }: { message: ChatMessage; onLongPress: () => void }) {
   const [showActions, setShowActions] = useState(false);
   const isUser = message.role === "user";
   return (
     <View style={[styles.bubbleWrap, isUser && styles.bubbleWrapUser]}>
-      <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAssistant]}>
+      <Pressable
+        onLongPress={onLongPress}
+        delayLongPress={350}
+        style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAssistant]}
+      >
         <Text style={[styles.bubbleText, isUser && styles.bubbleTextUser]}>
           {message.content}
         </Text>
-      </View>
+      </Pressable>
       {message.actionsTaken && message.actionsTaken.length > 0 && (
         <Pressable onPress={() => setShowActions((v) => !v)} style={styles.actionsBar}>
           <Ionicons
