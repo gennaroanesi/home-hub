@@ -492,6 +492,49 @@ export function receivedByPerson(txs: TxLike[], window: DateRange): Map<string, 
   return out;
 }
 
+/** Per person (personId), money in per income category, wherever it landed. */
+export function receivedByPersonCategory(txs: TxLike[], window: DateRange): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const tx of txs) {
+    if (tx.status === "PENDING" || !inWindow(tx, window) || (tx.amount ?? 0) <= 0) continue;
+    for (const p of categoryParts(tx)) {
+      if (!isIncomeCategory(p.category)) continue;
+      const pid = tx.personId ?? "";
+      if (!out.has(pid)) out.set(pid, new Map());
+      const m = out.get(pid)!;
+      m.set(p.category, (m.get(p.category) ?? 0) + p.amount);
+    }
+  }
+  return out;
+}
+
+/**
+ * A person's household contribution split across their contribution lines
+ * that name income categories ("Gennaro's monthly": Income: Salary,
+ * "Gennaro's RSUs": Income: RSUs). Money isn't traceable to a paycheck once
+ * it's in an account, so: each line fills up to its budget but never past
+ * what came in under its categories that period (`cap`); what's left goes to
+ * the person's untagged lines (`rest`), or when there are none, to the tagged
+ * lines with income left to cover it (then by budget). With no RSU income
+ * that month, the RSU line gets nothing.
+ */
+export function splitContribution(pool: number, tagged: Array<{ budgeted: number; cap: number }>, hasUntagged: boolean): { amounts: number[]; rest: number } {
+  const sum = (xs: number[]) => xs.reduce((s, n) => s + n, 0);
+  const have = Math.max(0, pool);
+  const target = tagged.map((t) => Math.max(0, Math.min(t.budgeted, t.cap)));
+  const want = sum(target);
+  const amounts = have >= want ? [...target] : target.map((x) => (want > 0 ? (have * x) / want : 0));
+  let rest = Math.max(0, have - sum(amounts));
+  if (!hasUntagged && rest > 0 && tagged.length) {
+    const room = tagged.map((t, i) => Math.max(0, t.cap - amounts[i]));
+    const weights = sum(room) > 0 ? room : tagged.map((t) => Math.max(0, t.budgeted));
+    const total = sum(weights);
+    weights.forEach((w, i) => (amounts[i] += total > 0 ? (rest * w) / total : rest / tagged.length));
+    rest = 0;
+  }
+  return { amounts, rest };
+}
+
 /** Money in per income category ("Income: RSU"…), itemized deposits per item. */
 export function receivedByCategory(txs: TxLike[], window: DateRange): Map<string, number> {
   const out = new Map<string, number>();
@@ -719,6 +762,15 @@ export function householdBudget(
   todayIso: string,
   /** Contributions that didn't arrive as money in, per person (paid for the household directly; lib/finance/ledger.ts). */
   inKind?: Map<string, number>,
+  /**
+   * The household's view: each person's income by category, wherever it
+   * landed. Contribution lines naming income categories then split the
+   * person's contribution by source (splitContribution) instead of
+   * measuring income that landed in the household itself.
+   */
+  fundedBy?: Map<string, Map<string, number>>,
+  /** Already-split amounts per contribution line (seriesId), e.g. summed month by month over a quarter (ledger.ts). */
+  fundedSplit?: Map<string, number>,
 ): HouseholdBudgetView {
   const inForce = linesForWindow(
     lines.filter((l) => !isSpanLine(l)),
@@ -748,13 +800,34 @@ export function householdBudget(
   const catIncomeOf = (l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (incomeByCat.get(c) ?? 0), 0);
   const takenByPerson = new Map<string, number>();
   for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
+  // Household contribution lines by source (fundedBy): a share of what each person sent.
+  const fundedShare = new Map<string, number>();
+  const fundedRest = new Map<string, number>();
+  if (fundedBy) {
+    for (const pid of new Set(incomeCatLines.map((l) => l.personId ?? ""))) {
+      const tagged = incomeCatLines.filter((l) => (l.personId ?? "") === pid);
+      const untagged = inForce.some((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
+      const income = [...(fundedBy.get(pid) ?? new Map<string, number>()).entries()];
+      const cap = (l: BudgetLine) => income.filter(([c]) => coveringCategory(c, bucketCategories(l)) != null).reduce((s, [, n]) => s + n, 0);
+      if (fundedSplit) {
+        const amounts = tagged.map((l) => fundedSplit.get(l.seriesId) ?? 0);
+        tagged.forEach((l, i) => fundedShare.set(l.id, amounts[i]));
+        fundedRest.set(pid, untagged ? Math.max(0, (received.get(pid) ?? 0) - amounts.reduce((s, n) => s + n, 0)) : 0);
+        continue;
+      }
+      // A line's own amount (a quarterly RSU line's $10K), not prorated: a vest lands in one month.
+      const { amounts, rest } = splitContribution(received.get(pid) ?? 0, tagged.map((l) => ({ budgeted: Math.abs(l.amount ?? 0), cap: cap(l) })), untagged);
+      tagged.forEach((l, i) => fundedShare.set(l.id, amounts[i]));
+      fundedRest.set(pid, rest);
+    }
+  }
   const views = inForce.map((l) => {
     const kind = budgetKind(l);
     if (kind === "INCOME") {
       const pid = l.personId ?? "";
-      if (bucketCategories(l).length) return computeLineView(l, window, spentByCat, committed, new Map([[pid, catIncomeOf(l)]]), todayIso, saved);
+      if (bucketCategories(l).length) return computeLineView(l, window, spentByCat, committed, new Map([[pid, fundedBy ? fundedShare.get(l.id) ?? 0 : catIncomeOf(l)]]), todayIso, saved);
       const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
-      const pool = Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0));
+      const pool = fundedBy ? (fundedRest.get(pid) ?? received.get(pid) ?? 0) : Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0));
       const mine = new Map([[pid, shareOf(l, peers, pool)]]);
       return computeLineView(l, window, spentByCat, committed, mine, todayIso, saved);
     }

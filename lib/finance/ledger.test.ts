@@ -374,3 +374,50 @@ describe("Gennaro's month: $10K to the household, an allowance for himself", () 
     expect(v.received - v.toHousehold!.sent).toBe(1177);
   });
 });
+
+describe("household contribution lines by source (Income: Salary / Income: RSUs)", () => {
+  const accounts = [
+    { id: "joint", ownerPersonIds: [] },
+    { id: "gchk", ownerPersonIds: [G] },
+    { id: "schwab", ownerPersonIds: [G] },
+  ];
+  const lines = [
+    line({ seriesId: "monthly", name: "Gennaro's monthly", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] }),
+    line({ seriesId: "rsu", name: "Gennaro's RSUs", kind: "INCOME", personId: G, amount: 10000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
+  ];
+  const q1 = { fromIso: "2027-01-01", toIso: "2027-03-31", label: "Q1" };
+  const feb = { fromIso: "2027-02-01", toIso: "2027-02-28", label: "Feb" };
+  const jan = { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" };
+  const t = (date: string, o: Record<string, unknown>) => tx({ date, ...o });
+  // Jan: salary, $10K to joint. Feb: salary + an RSU sale on the 18th, $20K to joint.
+  const txs = [
+    t("2027-01-15", { accountId: "gchk", amount: 11677, category: "Income: Salary" }),
+    t("2027-01-16", { accountId: "joint", amount: 10000, category: "Contribution", personId: G }),
+    t("2027-02-15", { accountId: "gchk", amount: 11677, category: "Income: Salary" }),
+    t("2027-02-18", { accountId: "schwab", amount: 50000, category: "Income: RSUs" }),
+    t("2027-02-19", { accountId: "joint", amount: 20000, category: "Contribution", personId: G }),
+  ];
+  const spent = (w: typeof feb) => Object.fromEntries(ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, w, "2027-03-31").incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]));
+
+  it("a month with no RSU income: it all goes to the monthly line", () => {
+    expect(spent(jan)).toEqual({ monthly: 10000, rsu: 0 });
+  });
+
+  it("the quarter: the monthly line fills from salary, the RSU line from the sale", () => {
+    expect(spent(q1)).toEqual({ monthly: 20000, rsu: 10000 });
+  });
+
+  it("February: $10K to the monthly line, the rest to the RSU line", () => {
+    expect(spent(feb)).toEqual({ monthly: 10000, rsu: 10000 });
+  });
+});
+
+describe("splitContribution", () => {
+  it("fills each line up to its budget, never past what came in under it", async () => {
+    const { splitContribution } = await import("./budget");
+    expect(splitContribution(20000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 50000 }], false)).toEqual({ amounts: [10000, 10000], rest: 0 });
+    expect(splitContribution(10000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 0 }], false)).toEqual({ amounts: [10000, 0], rest: 0 });
+    expect(splitContribution(5000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 10000 }], false).amounts).toEqual([2500, 2500]);
+    expect(splitContribution(15000, [{ budgeted: 10000, cap: 11677 }], true)).toEqual({ amounts: [10000], rest: 5000 });
+  });
+});

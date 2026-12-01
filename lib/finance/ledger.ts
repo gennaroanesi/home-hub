@@ -21,8 +21,8 @@
 //   they're left out of it.
 
 import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
-import { applyKeepLines, filterBudgetView, householdBudget, receivedByPerson, type BudgetLine, type HouseholdBudgetView } from "./budget";
-import type { DateRange } from "./dates";
+import { applyKeepLines, bucketCategories, budgetKind, filterBudgetView, householdBudget, receivedByPerson, receivedByPersonCategory, type BudgetLine, type HouseholdBudgetView } from "./budget";
+import { monthRange, monthsIn, type DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 import { isHouseholdMember } from "../household";
 import { hasFeature } from "../person-features";
@@ -253,6 +253,36 @@ export function filterLedgerView<V extends HouseholdBudgetView & { toHousehold?:
 }
 
 /**
+ * Over a window longer than a month, the household's contribution lines by
+ * source (splitContribution) are split month by month and added up: a
+ * quarter's salary line is what each month's salary covered, not the whole
+ * quarter's money compared at once. Null for a month (or less), or when no
+ * household contribution line names income categories.
+ */
+function contributionSplitByMonth(
+  lines: BudgetLine[],
+  txs: (TxLike & { ledger?: string | null })[],
+  accounts: AccountLike[],
+  window: DateRange,
+  todayIso: string,
+): Map<string, number> | undefined {
+  const homeLines = linesForLedger(lines, HOUSEHOLD);
+  const bySource = homeLines.some((l) => budgetKind(l) === "INCOME" && bucketCategories(l).length > 0);
+  const months = monthsIn(window);
+  if (!bySource || months.length < 2) return undefined;
+  const homeTxs = withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts);
+  const withOwners = withAccountContributor(txs, accounts);
+  const out = new Map<string, number>();
+  for (const m of months) {
+    const r = monthRange(`${m}-01`);
+    const month = { fromIso: r.fromIso < window.fromIso ? window.fromIso : r.fromIso, toIso: r.toIso > window.toIso ? window.toIso : r.toIso, label: r.label };
+    const v = householdBudget(homeLines, homeTxs, [], month, todayIso, inKindContributions(txs, accounts, month), receivedByPersonCategory(withOwners, month));
+    for (const iv of v.incomeViews) if (bucketCategories(iv.line).length) out.set(iv.line.seriesId, (out.get(iv.line.seriesId) ?? 0) + iv.spent);
+  }
+  return out;
+}
+
+/**
  * One ledger's budget. `txs` are every cash-flow transaction (all accounts);
  * the ledger's slice is taken here. Personal views take what the person
  * planned to put into the household out of what's left to allocate.
@@ -269,10 +299,13 @@ export function ledgerBudget(
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const myRules = rules.filter((r) => scheduleLedger(r, (id) => byId.get(id)) === ledger);
   const inKind = inKindContributions(txs, accounts, window);
-  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined);
+  // Each person's income by category, wherever it landed: the household's contribution lines by source use it.
+  const fundedBy = receivedByPersonCategory(withAccountContributor(txs, accounts), window);
+  const fundedSplit = contributionSplitByMonth(lines, txs, accounts, window, todayIso);
+  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, ledger === HOUSEHOLD ? inKind : undefined, ledger === HOUSEHOLD ? fundedBy : undefined, ledger === HOUSEHOLD ? fundedSplit : undefined);
   if (ledger === HOUSEHOLD) return { ...view, ledger, paidDirectly: inKind, toHousehold: null };
 
-  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), [], window, todayIso, inKind);
+  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts), [], window, todayIso, inKind, fundedBy, fundedSplit);
   const mine = household.incomeViews.filter((v) => v.line.personId === ledger);
   const planned = mine.reduce((s, v) => s + v.budgeted, 0);
   const byPeriod: Record<string, number> = {};
