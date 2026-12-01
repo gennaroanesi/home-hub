@@ -13,7 +13,8 @@ import { addToast } from "@heroui/react";
 import type { Schema } from "@/amplify/data/resource";
 import { heightFromMessage, pageDocument, parsePageState, stateFromMessage } from "@/lib/note-page";
 
-const client = generateClient<Schema>();
+// Signed in as the user (the default mode is IAM, which this model's update refused).
+const client = generateClient<Schema>({ authMode: "userPool" });
 
 export function NotePageFrame({
   noteId,
