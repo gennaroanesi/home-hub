@@ -59,6 +59,24 @@ export function coveringCategory(category: string, lineCategories: Iterable<stri
   return best;
 }
 
+/**
+ * Whether a transaction's category part `category` belongs to a budget row
+ * for `wanted` (a line's categories, or one Not budgeted category):
+ * - `exact`: only that very category (a Not budgeted row is one exact category);
+ * - else `wanted` covers it ("Travel" covers "Travel: Seattle"), unless one of
+ *   `except` (the other lines' categories) covers it more specifically: a
+ *   sub-category with a line of its own belongs to that line.
+ */
+export function categoryOwnedBy(category: string, wanted: string[], opts: { exact?: boolean; except?: string[] } = {}): boolean {
+  const c = category.toLowerCase();
+  const want = wanted.map((w) => w.toLowerCase());
+  if (opts.exact) return want.includes(c);
+  const mine = coveringCategory(c, want);
+  if (mine == null) return false;
+  const other = coveringCategory(c, (opts.except ?? []).map((x) => x.toLowerCase()).filter((x) => !want.includes(x)));
+  return other == null || other.length <= mine.length;
+}
+
 /** Categories that are money in, not spending. */
 export const INCOME_CATEGORIES = new Set<string>(["Income", CONTRIBUTION_CATEGORY, "Interest"]);
 

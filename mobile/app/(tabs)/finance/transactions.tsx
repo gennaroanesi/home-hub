@@ -31,7 +31,10 @@ type Result = OpResultOf<"list_finance_transactions">;
 const LIMIT = 300;
 
 export default function FinanceTransactions() {
-  const params = useLocalSearchParams<{ uncategorized?: string; categories?: string; accountId?: string; month?: string; title?: string; ledger?: string }>();
+  const params = useLocalSearchParams<{ uncategorized?: string; categories?: string; accountId?: string; month?: string; title?: string; ledger?: string; from?: string; to?: string; exact?: string; except?: string }>();
+  // From a budget row: only its exact category, or without the sub-categories other lines own.
+  const [exactCats, setExactCats] = useState(params.exact === "1");
+  const [exceptCats, setExceptCats] = useState<string[]>(() => (params.except ? params.except.split(",").filter(Boolean) : []));
   const accounts = useFinanceAccounts();
   const [month, setMonth] = useState(() => (params.month && /^\d{4}-\d{2}$/.test(params.month) ? params.month : todayIso().slice(0, 7)));
   const [typed, setTyped] = useState("");
@@ -43,6 +46,7 @@ export default function FinanceTransactions() {
     categories: params.categories ? params.categories.split(",").filter(Boolean) : [],
     uncategorized: params.uncategorized === "1",
     ...(params.ledger ? { ledger: params.ledger } : {}),
+    ...(params.from && params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.from) && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? { custom: { from: params.from, to: params.to } } : {}),
   }));
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<Result | null>(null);
@@ -104,12 +108,14 @@ export default function FinanceTransactions() {
       ...(filters.uncategorized ? { uncategorized: true } : {}),
       ...(filters.direction ? { direction: filters.direction } : {}),
       ...(filters.ledger ? { ledger: filters.ledger } : {}),
+      ...(filters.categories.length && exactCats ? { exactCategories: true } : {}),
+      ...(filters.categories.length && exceptCats.length ? { exceptCategories: exceptCats } : {}),
     });
     setLoading(false);
     if ("error" in r) return setError(r.error);
     setError(null);
     setData(r.result);
-  }, [range, query, filters]);
+  }, [range, query, filters, exactCats, exceptCats]);
 
   useEffect(() => {
     setLoading(true);

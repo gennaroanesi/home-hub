@@ -126,6 +126,10 @@ export default function TransactionsPage() {
   const [direction, setDirection] = useState("");
   const [query, setQuery] = useState("");
   const [ledgerFilter, setLedgerFilter] = useState("");
+  // From a budget row: only its exact category (Not budgeted), or without the
+  // sub-categories other lines own (?exact=1, ?except=A,B).
+  const [exactCats, setExactCats] = useState(false);
+  const [exceptCats, setExceptCats] = useState<string[]>([]);
   const [filtersReady, setFiltersReady] = useState(false);
   const [sort, setSort] = useState<TxSort>("newest");
 
@@ -147,6 +151,8 @@ export default function TransactionsPage() {
     setDirection(qs(q.dir));
     setQuery(qs(q.q));
     setLedgerFilter(qs(q.ledger));
+    setExactCats(qs(q.exact) === "1");
+    setExceptCats(list(qs(q.except)));
     const p = qs(q.period) || qs(q.month);
     const from = qs(q.from);
     const to = qs(q.to);
@@ -173,13 +179,15 @@ export default function TransactionsPage() {
       dir: direction || null,
       q: query || null,
       ledger: ledgerFilter || null,
+      exact: exactCats ? "1" : null,
+      except: exceptCats.join(",") || null,
       sort: sort === "newest" ? null : sort,
       period: period === CUSTOM || period === today.slice(0, 7) ? null : period,
       month: null,
       from: period === CUSTOM ? customFrom : null,
       to: period === CUSTOM ? customTo : null,
     });
-  }, [filtersReady, accounts, cats, persons, group, direction, query, ledgerFilter, sort, period, customFrom, customTo, today]);
+  }, [filtersReady, accounts, cats, persons, group, direction, query, ledgerFilter, exactCats, exceptCats, sort, period, customFrom, customTo, today]);
 
   // ?schedule=… : only the payments linked to that scheduled transaction, all
   // dates (the row icon, and "Open in Transactions" on its history).
@@ -349,6 +357,8 @@ export default function TransactionsPage() {
         direction: (direction || undefined) as "in" | "out" | undefined,
         ledger: ledgerFilter || undefined,
         recurringIds: scheduleFilter ? [scheduleFilter] : undefined,
+        exactCategories: exactCats,
+        exceptCategories: exceptCats,
       },
       { rules: refs.rules, accountLedger: (id) => accLedger.get(id) ?? HOUSEHOLD_LEDGER },
     );
@@ -358,7 +368,7 @@ export default function TransactionsPage() {
       _cats: categoryParts(t, refs.rules).map((p) => p.category),
       _ledgers: ledgerParts(t, accLedger.get(t.accountId) ?? HOUSEHOLD_LEDGER).map((p) => p.ledger),
     }));
-  }, [txs, refs.rules, accLedger, accounts, cats, persons, group, direction, query, ledgerFilter, sort, scheduleFilter]);
+  }, [txs, refs.rules, accLedger, accounts, cats, persons, group, direction, query, ledgerFilter, sort, scheduleFilter, exactCats, exceptCats]);
 
   const totals = useMemo(() => {
     let inflow = 0;
@@ -395,8 +405,12 @@ export default function TransactionsPage() {
     setFilters(NO_WEB_TX_FILTERS);
     setQuery("");
     setScheduleFilter(null);
+    setExactCats(false);
+    setExceptCats([]);
   }
   const activeChips: Array<{ key: string; label: string; warn?: boolean; remove: () => void }> = [
+    ...(exactCats && cats.length ? [{ key: "exact", label: "Only that exact category", remove: () => setExactCats(false) }] : []),
+    ...(exceptCats.length && cats.length ? [{ key: "except", label: `Not in other lines (${exceptCats.length})`, remove: () => setExceptCats([]) }] : []),
     ...(scheduleFilter ? [{ key: "schedule", label: `Paid “${scheduleName ?? "…"}” · all dates`, remove: () => setScheduleFilter(null) }] : []),
     ...(cats.includes(UNCATEGORIZED) ? [{ key: "uncat", label: "Needs category", warn: true, remove: () => setCats(cats.filter((c) => c !== UNCATEGORIZED)) }] : []),
     ...(direction ? [{ key: "dir", label: direction === "in" ? "Money in" : direction === "spending" ? "Spending" : "Money out", remove: () => setDirection("") }] : []),

@@ -6,7 +6,7 @@
 // plan what moves into a savings account (accountId) each period; that money
 // is a transfer, so it never counts as spending.
 
-import { categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, isIncomeCategory } from "./categories";
+import { categoryOwnedBy, categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, isIncomeCategory } from "./categories";
 import { addDays, daysBetween, monthEnd, occurrencesBetween, previousDay, type DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 
@@ -487,9 +487,9 @@ export function uncoveredTransactions<T extends TxLike>(txs: T[], window: DateRa
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
-export function budgetTransactions<T extends TxLike>(txs: T[], window: DateRange, categories: string[]): T[] {
+export function budgetTransactions<T extends TxLike>(txs: T[], window: DateRange, categories: string[], opts: { exact?: boolean; except?: string[] } = {}): T[] {
   return txs
-    .filter((tx) => countsTowardBudget(tx, window) && spendParts(tx).some((p) => coveringCategory(p.category, categories) != null))
+    .filter((tx) => countsTowardBudget(tx, window) && spendParts(tx).some((p) => categoryOwnedBy(p.category, categories, opts)))
     .sort((a, b) => Math.abs(b.amount ?? 0) - Math.abs(a.amount ?? 0));
 }
 

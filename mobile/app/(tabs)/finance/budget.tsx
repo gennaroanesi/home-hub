@@ -83,8 +83,25 @@ export default function FinanceBudget() {
     if (period.kind === "month") return range.fromIso.slice(0, 7);
     return today >= range.fromIso && today <= range.toIso ? today.slice(0, 7) : range.fromIso.slice(0, 7);
   }
-  function openTransactions(title: string, categories: string[]) {
-    openFinance("transactions", { categories: categories.join(","), month: txMonth(), title });
+  // A budget row's transactions: the same budget, the period's dates, and only
+  // that row's categories (a sub-category another line has isn't this line's;
+  // a Not budgeted row is its exact category).
+  function openTransactions(title: string, categories: string[], opts: { ledger?: string | null; exact?: boolean; except?: string[] } = {}) {
+    const ledgerKey = opts.ledger ?? (b && b.ledger !== "all" ? b.ledger : null);
+    openFinance("transactions", {
+      categories: categories.join(","),
+      from: range.fromIso,
+      to: range.toIso > today ? today : range.toIso,
+      title,
+      ...(ledgerKey ? { ledger: ledgerKey } : {}),
+      ...(opts.exact ? { exact: "1" } : {}),
+      ...(opts.except?.length ? { except: opts.except.join(",") } : {}),
+    });
+  }
+  /** The other spending lines' categories in the same budget. */
+  function otherCats(lineLedger: string | null | undefined, mine: string[]): string[] {
+    const key = lineLedger || "household";
+    return (b?.lines ?? []).filter((x) => (x.ledger || "household") === key).flatMap((x) => x.categories).filter((c) => !mine.includes(c));
   }
 
   return (
@@ -216,7 +233,7 @@ export default function FinanceBudget() {
                 return (
                   <View key={l.id} style={[{ gap: 4, paddingTop: i ? 10 : 0 }, i > 0 && { borderTopWidth: 1, borderTopColor: "#f0f0f0" }]}>
                     <View style={fs.rowBetween}>
-                      <Pressable style={{ flex: 1 }} onPress={() => openTransactions(l.name, l.categories)}>
+                      <Pressable style={{ flex: 1 }} onPress={() => openTransactions(l.name, l.categories, { ledger: l.ledger || "household", except: otherCats(l.ledger, l.categories) })}>
                         <Text style={[fs.text, { fontWeight: "500" }]} numberOfLines={1}>
                           {l.name}
                           {l.period !== "MONTHLY" ? <Text style={fs.muted}> · {CADENCE_LABELS[l.period as BudgetPeriod]?.toLowerCase() ?? l.period}</Text> : null}
@@ -242,7 +259,7 @@ export default function FinanceBudget() {
                         {leftPct != null ? <Text style={[fs.muted, l.remaining < 0 && fs.danger]}> {leftPct}% {l.remaining < 0 ? "over" : "left"}</Text> : null}
                       </Text>
                     </View>
-                    <Pressable onPress={() => openTransactions(l.name, l.categories)}>
+                    <Pressable onPress={() => openTransactions(l.name, l.categories, { ledger: l.ledger || "household", except: otherCats(l.ledger, l.categories) })}>
                       <BudgetBar spent={l.spent} budgeted={l.budgeted} elapsed={b.elapsed} />
                     </Pressable>
                     <Text style={fs.muted}>
@@ -304,7 +321,7 @@ export default function FinanceBudget() {
             <Card title="Not budgeted">
               <Text style={fs.muted}>Spending in categories no line covers.</Text>
               {b.unbudgeted.map((u) => (
-                <Pressable key={u.category} onPress={() => openTransactions(u.category, [u.category])} style={({ pressed }) => [fs.rowBetween, pressed && fs.pressed]}>
+                <Pressable key={u.category} onPress={() => openTransactions(u.category, [u.category], { exact: true })} style={({ pressed }) => [fs.rowBetween, pressed && fs.pressed]}>
                   <Text style={fs.textFlex}>{u.category}</Text>
                   <Text style={fs.money}>{fmtCurrency(u.spent)}</Text>
                   <Ionicons name="chevron-forward" size={14} color="#bbb" />

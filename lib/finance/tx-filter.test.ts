@@ -41,3 +41,18 @@ describe("one set of transaction filters", () => {
     expect(ids(dated)).toEqual(["a", "b", "c"]);
   });
 });
+
+describe("a budget row's own transactions", () => {
+  const t = (id: string, category: string) => ({ id, accountId: "a", amount: -10, category, date: "2026-11-05", status: "POSTED" }) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const rows = [t("sub", "Subscriptions"), t("soft", "Subscriptions: Software"), t("stream", "Subscriptions: Streaming"), t("travel", "Travel")];
+  const ids = (f: Parameters<typeof filterTransactions>[1]) => filterTransactions(rows, f, { accountLedger: () => "household" }).map((r) => r.id).sort();
+
+  it("a line on a parent leaves out a sub-category another line owns", () => {
+    expect(ids({ categories: ["Subscriptions"] })).toEqual(["soft", "stream", "sub"]);
+    expect(ids({ categories: ["Subscriptions"], exceptCategories: ["Subscriptions: Software", "Travel"] })).toEqual(["stream", "sub"]);
+  });
+
+  it("a Not budgeted row is its exact category", () => {
+    expect(ids({ categories: ["Subscriptions"], exactCategories: true })).toEqual(["sub"]);
+  });
+});

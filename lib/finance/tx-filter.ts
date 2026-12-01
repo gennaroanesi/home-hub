@@ -2,7 +2,7 @@
 // the web Transactions page (filters the loaded period in the browser) and
 // list_finance_transactions (the phone, Janet, hh). Pure.
 
-import { CATEGORY_RULES, categoryCovers, categoryParts, effectiveCategory, parseLineItems, UNCATEGORIZED, type CategoryRule } from "./categories";
+import { CATEGORY_RULES, categoryOwnedBy, categoryParts, effectiveCategory, parseLineItems, UNCATEGORIZED, type CategoryRule } from "./categories";
 import { HOUSEHOLD, ledgerParts } from "./ledger";
 import { spendParts } from "./budget";
 import type { TxLike } from "./types";
@@ -33,6 +33,10 @@ export type TxFilter = {
   ledger?: string;
   /** Linked to any of these scheduled transactions (`recurringId`). */
   recurringIds?: string[];
+  /** With `categories`: only those very categories, not their sub-categories (a budget's Not budgeted row). */
+  exactCategories?: boolean;
+  /** With `categories`: leave out sub-categories one of these covers more specifically (other budget lines' categories). */
+  exceptCategories?: string[];
 };
 
 type Row = TxLike & { notes?: string | null };
@@ -54,8 +58,8 @@ export function txMatches(
   if (f.uncategorized && effectiveCategory(t, rules) !== UNCATEGORIZED) return false;
   const cats = categoryParts(t, rules).map((p) => p.category);
   if (f.categories?.length) {
-    const want = f.categories.map((c) => c.toLowerCase());
-    if (!cats.some((c) => want.some((w) => categoryCovers(w, c.toLowerCase())))) return false;
+    const opts = { exact: f.exactCategories, except: f.exceptCategories };
+    if (!cats.some((c) => categoryOwnedBy(c, f.categories!, opts))) return false;
   }
   if (f.ledger && !ledgerParts(t, ctx.accountLedger(t.accountId) || HOUSEHOLD).some((p) => p.ledger === f.ledger)) return false;
   const words = (f.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);

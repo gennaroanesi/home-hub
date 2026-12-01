@@ -182,7 +182,17 @@ export default function BudgetPage() {
   // cadence filter shows): an "everything else" line lists the rest.
   const coveredIn = (lineLedger: string | null | undefined) =>
     [...fullView.expenseViews, ...fullView.spanViews].filter((v) => (v.line.ledger?.trim() || HOUSEHOLD) === (lineLedger?.trim() || HOUSEHOLD)).flatMap((v) => bucketCategories(v.line));
-  const txHref = (cats: string[], r: { fromIso: string; toIso: string }) => `/finance/transactions?category=${cats.map(encodeURIComponent).join(",")}&from=${r.fromIso}&to=${r.toIso > today ? today : r.toIso}`;
+  // Transactions for one budget row: same budget, same dates, the row's own categories only.
+  const txHref = (cats: string[], r: { fromIso: string; toIso: string }, opts: { ledger?: string | null; exact?: boolean; except?: string[] } = {}) => {
+    const q = new URLSearchParams({ category: cats.join(","), from: r.fromIso, to: r.toIso > today ? today : r.toIso });
+    const l = opts.ledger === undefined ? (ledger === ALL_LEDGERS ? null : ledger) : opts.ledger;
+    if (l) q.set("ledger", l);
+    if (opts.exact) q.set("exact", "1");
+    if (opts.except?.length) q.set("except", opts.except.join(","));
+    return `/finance/transactions?${q.toString()}`;
+  };
+  // The other spending lines' categories in a budget: a sub-category with a line of its own isn't this line's.
+  const otherCats = (lineLedger: string | null | undefined, mine: string[]) => coveredIn(lineLedger).filter((c) => !mine.includes(c));
 
   function addToLine(category: string) {
     const target = view.expenseViews.find((v) => v.line.seriesId === pickTarget);
@@ -441,7 +451,10 @@ export default function BudgetPage() {
                           ? null
                           : isCatchAllLine(v.line)
                             ? txList(uncoveredTransactions(txsOf(v.line.ledger), range, coveredIn(v.line.ledger)))
-                            : txList(budgetTransactions(txsOf(v.line.ledger), range, bucketCategories(v.line)), txHref(bucketCategories(v.line), range))
+                            : txList(
+                                budgetTransactions(txsOf(v.line.ledger), range, bucketCategories(v.line), { except: otherCats(v.line.ledger, bucketCategories(v.line)) }),
+                                txHref(bucketCategories(v.line), range, { ledger: v.line.ledger?.trim() || HOUSEHOLD, except: otherCats(v.line.ledger, bucketCategories(v.line)) }),
+                              )
                       }
                       owner={ledger === ALL_LEDGERS ? ledgerLabel(v.line.ledger, refs.people) : undefined}
                       elsewhere={
@@ -476,7 +489,14 @@ export default function BudgetPage() {
                       v={v}
                       open={expanded === v.line.seriesId}
                       onToggle={() => setExpanded(expanded === v.line.seriesId ? null : v.line.seriesId)}
-                      list={expanded === v.line.seriesId ? txList(budgetTransactions(txsOf(v.line.ledger), spanRange(v.line), bucketCategories(v.line)), txHref(bucketCategories(v.line), spanRange(v.line))) : null}
+                      list={
+                        expanded === v.line.seriesId
+                          ? txList(
+                              budgetTransactions(txsOf(v.line.ledger), spanRange(v.line), bucketCategories(v.line)),
+                              txHref(bucketCategories(v.line), spanRange(v.line), { ledger: v.line.ledger?.trim() || HOUSEHOLD }),
+                            )
+                          : null
+                      }
                       owner={ledger === ALL_LEDGERS ? ledgerLabel(v.line.ledger, refs.people) : undefined}
                       onEdit={() => setDraft(draftFromLine(v.line, newFrom))}
                     />
@@ -522,7 +542,7 @@ export default function BudgetPage() {
                           </Button>
                         </span>
                       </div>
-                      {open && <div className="mt-2 ml-4 mb-2">{txList(budgetTransactions(ledger === ALL_LEDGERS ? txs : txsOf(ledger), range, [u.category]), txHref([u.category], range))}</div>}
+                      {open && <div className="mt-2 ml-4 mb-2">{txList(budgetTransactions(ledger === ALL_LEDGERS ? txs : txsOf(ledger), range, [u.category], { exact: true }), txHref([u.category], range, { exact: true }))}</div>}
                     </div>
                   );
                 })}
