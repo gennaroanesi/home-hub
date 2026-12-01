@@ -682,7 +682,9 @@ describe("list_finance_transactions: several accounts and contributors, sorted",
   it("matches any picked account or contributor and sorts by date, size or description", async () => {
     const card = { id: "card", name: "Card", type: "CREDIT", currentBalance: -100, active: true };
     const other = { id: "other", name: "Other", type: "CHECKING", currentBalance: 0, active: true };
-    const day = (n: number) => `${thisMonth.slice(0, 8)}0${n}`;
+    // Days 1–5 of last month: all in the past whatever day today is.
+    const lastMonth = monthStart(previousDay(thisMonth));
+    const day = (n: number) => `${lastMonth.slice(0, 8)}0${n}`;
     const { ctx } = setup({
       homePerson: people,
       homeFinanceAccount: [joint, card, other],
@@ -694,7 +696,7 @@ describe("list_finance_transactions: several accounts and contributors, sorted",
         { id: "e", accountId: "joint", amount: 100, description: "Zelle", category: "Contribution", personId: "gen", date: day(5), status: "POSTED" },
       ],
     });
-    const ids = async (input: Record<string, unknown>) => ((await runOp(ctx, "list_finance_transactions", { from: thisMonth, ...input })) as any).result.transactions.map((t: any) => t.id);
+    const ids = async (input: Record<string, unknown>) => ((await runOp(ctx, "list_finance_transactions", { from: lastMonth, ...input })) as any).result.transactions.map((t: any) => t.id);
     expect(await ids({ accountIds: ["joint", "card"] })).toEqual(["e", "d", "b", "a"]);
     expect(await ids({ personIds: ["cris", "gen"], sort: "oldest" })).toEqual(["d", "e"]);
     expect(await ids({ sort: "largest" })).toEqual(["b", "d", "e", "c", "a"]);
