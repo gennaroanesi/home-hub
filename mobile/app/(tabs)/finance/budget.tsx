@@ -149,7 +149,16 @@ export default function FinanceBudget() {
           )}
 
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-            <Stat label={b.ledger === "household" ? "Planned in" : "Planned income"} value={b.planned} sub={`received ${fmtCurrency(b.received)}`} />
+            {b.toHousehold && b.toHousehold.planned > 0 ? (
+              // Funds the household: the income lines are the whole paycheck; theirs is what's left after it.
+              <Stat
+                label="After the household"
+                value={b.planned - b.toHousehold.planned}
+                sub={`received ${fmtCurrency(b.received - b.toHousehold.sent)} (${fmtCurrency(b.received, { cents: false })} − ${fmtCurrency(b.toHousehold.sent, { cents: false })} sent)`}
+              />
+            ) : (
+              <Stat label={b.ledger === "household" ? "Planned in" : "Planned income"} value={b.planned} sub={`received ${fmtCurrency(b.received)}`} />
+            )}
             <Stat
               label="Budgeted to spend"
               value={b.allocated}

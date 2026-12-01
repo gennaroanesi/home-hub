@@ -233,11 +233,28 @@ export default function BudgetPage() {
 
           {/* Headline */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Stat
-              label={ledger === HOUSEHOLD ? "We planned to put in" : ledger === ALL_LEDGERS ? "Planned income, everyone" : `${whose}'s planned income`}
-              value={view.planned}
-              sub={<IncomeGap planned={view.planned} received={view.received} inProgress={range.toIso >= today} />}
-            />
+            {view.toHousehold && view.toHousehold.planned > 0 ? (
+              // A personal budget that funds the household: the income lines
+              // are the whole paycheck; what's theirs is what's left after it.
+              <Stat
+                label={`${whose}'s, after the household`}
+                value={view.planned - view.toHousehold.planned}
+                sub={
+                  <>
+                    <IncomeGap planned={view.planned - view.toHousehold.planned} received={view.received - view.toHousehold.sent} inProgress={range.toIso >= today} />
+                    <span className="block text-default-400">
+                      income <Money value={view.received} /> − sent to the household <Money value={view.toHousehold.sent} />
+                    </span>
+                  </>
+                }
+              />
+            ) : (
+              <Stat
+                label={ledger === HOUSEHOLD ? "We planned to put in" : ledger === ALL_LEDGERS ? "Planned income, everyone" : `${whose}'s planned income`}
+                value={view.planned}
+                sub={<IncomeGap planned={view.planned} received={view.received} inProgress={range.toIso >= today} />}
+              />
+            )}
             <Stat
               label="Budgeted to spend"
               value={view.allocated}
