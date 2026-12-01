@@ -423,7 +423,10 @@ describe("splitContribution", () => {
     const { splitContribution } = await import("./budget");
     expect(splitContribution(20000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 50000 }], false)).toEqual({ amounts: [10000, 10000], rest: 0 });
     expect(splitContribution(10000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 0 }], false)).toEqual({ amounts: [10000, 0], rest: 0 });
-    expect(splitContribution(5000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 10000 }], false).amounts).toEqual([2500, 2500]);
+    // Not enough for both: in order (shortest period first), not shared.
+    expect(splitContribution(5000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 10000 }], false).amounts).toEqual([5000, 0]);
+    // November: $29.5K sent, salary $11.7K, a $43.5K vest, an RSU line of $50K a quarter: the monthly line first.
+    expect(splitContribution(29504.4, [{ budgeted: 50000, cap: 43555, rank: 3 }, { budgeted: 10000, cap: 11676.96, rank: 2 }], false).amounts.map(Math.round)).toEqual([19504, 10000]);
     expect(splitContribution(15000, [{ budgeted: 10000, cap: 11677 }], true)).toEqual({ amounts: [10000], rest: 5000 });
   });
 });

@@ -512,19 +512,25 @@ export function receivedByPersonCategory(txs: TxLike[], window: DateRange): Map<
  * A person's household contribution split across their contribution lines
  * that name income categories ("Gennaro's monthly": Income: Salary,
  * "Gennaro's RSUs": Income: RSUs). Money isn't traceable to a paycheck once
- * it's in an account, so: each line fills up to its budget but never past
- * what came in under its categories that period (`cap`); what's left goes to
- * the person's untagged lines (`rest`), or when there are none, to the tagged
- * lines with income left to cover it (then by budget). With no RSU income
- * that month, the RSU line gets nothing.
+ * it's in an account, so each line fills up to its budget but never past
+ * what came in under its categories that period (`cap`), in order: shortest
+ * period first (`rank`; the regular monthly contribution is covered before a
+ * quarterly RSU one), then the order given. What's left goes to the person's
+ * untagged lines (`rest`), or when there are none, to the tagged lines with
+ * income left to cover it (then by budget). With no RSU income that month,
+ * the RSU line gets nothing.
  */
-export function splitContribution(pool: number, tagged: Array<{ budgeted: number; cap: number }>, hasUntagged: boolean): { amounts: number[]; rest: number } {
+export function splitContribution(pool: number, tagged: Array<{ budgeted: number; cap: number; rank?: number }>, hasUntagged: boolean): { amounts: number[]; rest: number } {
   const sum = (xs: number[]) => xs.reduce((s, n) => s + n, 0);
-  const have = Math.max(0, pool);
-  const target = tagged.map((t) => Math.max(0, Math.min(t.budgeted, t.cap)));
-  const want = sum(target);
-  const amounts = have >= want ? [...target] : target.map((x) => (want > 0 ? (have * x) / want : 0));
-  let rest = Math.max(0, have - sum(amounts));
+  let left = Math.max(0, pool);
+  const amounts = tagged.map(() => 0);
+  const order = tagged.map((t, i) => i).sort((a, b) => (tagged[a].rank ?? 0) - (tagged[b].rank ?? 0) || a - b);
+  for (const i of order) {
+    const take = Math.min(left, Math.max(0, Math.min(tagged[i].budgeted, tagged[i].cap)));
+    amounts[i] = take;
+    left -= take;
+  }
+  let rest = left;
   if (!hasUntagged && rest > 0 && tagged.length) {
     const room = tagged.map((t, i) => Math.max(0, t.cap - amounts[i]));
     const weights = sum(room) > 0 ? room : tagged.map((t) => Math.max(0, t.budgeted));
@@ -534,6 +540,9 @@ export function splitContribution(pool: number, tagged: Array<{ budgeted: number
   }
   return { amounts, rest };
 }
+
+/** Fill order for splitContribution: the more often a line repeats, the sooner it's covered. */
+export const PERIOD_RANK: Record<string, number> = { WEEKLY: 0, BIWEEKLY: 1, MONTHLY: 2, QUARTERLY: 3, SEMIANNUALLY: 4, ANNUALLY: 5, ONCE: 6 };
 
 /** Money in per income category ("Income: RSU"…), itemized deposits per item. */
 export function receivedByCategory(txs: TxLike[], window: DateRange): Map<string, number> {
@@ -827,7 +836,7 @@ export function householdBudget(
         continue;
       }
       // A line's own amount (a quarterly RSU line's $10K), not prorated: a vest lands in one month.
-      const { amounts, rest } = splitContribution(received.get(pid) ?? 0, tagged.map((l) => ({ budgeted: Math.abs(l.amount ?? 0), cap: cap(l) })), untagged);
+      const { amounts, rest } = splitContribution(received.get(pid) ?? 0, tagged.map((l) => ({ budgeted: Math.abs(l.amount ?? 0), cap: cap(l), rank: PERIOD_RANK[l.period ?? "MONTHLY"] ?? 2 })), untagged);
       tagged.forEach((l, i) => fundedShare.set(l.id, amounts[i]));
       fundedRest.set(pid, rest);
     }

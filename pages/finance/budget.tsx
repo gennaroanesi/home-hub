@@ -336,6 +336,17 @@ export default function BudgetPage() {
                   );
                 })
               )}
+              {(() => {
+                // Lines the Include filter hides still take their share of what came in: say so.
+                const shown = new Set(view.incomeViews.map((v) => v.line.id));
+                const hidden = fullView.incomeViews.filter((v) => !shown.has(v.line.id) && Math.abs(v.spent) >= 0.01);
+                if (!hidden.length) return null;
+                return (
+                  <p className="text-xs text-default-500">
+                    Not shown (Include): {hidden.map((v) => `${v.line.name} ${fmtCurrency(v.spent)}`).join(" · ")}
+                  </p>
+                );
+              })()}
             </CardBody>
           </Card>
 
