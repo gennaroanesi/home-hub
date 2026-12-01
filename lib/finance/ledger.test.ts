@@ -130,7 +130,7 @@ describe("ledger budgets", () => {
     expect(v.incomeViews.map((e) => [e.line.name, e.spent])).toEqual([["Cristine pay", 5000]]);
     expect(v.expenseViews.map((e) => [e.line.name, e.spent])).toEqual([["Cristine fun", 90]]);
     expect(v.spentTotal).toBe(90); // the household groceries and the transfer aren't hers
-    expect(v.toHousehold).toEqual({ planned: 2000, sent: 1620 });
+    expect(v.toHousehold).toMatchObject({ planned: 2000, sent: 1620 });
     expect(v.unallocated).toBe(5000 - 300 - 2000);
 
     const g = ledgerBudget(G, lines, txs, [], accounts, window, TODAY);
@@ -186,7 +186,7 @@ describe("transfers between personal and household accounts", () => {
       tx({ accountId: "gCard", amount: -2000, type: "TRANSFER", category: TRANSFER_CATEGORY, toAccountId: "joint" }),
     ];
     expect(ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, window, TODAY).incomeViews[0].spent).toBe(2000);
-    expect(ledgerBudget(G, lines, txs, [], accounts, window, TODAY).toHousehold).toEqual({ planned: 2500, sent: 2000 });
+    expect(ledgerBudget(G, lines, txs, [], accounts, window, TODAY).toHousehold).toMatchObject({ planned: 2500, sent: 2000 });
   });
 });
 
@@ -321,5 +321,20 @@ describe("where pay counts", () => {
     const { mine, home } = run([{ id: "pay", accountId: "gchk", date: "2026-11-14", amount: 10000, category: "Income", ledger: "household", status: "POSTED" }]);
     expect(spent(mine, "salary")).toBe(0);
     expect(spent(home, "contrib")).toBe(10000);
+  });
+});
+
+describe("filterLedgerView", () => {
+  it("leaves hidden cadences out of what's planned for the household, and out of what's left", async () => {
+    const { filterLedgerView } = await import("./ledger");
+    const base: any = {
+      planned: 12000, received: 0, allocated: 500, savingsPlanned: 0, saved: 0, spentBudgeted: 0, overspend: 0, unallocated: 0,
+      incomeViews: [], savingsViews: [], expenseViews: [{ line: { period: "MONTHLY" }, budgeted: 500, spent: 0 }],
+      toHousehold: { planned: 26667, sent: 100, byPeriod: { MONTHLY: 10000, QUARTERLY: 16667 } },
+    };
+    const v = filterLedgerView(base, new Set(["MONTHLY", "ONCE"]));
+    expect(v.toHousehold).toEqual({ planned: 10000, sent: 100, byPeriod: { MONTHLY: 10000, QUARTERLY: 16667 } });
+    expect(v.unallocated).toBe(-10500);
+    expect(filterLedgerView(base, new Set(["MONTHLY", "QUARTERLY"])).toHousehold!.planned).toBe(26667);
   });
 });

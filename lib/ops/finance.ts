@@ -7,7 +7,6 @@ import { z } from "zod/v4";
 import { listAllPages } from "../list-all";
 import {
   BUDGET_PERIODS,
-  filterBudgetView,
   householdBudget,
   bucketCategories,
   defaultChangeEnd,
@@ -27,7 +26,7 @@ import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
 import { defaultCadences, periodContaining, periodFromParam, periodRange, periodToParam } from "../finance/periods";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES } from "../finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, fundedInLedger, ledgerBudget, ledgerLabel, ledgerOf, ledgerPeople, scheduleLedger, canTakeScheduleLedger, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES } from "../finance/ledger";
 import { CSV_FORMATS, newCsvRows, parseBankCsv } from "../finance/csv-import";
 import { importHash } from "../finance/sync-engine";
 import { findRefundPurchase, mayBeRefund, refundFields, refundNote } from "../finance/refunds";
@@ -445,7 +444,7 @@ export const getFinanceBudget = defineOp({
       ledger === ALL_LEDGERS
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today)
         : ledgerBudget(ledger, lines, txs, schedules, accounts, range, today);
-    const view = { ...full, ...filterBudgetView(full, include) };
+    const view = filterLedgerView(full, include);
     const plan = (v: (typeof view.incomeViews)[number]) => ({
       seriesId: v.line.seriesId,
       id: v.line.id,

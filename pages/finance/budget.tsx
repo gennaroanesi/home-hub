@@ -31,7 +31,6 @@ import {
   budgetTxRange,
   spanRange,
   householdBudget,
-  filterBudgetView,
   listBudgetSeries,
   seedFromHistory,
   type BudgetLine,
@@ -45,7 +44,7 @@ import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
 import { CadenceFilter, useCadenceFilter } from "@/components/finance/cadence-filter";
 import { householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, ledgerBudget, ledgerLabel, linesForLedger, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, ledgerBudget, ledgerLabel, linesForLedger, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { SearchSelect } from "@/components/search-select";
 
@@ -104,7 +103,7 @@ export default function BudgetPage() {
         : ledgerBudget(ledger, lines, txs, schedules, refs.accounts, range, today),
     [ledger, ledgerPeopleList, lines, txs, schedules, refs.accounts, range, today],
   );
-  const view = useMemo(() => ({ ...fullView, ...filterBudgetView(fullView, include) }), [fullView, include]);
+  const view = useMemo(() => filterLedgerView(fullView, include), [fullView, include]);
   const series = useMemo(() => listBudgetSeries(ledger === ALL_LEDGERS ? lines : linesForLedger(lines, ledger), today), [lines, ledger, today]);
   // A line's transactions are its own ledger's share of each charge.
   const txsOf = (lineLedger: string | null | undefined) => txsForLedger(txs, refs.accounts, lineLedger?.trim() || HOUSEHOLD);
