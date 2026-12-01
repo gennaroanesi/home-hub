@@ -542,45 +542,6 @@ export function receivedByPersonCategory(txs: TxLike[], window: DateRange): Map<
   return out;
 }
 
-/**
- * A person's household contribution split across their contribution lines
- * that name income categories ("Gennaro's monthly": Income: Salary,
- * "Gennaro's RSUs": Income: RSUs). Money isn't traceable to a paycheck once
- * it's in an account, so each line fills up to its budget but never past
- * what came in under its categories that period (`cap`), in order: shortest
- * period first (`rank`; the regular monthly contribution is covered before a
- * quarterly RSU one), then the order given. What's left goes to the person's
- * untagged lines (`rest`), or when there are none, to the tagged lines in
- * the same order up to what came in under each, anything beyond to the first.
- * With no RSU income that month, the RSU line gets nothing. No ratios.
- */
-export function splitContribution(pool: number, tagged: Array<{ budgeted: number; cap: number; rank?: number }>, hasUntagged: boolean): { amounts: number[]; rest: number } {
-  let left = Math.max(0, pool);
-  const amounts = tagged.map(() => 0);
-  const order = tagged.map((t, i) => i).sort((a, b) => (tagged[a].rank ?? 0) - (tagged[b].rank ?? 0) || a - b);
-  for (const i of order) {
-    const take = Math.min(left, Math.max(0, Math.min(tagged[i].budgeted, tagged[i].cap)));
-    amounts[i] = take;
-    left -= take;
-  }
-  let rest = left;
-  if (!hasUntagged && rest > 0 && tagged.length) {
-    // No untagged line to take it: past their budgets, up to what came in under
-    // each, in the same order; anything beyond goes to the first line.
-    for (const i of order) {
-      const take = Math.min(rest, Math.max(0, tagged[i].cap - amounts[i]));
-      amounts[i] += take;
-      rest -= take;
-    }
-    if (rest > 0) amounts[order[0]] += rest;
-    rest = 0;
-  }
-  return { amounts, rest };
-}
-
-/** Fill order for splitContribution: the more often a line repeats, the sooner it's covered. */
-export const PERIOD_RANK: Record<string, number> = { WEEKLY: 0, BIWEEKLY: 1, MONTHLY: 2, QUARTERLY: 3, SEMIANNUALLY: 4, ANNUALLY: 5, ONCE: 6 };
-
 /** Money in per income category ("Income: RSU"…), itemized deposits per item. */
 export function receivedByCategory(txs: TxLike[], window: DateRange): Map<string, number> {
   const out = new Map<string, number>();
@@ -809,15 +770,6 @@ export function householdBudget(
   /** Contributions that didn't arrive as money in, per person (paid for the household directly; lib/finance/ledger.ts). */
   inKind?: Map<string, number>,
   /**
-   * The household's view: each person's income by category, wherever it
-   * landed. Contribution lines naming income categories then split the
-   * person's contribution by source (splitContribution) instead of
-   * measuring income that landed in the household itself.
-   */
-  fundedBy?: Map<string, Map<string, number>>,
-  /** Already-split amounts per contribution line (seriesId), e.g. summed month by month over a quarter (ledger.ts). */
-  fundedSplit?: Map<string, number>,
-  /**
    * A personal view: what the person sent to the household, by what funded
    * it (the household line's income categories; [] = untagged). Income lines
    * are measured net of it (ledger.ts ledgerBudget).
@@ -845,11 +797,14 @@ export function householdBudget(
     const planned = peers.reduce((s, p) => s + budgetedForRange(p, window), 0);
     return planned > 0 ? (total * budgetedForRange(l, window)) / planned : total / peers.length;
   };
-  // Income lines that name categories measure those ("Income: RSU": a vest
-  // tagged so); the others share what's left of their person's income.
+  // Income lines that name categories measure only money tagged so, from
+  // their person ("Income: RSUs": a vest, or in the household a transfer the
+  // person tagged as RSU money); the others share what's left of that
+  // person's money. Nothing is inferred: untagged money never fills a tagged line.
   const incomeCatLines = inForce.filter((l) => budgetKind(l) === "INCOME" && bucketCategories(l).length > 0);
-  const incomeByCat = rollUpCategories(receivedByCategory(txs, window), incomeCatLines.flatMap(bucketCategories));
-  const catIncomeOf = (l: BudgetLine) => bucketCategories(l).reduce((s, c) => s + (incomeByCat.get(c) ?? 0), 0);
+  const byPersonCat = receivedByPersonCategory(txs, window);
+  const catIncomeOf = (l: BudgetLine) =>
+    [...(byPersonCat.get(l.personId ?? "") ?? new Map<string, number>()).entries()].filter(([c]) => coveringCategory(c, bucketCategories(l)) != null).reduce((s, [, n]) => s + n, 0);
   const takenByPerson = new Map<string, number>();
   for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
   // Personal view: what went to the household comes off the income lines it was funded by.
@@ -857,37 +812,16 @@ export function householdBudget(
   const overlaps = (a: string[], b: string[]) => a.length > 0 && b.length > 0 && (a.some((c) => coveringCategory(c, b) != null) || b.some((c) => coveringCategory(c, a) != null));
   const outFor = (l: BudgetLine) => out.filter((o) => overlaps(o.categories, bucketCategories(l))).reduce((s, o) => s + o.amount, 0);
   const unmatchedOut = out.filter((o) => !incomeCatLines.some((l) => overlaps(o.categories, bucketCategories(l)))).reduce((s, o) => s + o.amount, 0);
-  // Household contribution lines by source (fundedBy): a share of what each person sent.
-  const fundedShare = new Map<string, number>();
-  const fundedRest = new Map<string, number>();
-  if (fundedBy) {
-    for (const pid of new Set(incomeCatLines.map((l) => l.personId ?? ""))) {
-      const tagged = incomeCatLines.filter((l) => (l.personId ?? "") === pid);
-      const untagged = inForce.some((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
-      const income = [...(fundedBy.get(pid) ?? new Map<string, number>()).entries()];
-      const cap = (l: BudgetLine) => income.filter(([c]) => coveringCategory(c, bucketCategories(l)) != null).reduce((s, [, n]) => s + n, 0);
-      if (fundedSplit) {
-        const amounts = tagged.map((l) => fundedSplit.get(l.seriesId) ?? 0);
-        tagged.forEach((l, i) => fundedShare.set(l.id, amounts[i]));
-        fundedRest.set(pid, untagged ? Math.max(0, (received.get(pid) ?? 0) - amounts.reduce((s, n) => s + n, 0)) : 0);
-        continue;
-      }
-      // A line's own amount (a quarterly RSU line's $10K), not prorated: a vest lands in one month.
-      const { amounts, rest } = splitContribution(received.get(pid) ?? 0, tagged.map((l) => ({ budgeted: Math.abs(l.amount ?? 0), cap: cap(l), rank: PERIOD_RANK[l.period ?? "MONTHLY"] ?? 2 })), untagged);
-      tagged.forEach((l, i) => fundedShare.set(l.id, amounts[i]));
-      fundedRest.set(pid, rest);
-    }
-  }
   const views = inForce.map((l) => {
     const kind = budgetKind(l);
     if (kind === "INCOME") {
       const pid = l.personId ?? "";
       if (bucketCategories(l).length) {
-        const got = fundedBy ? fundedShare.get(l.id) ?? 0 : catIncomeOf(l) - outFor(l);
+        const got = catIncomeOf(l) - outFor(l);
         return computeLineView(l, window, spentByCat, committed, new Map([[pid, Math.max(0, got)]]), todayIso, saved);
       }
       const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
-      const pool = fundedBy ? (fundedRest.get(pid) ?? received.get(pid) ?? 0) : Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0) - unmatchedOut);
+      const pool = Math.max(0, (received.get(pid) ?? 0) - (takenByPerson.get(pid) ?? 0) - unmatchedOut);
       const mine = new Map([[pid, shareOf(l, peers, pool)]]);
       return computeLineView(l, window, spentByCat, committed, mine, todayIso, saved);
     }

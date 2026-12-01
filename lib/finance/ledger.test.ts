@@ -381,85 +381,49 @@ describe("Gennaro's month: $10K to the household, an allowance for himself", () 
   });
 });
 
-describe("household contribution lines by source (Income: Salary / Income: RSUs)", () => {
+describe("contribution lines count what's tagged, nothing inferred", () => {
   const accounts = [
     { id: "joint", ownerPersonIds: [] },
     { id: "gchk", ownerPersonIds: [G] },
     { id: "schwab", ownerPersonIds: [G] },
   ];
   const lines = [
-    line({ seriesId: "monthly", name: "Gennaro's monthly", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] }),
-    line({ seriesId: "rsu", name: "Gennaro's RSUs", kind: "INCOME", personId: G, amount: 10000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
-  ];
-  const q1 = { fromIso: "2027-01-01", toIso: "2027-03-31", label: "Q1" };
-  const feb = { fromIso: "2027-02-01", toIso: "2027-02-28", label: "Feb" };
-  const jan = { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" };
-  const t = (date: string, o: Record<string, unknown>) => tx({ date, ...o });
-  // Jan: salary, $10K to joint. Feb: salary + an RSU sale on the 18th, $20K to joint.
-  const txs = [
-    t("2027-01-15", { accountId: "gchk", amount: 11677, category: "Income: Salary" }),
-    t("2027-01-16", { accountId: "joint", amount: 10000, category: "Contribution", personId: G }),
-    t("2027-02-15", { accountId: "gchk", amount: 11677, category: "Income: Salary" }),
-    t("2027-02-18", { accountId: "schwab", amount: 50000, category: "Income: RSUs" }),
-    t("2027-02-19", { accountId: "joint", amount: 20000, category: "Contribution", personId: G }),
-  ];
-  const spent = (w: typeof feb) => Object.fromEntries(ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, w, "2027-03-31").incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]));
-
-  it("a month with no RSU income: it all goes to the monthly line", () => {
-    expect(spent(jan)).toEqual({ monthly: 10000, rsu: 0 });
-  });
-
-  it("the quarter: the monthly line fills from salary, the RSU line from the sale", () => {
-    expect(spent(q1)).toEqual({ monthly: 20000, rsu: 10000 });
-  });
-
-  it("February: $10K to the monthly line, the rest to the RSU line", () => {
-    expect(spent(feb)).toEqual({ monthly: 10000, rsu: 10000 });
-  });
-});
-
-describe("splitContribution", () => {
-  it("fills each line up to its budget, never past what came in under it", async () => {
-    const { splitContribution } = await import("./budget");
-    expect(splitContribution(20000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 50000 }], false)).toEqual({ amounts: [10000, 10000], rest: 0 });
-    expect(splitContribution(10000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 0 }], false)).toEqual({ amounts: [10000, 0], rest: 0 });
-    // Not enough for both: in order (shortest period first), not shared.
-    expect(splitContribution(5000, [{ budgeted: 10000, cap: 11677 }, { budgeted: 10000, cap: 10000 }], false).amounts).toEqual([5000, 0]);
-    // November: $29.5K sent, salary $11.7K, a $43.5K vest, an RSU line of $50K a quarter: the monthly line first.
-    expect(splitContribution(29504.4, [{ budgeted: 50000, cap: 43555, rank: 3 }, { budgeted: 10000, cap: 11676.96, rank: 2 }], false).amounts.map(Math.round)).toEqual([19504, 10000]);
-    expect(splitContribution(15000, [{ budgeted: 10000, cap: 11677 }], true)).toEqual({ amounts: [10000], rest: 5000 });
-  });
-});
-
-describe("a personal budget is what's left after the household", () => {
-  const accounts = [
-    { id: "joint", ownerPersonIds: [] },
-    { id: "gchk", ownerPersonIds: [G] },
-    { id: "schwab", ownerPersonIds: [G] },
-  ];
-  const lines = [
-    line({ seriesId: "h-monthly", name: "Gennaro's monthly", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] }),
+    line({ seriesId: "h-monthly", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000 }),
     line({ seriesId: "h-rsu", name: "Gennaro's RSUs", kind: "INCOME", personId: G, amount: 10000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
     line({ seriesId: "p-salary", name: "Salary for personal use", kind: "INCOME", personId: G, ledger: G, amount: 1000, categories: ["Income: Salary"] }),
     line({ seriesId: "p-rsu", name: "RSUs", kind: "INCOME", personId: G, ledger: G, amount: 25000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
     line({ seriesId: "flying", name: "Flying", categories: ["Flying"], amount: 900, ledger: G }),
   ];
   const feb = { fromIso: "2027-02-01", toIso: "2027-02-28", label: "Feb" };
+  const jan = { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" };
   const txs = [
+    // Jan: salary, $10K to joint, untagged.
+    tx({ date: "2027-01-15", accountId: "gchk", amount: 11677, category: "Income: Salary" }),
+    tx({ date: "2027-01-16", accountId: "gchk", amount: -10000, category: TRANSFER_CATEGORY }),
+    tx({ date: "2027-01-16", accountId: "joint", amount: 10000, category: TRANSFER_CATEGORY }),
+    // Feb: salary; an RSU sale; $7.5K to joint untagged; $10K from Schwab tagged Income: RSUs; a $2.5K bill paid directly.
     tx({ date: "2027-02-15", accountId: "gchk", amount: 11677, category: "Income: Salary" }),
     tx({ date: "2027-02-18", accountId: "schwab", amount: 50000, category: "Income: RSUs" }),
-    tx({ date: "2027-02-19", accountId: "joint", amount: 17500, category: "Contribution", personId: G }),
-    tx({ date: "2027-02-20", accountId: "gchk", amount: -2500, category: "Mortgage", ledger: HOUSEHOLD }),
-    tx({ date: "2027-02-21", accountId: "gchk", amount: -300, category: "Flying" }),
+    tx({ date: "2027-02-19", accountId: "gchk", amount: -7500, category: TRANSFER_CATEGORY }),
+    tx({ date: "2027-02-19", accountId: "joint", amount: 7500, category: TRANSFER_CATEGORY }),
+    tx({ date: "2027-02-20", accountId: "schwab", amount: -10000, category: TRANSFER_CATEGORY }),
+    tx({ date: "2027-02-20", accountId: "joint", amount: 10000, category: "Income: RSUs", personId: G }),
+    tx({ date: "2027-02-21", accountId: "gchk", amount: -2500, category: "Mortgage", ledger: HOUSEHOLD }),
+    tx({ date: "2027-02-22", accountId: "gchk", amount: -300, category: "Flying" }),
   ];
+  const spent = (ledger: string, w: typeof feb) => Object.fromEntries(ledgerBudget(ledger, lines, txs, [], accounts, w, "2027-02-28").incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]));
 
-  it("each personal income line is its income minus what the household line it funds took", () => {
-    const home = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, feb, "2027-02-28");
-    expect(Object.fromEntries(home.incomeViews.map((v) => [v.line.seriesId, v.spent]))).toEqual({ "h-monthly": 10000, "h-rsu": 10000 });
-    const mine = ledgerBudget(G, lines, txs, [], accounts, feb, "2027-02-28");
-    expect(Object.fromEntries(mine.incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]))).toEqual({ "p-salary": 1677, "p-rsu": 40000 });
-    expect(mine.toHousehold).toMatchObject({ sent: 20000 });
-    expect(mine.expenseViews.map((v) => [v.line.name, v.spent])).toEqual([["Flying", 300]]);
+  it("a month with nothing tagged RSU: the RSU line gets nothing, whatever came in", () => {
+    expect(spent(HOUSEHOLD, jan)).toEqual({ "h-monthly": 10000, "h-rsu": 0 });
+  });
+
+  it("the RSU line counts only the transfer tagged Income: RSUs; the untagged line takes the rest", () => {
+    expect(spent(HOUSEHOLD, feb)).toEqual({ "h-monthly": 7500 + 2500, "h-rsu": 10000 });
+  });
+
+  it("personal lines lose what the household line with the same tag took", () => {
+    // RSUs: $50K − $10K tagged to the household. Salary: nothing went out tagged Salary.
+    expect(spent(G, feb)).toEqual({ "p-salary": 11677, "p-rsu": 40000 });
   });
 });
 
@@ -470,7 +434,7 @@ describe("a transfer into joint the sync didn't pair", () => {
       { id: "joint", ownerPersonIds: [] },
       { id: "gchk", ownerPersonIds: [G] },
     ];
-    const lines = [line({ seriesId: "gen", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000, categories: ["Income: Salary"] })];
+    const lines = [line({ seriesId: "gen", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000 })];
     const txs = [
       tx({ id: "in1", date: "2026-11-20", accountId: "joint", amount: 5600, category: TRANSFER_CATEGORY }),
       tx({ id: "in2", date: "2026-11-20", accountId: "joint", amount: 150, category: TRANSFER_CATEGORY }),
@@ -498,15 +462,34 @@ describe("a linked transfer also tagged Contribution + person by hand", () => {
 });
 
 describe("splits without ratios", () => {
-  it("leftover past every budget fills by what came in, in order", async () => {
-    const { splitContribution } = await import("./budget");
-    // $25K sent: monthly $10K (salary $11,677), RSU $10K (vest $50K); the extra $5K: $1,677 more to monthly, then RSU.
-    expect(splitContribution(25000, [{ budgeted: 10000, cap: 11677, rank: 2 }, { budgeted: 10000, cap: 50000, rank: 3 }], false).amounts).toEqual([11677, 13323]);
-  });
   it("an existing pair of lines that would share an amount shows as an issue", async () => {
     const { validateBudgetHistory } = await import("./budget");
     const a = line({ seriesId: "a", name: "Keep A", kind: "SAVINGS", amount: 1 });
     const b = line({ seriesId: "b", name: "Keep B", kind: "SAVINGS", amount: 1 });
     expect(validateBudgetHistory([a, b], "2026-11-15").map((i) => i.kind)).toContain("shared-slot");
+  });
+});
+
+describe("Gennaro's setup: salary untagged on both sides, RSUs tagged on both", () => {
+  it("personal salary is what's left after the untagged sends; RSUs after the tagged one", () => {
+    const accounts = [{ id: "joint", ownerPersonIds: [] }, { id: "gchk", ownerPersonIds: [G] }, { id: "schwab", ownerPersonIds: [G] }];
+    const lines = [
+      line({ seriesId: "h-monthly", name: "Gennaro", kind: "INCOME", personId: G, amount: 10000 }),
+      line({ seriesId: "h-rsu", name: "Gennaro's RSUs", kind: "INCOME", personId: G, amount: 10000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
+      line({ seriesId: "p-salary", name: "Mine", kind: "INCOME", personId: G, ledger: G, amount: 1000 }),
+      line({ seriesId: "p-rsu", name: "RSUs", kind: "INCOME", personId: G, ledger: G, amount: 25000, period: "QUARTERLY", categories: ["Income: RSUs"] }),
+    ];
+    const feb = { fromIso: "2027-02-01", toIso: "2027-02-28", label: "Feb" };
+    const txs = [
+      tx({ date: "2027-02-15", accountId: "gchk", amount: 11677, category: "Income: Salary" }),
+      tx({ date: "2027-02-18", accountId: "schwab", amount: 50000, category: "Income: RSUs" }),
+      tx({ date: "2027-02-19", accountId: "gchk", amount: -7500, category: TRANSFER_CATEGORY }),
+      tx({ date: "2027-02-19", accountId: "joint", amount: 7500, category: TRANSFER_CATEGORY }),
+      tx({ date: "2027-02-20", accountId: "schwab", amount: -10000, category: TRANSFER_CATEGORY }),
+      tx({ date: "2027-02-20", accountId: "joint", amount: 10000, category: "Income: RSUs", personId: G }),
+      tx({ date: "2027-02-21", accountId: "gchk", amount: -2500, category: "Mortgage", ledger: HOUSEHOLD }),
+    ];
+    const mine = ledgerBudget(G, lines, txs, [], accounts, feb, "2027-02-28");
+    expect(Object.fromEntries(mine.incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]))).toEqual({ "p-salary": 11677 - 10000, "p-rsu": 40000 });
   });
 });

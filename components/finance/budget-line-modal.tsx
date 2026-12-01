@@ -246,7 +246,7 @@ export function BudgetLineModal({
                 description={
                   personal
                     ? 'Income categories this line measures, e.g. "Income: RSU" for vests tagged so (in brokerage too). Empty: a share of their other income.'
-                    : 'Funded by: what they send to the household counts here up to this line\'s amount, but never more than came in under these categories that month (e.g. "Income: RSUs": nothing in a month with no RSUs). Their other lines take the rest. Empty: all they send.'
+                    : 'Only money arriving in the household tagged with these categories and naming them counts here (e.g. the transfer from an RSU sale, tagged "Income: RSUs" + them, or one item of an itemized deposit). Empty: everything else they send (transfers, bills paid directly).'
                 }
                 options={[...new Set([...catOptions.filter(isIncomeCategory), ...d.categories.filter(isIncomeCategory)])].map((c) => ({ key: c, label: c }))}
               />
