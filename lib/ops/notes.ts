@@ -11,13 +11,15 @@ import { noteSnippet, searchNotes } from "../note-search";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 import { hasFeature } from "../person-features";
+import { isPageNote, pageProblem, pageTitle, parsePageState } from "../note-page";
 
 const PARENT_TYPES = ["TASK", "EVENT", "TRIP", "VISIT", "PROVIDER"] as const;
 
 const NoteOut = z.object({
   id: z.string(),
   title: z.string().nullable(),
-  content: z.string().describe("Markdown"),
+  content: z.string().describe("Markdown, or for a page note (format page) the page's HTML"),
+  format: z.enum(["markdown", "page"]).describe("page = a self-contained HTML page shown interactively"),
   parentType: z.string().nullable().describe("What it's attached to; null for a standalone note"),
   parentId: z.string().nullable(),
   createdBy: z.string().nullable(),
@@ -38,6 +40,7 @@ function noteForApi(n: any, folks: Member[]): z.infer<typeof NoteOut> {
     id: n.id,
     title: n.title ?? null,
     content: n.content,
+    format: isPageNote(n) ? ("page" as const) : ("markdown" as const),
     parentType: n.parentType ?? null,
     parentId: n.parentId ?? null,
     createdBy: n.createdBy ?? null,
@@ -103,6 +106,7 @@ export const listNotes = defineOp({
     notes: z.array(
       NoteOut.extend({
         snippet: z.string().nullable().optional().describe("With a query: the content around the first match"),
+        pageState: z.record(z.string(), z.unknown()).nullable().optional().describe("With noteId, for a page note: its saved widget state"),
       }),
     ),
   }),
@@ -120,7 +124,11 @@ export const listNotes = defineOp({
     const q = input.query?.trim();
     return {
       count: found.length,
-      notes: found.slice(0, input.limit ?? 50).map((n) => ({ ...noteForApi(n, folks), ...(q ? { snippet: noteSnippet(n, q) } : {}) })),
+      notes: found.slice(0, input.limit ?? 50).map((n) => ({
+        ...noteForApi(n, folks),
+        ...(q ? { snippet: noteSnippet(n, q) } : {}),
+        ...(input.noteId && isPageNote(n) ? { pageState: parsePageState(n.pageState) } : {}),
+      })),
     };
   },
 });
@@ -130,11 +138,12 @@ export const saveNote = defineOp({
   domain: "notes",
   access: "write",
   description:
-    "Create a note or change one. Without noteId it creates a note (content required), standalone unless parentType and parentId are given. With noteId it updates what's given: appendText adds a new line at the end, which is how to add to a list without retyping it; content replaces the whole note; title renames it (null clears it); ownerNames / ownerPersonIds says whose it is (replaces the owners; [] or ['household'] makes it the household's, which is the default on create; 'both' = the adults). On create it refuses a standalone note whose title already exists for the same people and returns that note; add to it with noteId and appendText, or pass allowDuplicate. For 'add X to my Y list': find the note with list_notes, then call this with noteId and appendText (e.g. '- X' for a bullet list). Content is markdown.",
+    "Create a note or change one. A note is markdown, or with format 'page' a self-contained interactive HTML page (like a Claude artifact: HTML + CSS + JS in one file, libraries only from cdnjs / jsdelivr / unpkg; it has no network or app access, but its localStorage, or window.hh.state + hh.save(obj), is saved on the note so checkboxes and inputs keep their values; up to 350 KB). Use a page for charts, trackers, calculators or rich layouts the person asks for; when asked to update one with new data, rewrite its content. Without noteId it creates a note (content required), standalone unless parentType and parentId are given. With noteId it updates what's given: appendText adds a new line at the end, which is how to add to a list without retyping it; content replaces the whole note; title renames it (null clears it); ownerNames / ownerPersonIds says whose it is (replaces the owners; [] or ['household'] makes it the household's, which is the default on create; 'both' = the adults). On create it refuses a standalone note whose title already exists for the same people and returns that note; add to it with noteId and appendText, or pass allowDuplicate. For 'add X to my Y list': find the note with list_notes, then call this with noteId and appendText (e.g. '- X' for a bullet list). Content is markdown.",
   input: z.object({
     noteId: z.string().optional().describe("Note to update. Leave out to create."),
     title: z.string().nullable().optional().describe("Optional headline."),
-    content: z.string().optional().describe("Markdown. Replaces the whole note when updating."),
+    content: z.string().optional().describe("Markdown, or the page's full HTML for a page note. Replaces the whole note when updating."),
+    format: z.enum(["markdown", "page"]).optional().describe("page = content is a self-contained HTML page. Default markdown on create; when updating, leave out to keep it."),
     appendText: z.string().optional().describe("Added on a new line at the end of the note."),
     parentType: z.enum(PARENT_TYPES).optional().describe("Attach a new note to this kind of record. Needs parentId."),
     parentId: z.string().optional().describe("Record to attach a new note to. Needs parentType."),
@@ -152,6 +161,7 @@ export const saveNote = defineOp({
       throw new OpError("Send content to replace the note or appendText to add to it, not both");
     }
     if (input.content !== undefined && !input.content.trim()) throw new OpError("A note can't be empty");
+    const asPage = (fmt: string | null | undefined) => (input.format ? input.format === "page" : fmt === "PAGE");
     const append = input.appendText?.trim();
     if (input.appendText !== undefined && !append) throw new OpError("appendText is empty");
     const folks = await household(ctx);
@@ -161,13 +171,24 @@ export const saveNote = defineOp({
       if (input.parentType || input.parentId) throw new OpError("A note's parent can't be changed");
       const { data: existing } = await ctx.client.models.homeNote.get({ id: input.noteId });
       if (!existing) throw new OpError(`No note ${input.noteId}. Use list_notes to find the id.`);
+      const page = asPage(existing.format);
+      if (page && append) throw new OpError("A page note can't be appended to: send its whole HTML as content");
       const content = append ? `${existing.content.replace(/\s+$/, "")}\n${append}` : input.content;
-      if (content === undefined && title === undefined && owners === undefined) throw new OpError("Nothing to change");
+      if (page && content !== undefined) {
+        const problem = pageProblem(content);
+        if (problem) throw new OpError(problem);
+      } else if (page && input.format && !isPageNote(existing)) {
+        const problem = pageProblem(existing.content);
+        if (problem) throw new OpError(`${problem}: send the page's HTML as content`);
+      }
+      const formatChange = input.format !== undefined && page !== isPageNote(existing);
+      if (content === undefined && title === undefined && owners === undefined && !formatChange) throw new OpError("Nothing to change");
       const r = await ctx.client.models.homeNote.update({
         id: existing.id,
         ...(content !== undefined ? { content } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(owners !== undefined ? { ownerPersonIds: owners } : {}),
+        ...(formatChange ? { format: page ? ("PAGE" as const) : ("MARKDOWN" as const) } : {}),
       });
       if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Save failed");
       return { action: "updated" as const, note: noteForApi(r.data, folks) };
@@ -175,6 +196,11 @@ export const saveNote = defineOp({
 
     const content = input.content ?? append;
     if (!content) throw new OpError("content is required to create a note");
+    const page = asPage(null);
+    if (page) {
+      const problem = pageProblem(content);
+      if (problem) throw new OpError(problem);
+    }
     if (!input.parentType !== !input.parentId) throw new OpError("parentType and parentId must be provided together");
     if (title && !input.parentId && !input.allowDuplicate) {
       // Only a clash if someone would see both: two people can each keep
@@ -190,8 +216,10 @@ export const saveNote = defineOp({
     }
     const via = ctx.actor.via;
     const r = await ctx.client.models.homeNote.create({
-      title: title ?? null,
+      // A page without a title takes its <title>.
+      title: title ?? (page ? pageTitle(content) : null),
       content,
+      format: page ? "PAGE" : "MARKDOWN",
       parentType: input.parentType ?? null,
       parentId: input.parentId ?? null,
       ownerPersonIds: owners ?? [],

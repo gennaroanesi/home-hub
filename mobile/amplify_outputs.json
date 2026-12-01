@@ -9902,6 +9902,22 @@
               "isRequired": true,
               "attributes": []
             },
+            "format": {
+              "name": "format",
+              "isArray": false,
+              "type": {
+                "enum": "HomeNoteFormat"
+              },
+              "isRequired": false,
+              "attributes": []
+            },
+            "pageState": {
+              "name": "pageState",
+              "isArray": false,
+              "type": "AWSJSON",
+              "isRequired": false,
+              "attributes": []
+            },
             "createdBy": {
               "name": "createdBy",
               "isArray": false,
@@ -14098,6 +14114,13 @@
             "TRIP",
             "VISIT",
             "PROVIDER"
+          ]
+        },
+        "HomeNoteFormat": {
+          "name": "HomeNoteFormat",
+          "values": [
+            "MARKDOWN",
+            "PAGE"
           ]
         },
         "HomeUsageEventPlatform": {

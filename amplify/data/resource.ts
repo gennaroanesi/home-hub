@@ -1741,6 +1741,11 @@ const schema = a
         parentId: a.id(),
         title: a.string(), // optional headline; rest of the note is markdown
         content: a.string().required(),
+        // PAGE: content is a self-contained HTML page shown in a sandboxed
+        // frame (lib/note-page.ts); null / MARKDOWN = markdown.
+        format: a.enum(["MARKDOWN", "PAGE"]),
+        // A page's saved widget state (its localStorage / hh.save), JSON.
+        pageState: a.json(),
         createdBy: a.string(),
         // Whose note: empty = household (everyone's), like a task's
         // assignedPersonIds. A person filter shows theirs + the household's

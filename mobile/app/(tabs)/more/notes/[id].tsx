@@ -12,6 +12,7 @@ import { usePeople } from "../../../../lib/use-people";
 import { FinanceHeader, HeaderButton, fs } from "../../../../components/finance/ui";
 import { Markdown } from "../../../../components/Markdown";
 import { NoteEditorSheet } from "../../../../components/NoteEditorSheet";
+import { NotePageView } from "../../../../components/NotePageView";
 import { noteOwnerLabel } from "../../../../../lib/note-owners";
 import { fmtDate } from "../../../../../lib/finance/dates";
 
@@ -70,6 +71,11 @@ export default function NoteScreen() {
         </View>
       ) : note === null ? (
         <Text style={fs.empty}>This note isn't here anymore.</Text>
+      ) : note.format === "page" ? (
+        // An interactive page fills the screen.
+        <View style={{ flex: 1, paddingHorizontal: 12, paddingBottom: 12 }}>
+          <NotePageView key={note.updatedAt ?? note.id} noteId={note.id} html={note.content} pageState={note.pageState ?? null} />
+        </View>
       ) : (
         <ScrollView contentContainerStyle={fs.body}>
           <View style={[fs.chipRow, { alignItems: "center" }]}>

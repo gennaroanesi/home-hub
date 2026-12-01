@@ -12,7 +12,7 @@ import { callOp, type OpCallResult } from "../../../../lib/ops";
 import { usePeople } from "../../../../lib/use-people";
 import { Chip, FinanceHeader, HeaderButton, fs } from "../../../../components/finance/ui";
 import { NoteEditorSheet } from "../../../../components/NoteEditorSheet";
-import { notePreview, noteSnippet, searchNotes } from "../../../../../lib/note-search";
+import { notePreview, noteSnippet, noteText, searchNotes } from "../../../../../lib/note-search";
 import { noteOwnerLabel, noteVisibleTo } from "../../../../../lib/note-owners";
 import { fmtDate } from "../../../../../lib/finance/dates";
 
@@ -89,10 +89,10 @@ export default function NotesList() {
           {shown.map((n) => (
             <Pressable key={n.id} onPress={() => router.push(`/more/notes/${n.id}` as any)} style={({ pressed }) => [fs.card, pressed && fs.pressed]}>
               <Text style={[fs.cardTitle]} numberOfLines={1}>
-                {n.title?.trim() || notePreview(n.content, 60) || "(empty)"}
+                {n.title?.trim() || notePreview(noteText(n), 60) || "(empty)"}
               </Text>
               <Text style={fs.text} numberOfLines={3}>
-                {(query.trim() && noteSnippet(n, query)) || notePreview(n.content)}
+                {(query.trim() && noteSnippet(n, query)) || (n.format === "page" ? `Interactive page · ${notePreview(noteText(n), 100)}` : notePreview(n.content))}
               </Text>
               <View style={[fs.chipRow, { alignItems: "center" }]}>
                 <View style={fs.pill}>

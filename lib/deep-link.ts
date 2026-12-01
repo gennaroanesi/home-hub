@@ -96,7 +96,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "shopping":
       return "/more/shopping";
     case "notes":
-      return "/more/notes";
+      return q("note") ? `/more/notes/${enc(q("note")!)}` : "/more/notes";
     case "reminders":
       return "/more/reminders";
     case "devices":

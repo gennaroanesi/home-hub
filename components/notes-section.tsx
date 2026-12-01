@@ -19,6 +19,8 @@ import { FaPen, FaPlus, FaStickyNote, FaTrash } from "react-icons/fa";
 
 import { NoteModal, type NoteParentType } from "@/components/note-modal";
 import type { Schema } from "@/amplify/data/resource";
+import { NotePageFrame } from "@/components/note-page-frame";
+import { isPageNote } from "@/lib/note-page";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -175,9 +177,13 @@ export function NotesSection({
                 </Button>
               </div>
             </div>
-            <div data-color-mode="light" className="text-sm">
-              <Markdown source={n.content ?? ""} />
-            </div>
+            {isPageNote(n) ? (
+              <NotePageFrame noteId={n.id} html={n.content ?? ""} pageState={n.pageState} maxHeight={600} />
+            ) : (
+              <div data-color-mode="light" className="text-sm">
+                <Markdown source={n.content ?? ""} />
+              </div>
+            )}
           </div>
         ))}
       </div>

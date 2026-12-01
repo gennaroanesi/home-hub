@@ -159,3 +159,28 @@ describe("list_notes search", () => {
     expect(plain.result.notes[0].snippet).toBeUndefined();
   });
 });
+
+describe("page notes", () => {
+  const html = "<!doctype html><html><head><title>Grocery spend</title></head><body><h1>By month</h1><script>localStorage.setItem('x','1')</script></body></html>";
+
+  it("creates a page note titled from its <title>, searchable by its text, with its state for one note", async () => {
+    const { ctx, rows } = setup([]);
+    const out: any = await runOp(ctx, "save_note", { content: html, format: "page" });
+    expect(out.result.note).toMatchObject({ title: "Grocery spend", format: "page" });
+    expect(rows[0].format).toBe("PAGE");
+    rows[0].pageState = JSON.stringify({ __localStorage: { x: "1" } });
+    const found: any = await runOp(ctx, "list_notes", { query: "by month" });
+    expect(found.result.notes.map((n: any) => n.id)).toEqual([rows[0].id]);
+    expect(found.result.notes[0].pageState).toBeUndefined();
+    const one: any = await runOp(ctx, "list_notes", { noteId: rows[0].id });
+    expect(one.result.notes[0].pageState).toEqual({ __localStorage: { x: "1" } });
+  });
+
+  it("refuses appending to a page, and a page that isn't HTML", async () => {
+    const { ctx, rows } = setup([]);
+    await runOp(ctx, "save_note", { content: html, format: "page" });
+    expect(await runOp(ctx, "save_note", { noteId: rows[0].id, appendText: "more" })).toMatchObject({ error: expect.stringContaining("can't be appended") });
+    expect(await runOp(ctx, "save_note", { content: "plain words", format: "page" })).toMatchObject({ error: expect.stringContaining("HTML") });
+    expect(await runOp(ctx, "save_note", { noteId: rows[0].id, title: "Renamed" })).toMatchObject({ result: { note: { title: "Renamed", format: "page" } } });
+  });
+});

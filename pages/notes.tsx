@@ -27,6 +27,8 @@ import {
 
 import DefaultLayout from "@/layouts/default";
 import { NoteEditor, type NoteParentType } from "@/components/note-editor";
+import { NotePageFrame } from "@/components/note-page-frame";
+import { isPageNote } from "@/lib/note-page";
 import type { Schema } from "@/amplify/data/resource";
 import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
@@ -87,6 +89,8 @@ export default function NotesPage() {
   const filter = filterRaw as "ALL" | NoteParentType | "STANDALONE";
   const setFilter = (v: "ALL" | NoteParentType | "STANDALONE") => setFilterRaw(v);
   const [search, setSearch] = useUrlState("q");
+  // ?note=<id>: just that note (a link from the phone, or shared).
+  const [onlyNote, setOnlyNote] = useUrlState("note");
   const [people, setPeople] = useState<Person[]>([]);
   const [personFilter, setPersonFilter] = useUrlState("person", "all");
   // The note being edited in place ("new" = the blank one at the top).
@@ -141,6 +145,7 @@ export default function NotesPage() {
   }, []);
 
   const filtered = useMemo(() => {
+    if (onlyNote) return notes.filter((n) => n.id === onlyNote);
     let result = notes.filter((n) => noteVisibleTo(n, personFilter));
     if (filter === "STANDALONE") {
       result = result.filter((n) => !n.parentType || !n.parentId);
@@ -151,7 +156,7 @@ export default function NotesPage() {
     // hits first (lib/note-search.ts, same as list_notes).
     return searchNotes(result, search, (n) => (n.parentType && n.parentId ? parentLabel(n) : ""));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notes, filter, search, parents, personFilter]);
+  }, [notes, filter, search, parents, personFilter, onlyNote]);
 
   function parentLabel(n: Note): string {
     if (!n.parentType || !n.parentId) return "—";
@@ -267,6 +272,13 @@ export default function NotesPage() {
           </Card>
         )}
 
+        {onlyNote && (
+          <div className="mb-2">
+            <Button size="sm" variant="flat" onPress={() => setOnlyNote(null)}>
+              Show all notes
+            </Button>
+          </div>
+        )}
         <div className="flex flex-col gap-3">
           {editingId === "new" && (
             <Card>
@@ -359,9 +371,13 @@ export default function NotesPage() {
                 </CardHeader>
                 <CardBody className="px-4 pt-0 pb-3">
                   {/* Double-click the text to edit it there (links still open on a single click). */}
-                  <div data-color-mode="light" className="text-sm" onDoubleClick={() => openEdit(n)}>
-                    <Markdown source={n.content ?? ""} />
-                  </div>
+                  {isPageNote(n) ? (
+                    <NotePageFrame noteId={n.id} html={n.content ?? ""} pageState={n.pageState} />
+                  ) : (
+                    <div data-color-mode="light" className="text-sm" onDoubleClick={() => openEdit(n)}>
+                      <Markdown source={n.content ?? ""} />
+                    </div>
+                  )}
                 </CardBody>
               </Card>
             );

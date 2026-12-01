@@ -3,11 +3,20 @@
 // e.g. the parent's name on the web), ignoring case and accents. Results rank
 // title hits first, then by how many words hit the title, then newest edit.
 
+import { isPageNote, pageText } from "./note-page";
+
 export interface SearchableNote {
   title?: string | null;
   content?: string | null;
+  /** PAGE: content is HTML (lib/note-page.ts); search and previews read its text. */
+  format?: string | null;
   updatedAt?: string | null;
   createdAt?: string | null;
+}
+
+/** What a note says: its markdown, or a page note's text without the HTML. */
+export function noteText(n: SearchableNote): string {
+  return isPageNote(n) ? pageText(n.content ?? "") : n.content ?? "";
 }
 
 /** Lowercase, accents off ("café" → "cafe"), so "cafe" finds both. */
@@ -26,7 +35,7 @@ export function queryWords(query: string | null | undefined): string[] {
 export function noteSearchScore(n: SearchableNote, words: string[], extra = ""): number {
   if (!words.length) return 1;
   const title = foldText(n.title ?? "");
-  const hay = `${title}\n${foldText(n.content ?? "")}\n${foldText(extra)}`;
+  const hay = `${title}\n${foldText(noteText(n))}\n${foldText(extra)}`;
   if (!words.every((w) => hay.includes(w))) return 0;
   const inTitle = words.filter((w) => title.includes(w)).length;
   const phrase = words.join(" ");
@@ -48,7 +57,7 @@ export function searchNotes<N extends SearchableNote>(notes: N[], query: string 
 /** ~maxLen chars of content around the first query word, on one line; null without a content hit. */
 export function noteSnippet(n: SearchableNote, query: string | null | undefined, maxLen = 160): string | null {
   const words = queryWords(query);
-  const content = (n.content ?? "").replace(/\s+/g, " ").trim();
+  const content = noteText(n).replace(/\s+/g, " ").trim();
   if (!words.length || !content) return null;
   // foldText keeps length for ordinary text; fall back to the start if not.
   const folded = foldText(content);

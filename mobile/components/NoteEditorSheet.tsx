@@ -9,7 +9,7 @@ import { callOp } from "../lib/ops";
 import { Chip, fs } from "./finance/ui";
 import { Field, FormSheet, Input } from "./finance/form";
 
-export type EditableNote = { id?: string; title?: string | null; content?: string; ownerPersonIds?: string[] };
+export type EditableNote = { id?: string; title?: string | null; content?: string; ownerPersonIds?: string[]; format?: string | null };
 
 export function NoteEditorSheet({
   note,
@@ -24,14 +24,15 @@ export function NoteEditorSheet({
 }) {
   const [title, setTitle] = useState(note.title ?? "");
   const [content, setContent] = useState(note.content ?? "");
+  const isPage = note.format === "page";
   const [owners, setOwners] = useState<string[]>(note.ownerPersonIds ?? []);
   const [busy, setBusy] = useState(false);
 
   async function save() {
-    if (!content.trim()) return Alert.alert("A note can't be empty");
+    if (!isPage && !content.trim()) return Alert.alert("A note can't be empty");
     setBusy(true);
     const r = note.id
-      ? await callOp("save_note", { noteId: note.id, title: title.trim() || null, content, ownerPersonIds: owners })
+      ? await callOp("save_note", { noteId: note.id, title: title.trim() || null, ...(isPage ? {} : { content }), ownerPersonIds: owners })
       : await callOp("save_note", { title: title.trim() || null, content, ownerPersonIds: owners });
     setBusy(false);
     if ("error" in r) return Alert.alert("Couldn't save", r.error);
@@ -40,7 +41,7 @@ export function NoteEditorSheet({
 
   const toggle = (id: string) => setOwners(owners.includes(id) ? owners.filter((x) => x !== id) : [...owners, id]);
   return (
-    <FormSheet visible title={note.id ? "Edit note" : "New note"} onClose={onClose} onSave={() => void save()} busy={busy} canSave={!!content.trim()}>
+    <FormSheet visible title={note.id ? "Edit note" : "New note"} onClose={onClose} onSave={() => void save()} busy={busy} canSave={isPage || !!content.trim()}>
       <Field label="Title (optional)">
         <Input value={title} onChangeText={setTitle} placeholder="WiFi password, packing list, …" autoFocus={!note.id} />
       </Field>
@@ -52,6 +53,9 @@ export function NoteEditorSheet({
           ))}
         </View>
       </Field>
+      {isPage ? (
+        <Text style={fs.muted}>This note is an interactive page: change its content on the web, or ask Janet to update it.</Text>
+      ) : (
       <Field label="Note" hint="Markdown: # heading, - list, - [ ] checkbox, **bold**">
         <TextInput
           value={content}
@@ -64,6 +68,7 @@ export function NoteEditorSheet({
           style={styles.body}
         />
       </Field>
+      )}
       <Text style={fs.muted}>{owners.length ? "Shows for the people picked." : "Shows for everyone in the household."}</Text>
     </FormSheet>
   );
