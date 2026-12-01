@@ -16,6 +16,8 @@ import type { Schema } from "@/amplify/data/resource";
 import { originalPhotoUrl } from "@/lib/image-loader";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
+import { awaitingReply, parseJsonField, waitForAgentReply, type AgentReplyRow } from "@/lib/agent-chat";
+import { listAllPages } from "@/lib/list-all";
 
 const MAX_IMAGES_PER_TURN = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB — Claude's per-image limit
@@ -124,7 +126,10 @@ export default function HomeAgent() {
   // The open conversation lives in the URL (?c=…): a refresh reopens it.
   const [, setConvoParam] = useUrlState("c");
   const [activeConvoId, setActiveConvoIdState] = useState<string | null>(null);
+  // Which conversation is on screen right now, for replies that land later.
+  const activeRef = useRef<string | null>(null);
   const setActiveConvoId = (id: string | null) => {
+    activeRef.current = id;
     setActiveConvoIdState(id);
     setConvoParam(id);
   };
@@ -191,29 +196,53 @@ export default function HomeAgent() {
     return sorted as Conversation[];
   }
 
+  function toMessage(m: AgentReplyRow & { sender?: string | null }): Message {
+    return {
+      id: m.id,
+      role: m.role as "user" | "assistant",
+      content: m.content,
+      sender: m.sender ?? undefined,
+      actionsTaken: parseJsonField<ActionTaken[]>(m.actionsTaken),
+      attachments: parseJsonField<Attachment[]>(m.attachments),
+    };
+  }
+
   async function loadMessages(conversationId: string) {
-    const { data } = await client.models.homeAgentMessage.list({
+    const data = await listAllPages<AgentReplyRow & { sender?: string | null }>(client.models.homeAgentMessage, {
       filter: { conversationId: { eq: conversationId } },
-      limit: 200,
     });
-    const sorted = [...(data ?? [])].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    );
-    setMessages(
-      sorted.map((m) => ({
-        id: m.id,
-        role: m.role as "user" | "assistant",
-        content: m.content,
-        sender: m.sender ?? undefined,
-        actionsTaken: m.actionsTaken ? (m.actionsTaken as ActionTaken[]) : undefined,
-        attachments: m.attachments ? (m.attachments as Attachment[]) : undefined,
-      }))
-    );
+    const sorted = [...data].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (activeRef.current !== conversationId) return;
+    setMessages(sorted.map(toMessage));
+    // Opened (or refreshed) while Janet is still on a turn: wait for it.
+    const waiting = awaitingReply(sorted);
+    if (waiting) void awaitReply(conversationId, waiting.createdAt);
+  }
+
+  // Janet runs each turn in the background (lib/agent-chat.ts): wait for
+  // the reply row, and show it if that conversation is still open.
+  async function awaitReply(conversationId: string, sinceIso: string): Promise<boolean> {
+    setIsLoading(true);
+    try {
+      const reply = await waitForAgentReply<AgentReplyRow>(client.models.homeAgentMessage, conversationId, sinceIso, {
+        cancelled: () => activeRef.current !== conversationId,
+      });
+      if (activeRef.current !== conversationId) return !!reply;
+      if (!reply) {
+        setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, no reply came back. Try again, or ask in smaller steps." }]);
+        return false;
+      }
+      setMessages((prev) => (prev.some((m) => m.id === reply.id) ? prev : [...prev, toMessage(reply)]));
+      return true;
+    } finally {
+      if (activeRef.current === conversationId) setIsLoading(false);
+    }
   }
 
   const selectConversation = useCallback(
     async (id: string) => {
       setActiveConvoId(id);
+      setIsLoading(false);
       await loadMessages(id);
       if (isMobile()) setSidebarOpen(false);
     },
@@ -256,6 +285,7 @@ export default function HomeAgent() {
       setConversations((prev) => [convo, ...prev]);
       setActiveConvoId(convo.id);
       setMessages([]);
+      setIsLoading(false);
       if (isMobile()) setSidebarOpen(false);
     }
   }
@@ -263,8 +293,8 @@ export default function HomeAgent() {
   async function persistMessage(
     conversationId: string,
     msg: Message
-  ) {
-    await client.models.homeAgentMessage.create({
+  ): Promise<string | null> {
+    const { data } = await client.models.homeAgentMessage.create({
       conversationId,
       role: msg.role,
       content: msg.content,
@@ -272,6 +302,7 @@ export default function HomeAgent() {
       actionsTaken: msg.actionsTaken ? JSON.stringify(msg.actionsTaken) : null,
       attachments: msg.attachments && msg.attachments.length > 0 ? JSON.stringify(msg.attachments) : null,
     });
+    return data?.createdAt ?? null;
   }
 
   function handleFilePick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -418,8 +449,8 @@ export default function HomeAgent() {
     // for optimistic rendering. They live for the rest of the page session.
     setPendingImages([]);
 
-    // Persist user message
-    await persistMessage(convoId, userMessage);
+    // Persist user message (its createdAt is where the reply is looked for)
+    const sentAt = (await persistMessage(convoId, userMessage)) ?? new Date(Date.now() - 60_000).toISOString();
 
     try {
       // The agent handler expects history as { role, content, attachments }.
@@ -444,9 +475,16 @@ export default function HomeAgent() {
         history: JSON.stringify(history),
         sender,
         imageS3Keys: uploadedKeys,
+        conversationId: convoId,
       });
 
       if (errors?.length || !data) throw new Error(errors?.[0]?.message ?? "Agent failed");
+
+      if (data.pending) {
+        // Running in the background; the Lambda saves the reply itself.
+        if (await awaitReply(convoId, sentAt)) await autoTitle(convoId, text);
+        return;
+      }
 
       const assistantMessage: Message = {
         role: "assistant",
@@ -458,15 +496,7 @@ export default function HomeAgent() {
       setMessages((prev) => [...prev, assistantMessage]);
       await persistMessage(convoId, assistantMessage);
 
-      // Auto-title: use first user message as conversation title
-      const convo = conversations.find((c) => c.id === convoId);
-      if (convo && !convo.title) {
-        const title = text.length > 50 ? text.slice(0, 47) + "..." : text;
-        await client.models.homeConversation.update({ id: convoId, title });
-        setConversations((prev) =>
-          prev.map((c) => (c.id === convoId ? { ...c, title } : c))
-        );
-      }
+      await autoTitle(convoId, text);
     } catch (err: any) {
       const errMsg: Message = {
         role: "assistant",
@@ -475,8 +505,17 @@ export default function HomeAgent() {
       setMessages((prev) => [...prev, errMsg]);
       await persistMessage(convoId, errMsg);
     } finally {
-      setIsLoading(false);
+      if (activeRef.current === convoId) setIsLoading(false);
     }
+  }
+
+  // Auto-title: use first user message as conversation title
+  async function autoTitle(convoId: string, text: string) {
+    const convo = conversations.find((c) => c.id === convoId);
+    if (convo && convo.title) return;
+    const title = text.length > 50 ? text.slice(0, 47) + "..." : text;
+    await client.models.homeConversation.update({ id: convoId, title });
+    setConversations((prev) => prev.map((c) => (c.id === convoId && !c.title ? { ...c, title } : c)));
   }
 
   // Enter sends, Shift+Enter breaks the line. On touch devices (no easy

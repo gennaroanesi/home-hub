@@ -5169,9 +5169,47 @@ async function handleApiTool(payload: {
   }
 }
 
+// ── Web / phone chat in the background ──────────────────────────────────────
+// AppSync gives up on a mutation after 30s, and a turn that reads a lot
+// (e.g. "find my recurring transactions") takes longer. When the chat
+// passes conversationId, the AppSync call only starts the turn (an async
+// invoke of this same function) and returns `pending: true`; the
+// background run writes the reply as a homeAgentMessage row in that
+// conversation, which the chat polls for (lib/agent-chat.ts).
+async function startWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<AgentResponse & { pending: boolean }> {
+  const fn = context?.invokedFunctionArn ?? process.env.AWS_LAMBDA_FUNCTION_NAME;
+  await new LambdaClient({}).send(
+    new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ webTurn: args })) }),
+  );
+  return { message: "", actionsTaken: [], attachments: [], pending: true };
+}
+
+async function runWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<void> {
+  const { conversationId, ...rest } = args;
+  let reply: { content: string; actionsTaken?: unknown[]; attachments?: unknown[] };
+  try {
+    const res = (await handler({ arguments: rest }, context)) as AgentResponse;
+    reply = { content: res?.message || "(no response)", actionsTaken: res?.actionsTaken, attachments: res?.attachments };
+  } catch (err) {
+    console.error(`[agent] background chat turn failed for conversation ${conversationId}:`, err);
+    reply = { content: `Sorry, something went wrong: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const client = await getDataClient();
+  const { errors } = await client.models.homeAgentMessage.create({
+    conversationId,
+    role: "assistant",
+    content: reply.content,
+    actionsTaken: reply.actionsTaken?.length ? JSON.stringify(reply.actionsTaken) : null,
+    attachments: reply.attachments?.length ? JSON.stringify(reply.attachments) : null,
+  });
+  if (errors?.length) console.error(`[agent] failed to save the reply for conversation ${conversationId}:`, errors);
+}
+
 export const handler = async (event: any, context?: any): Promise<AgentResponse | object | void> => {
   if (event?.apiListTools) return { tools: API_TOOL_LISTING };
   if (event?.apiTool) return handleApiTool(event.apiTool);
+  if (event?.webTurn) return runWebTurn(event.webTurn, context);
+  if (event?.arguments?.conversationId) return startWebTurn(event.arguments, context);
 
   const isAsync = isAsyncInvoke(event);
 

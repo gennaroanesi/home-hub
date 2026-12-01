@@ -2501,7 +2501,9 @@ const schema = a
         actionsTaken: a.json(),
         attachments: a.json(), // [{ type, url, caption }] from agent tools
       })
-      .authorization((allow) => [allow.group("home-users")]),
+      // The agent Lambda (IAM) writes the reply of a chat turn it ran in the
+      // background (invokeHomeAgent with conversationId).
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
     homeAgentAction: a.customType({
       tool: a.string().required(),
       result: a.json(),
@@ -2518,6 +2520,9 @@ const schema = a
       message: a.string().required(),
       actionsTaken: a.ref("homeAgentAction").array(),
       attachments: a.ref("homeAgentAttachment").array(),
+      // The turn runs in the background (conversationId was given): the
+      // reply lands as a homeAgentMessage row in that conversation.
+      pending: a.boolean(),
     }),
     invokeHomeAgent: a
       .mutation()
@@ -2535,6 +2540,10 @@ const schema = a
         // chatJid: string|null }. Agent tools use this to decide whether to
         // redirect sensitive payloads to DM (group) or respond inline (DM/web).
         chatContext: a.json(),
+        // Web / phone chat: run the turn in the background and write the
+        // reply into this conversation (AppSync gives up after 30s, a long
+        // turn doesn't). Returns at once with pending: true.
+        conversationId: a.id(),
       })
       .returns(a.ref("homeAgentResponse"))
       .handler(a.handler.function(homeAgent)),

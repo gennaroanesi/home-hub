@@ -1,7 +1,10 @@
 // Janet — agent chat. Single active conversation: we pick the most
 // recent homeConversation on mount, or auto-create one on the first
 // send. Messages are persisted to homeAgentMessage as user → assistant
-// pairs, and `invokeHomeAgent` returns the assistant turn synchronously.
+// pairs. `invokeHomeAgent` (with conversationId) only starts the turn:
+// Janet runs it in the background and saves her reply as a row in the
+// conversation, which we wait for (lib/agent-chat.ts; a long turn would
+// otherwise hit AppSync's 30s limit).
 //
 // Phase 2A scope: text only. Image attachments (Janet's "send_photos"
 // flow on web) require expo-image-picker + S3 upload and would force
@@ -31,6 +34,8 @@ import { getClient } from "../../lib/amplify";
 import { usePerson } from "../../lib/use-person";
 import { ConversationsModal } from "../../components/ConversationsModal";
 import type { Schema } from "../../../amplify/data/resource";
+import { awaitingReply, waitForAgentReply } from "../../../lib/agent-chat";
+import { listAllPages } from "../../../lib/list-all";
 
 type StoredMsg = Schema["homeAgentMessage"]["type"];
 
@@ -70,6 +75,28 @@ export default function Agent() {
   const [sending, setSending] = useState(false);
   const [convoModalOpen, setConvoModalOpen] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  // The conversation on screen, for a reply that lands after switching away.
+  const activeRef = useRef<string | null>(null);
+
+  // Wait for Janet's reply to a turn running in the background; shown if
+  // that conversation is still open. False when none came back in time.
+  const awaitReply = useCallback(async (id: string, sinceIso: string): Promise<boolean> => {
+    setSending(true);
+    try {
+      const reply = await waitForAgentReply<StoredMsg>(getClient().models.homeAgentMessage, id, sinceIso, {
+        cancelled: () => activeRef.current !== id,
+      });
+      if (activeRef.current !== id) return !!reply;
+      if (!reply) {
+        setMessages((prev) => [...prev, { role: "assistant", content: "Sorry, no reply came back. Try again, or ask in smaller steps." }]);
+        return false;
+      }
+      setMessages((prev) => (prev.some((m) => m.id === reply.id) ? prev : [...prev, toChatMessage(reply)]));
+      return true;
+    } finally {
+      if (activeRef.current === id) setSending(false);
+    }
+  }, []);
 
   // Pick the most recent conversation (or none if first run). Don't
   // auto-create here — only create when the user actually sends.
@@ -97,17 +124,21 @@ export default function Agent() {
   const loadConversation = useCallback(
     async (id: string, titled: boolean) => {
       const client = getClient();
+      activeRef.current = id;
       setConversationId(id);
       setHasTitle(titled);
-      const { data: msgs } = await client.models.homeAgentMessage.list({
+      setSending(false);
+      const msgs = await listAllPages<StoredMsg>(client.models.homeAgentMessage, {
         filter: { conversationId: { eq: id } },
       });
-      const sorted = (msgs ?? []).sort((a, b) =>
-        a.createdAt.localeCompare(b.createdAt)
-      );
+      const sorted = msgs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      if (activeRef.current !== id) return;
       setMessages(sorted.map(toChatMessage));
+      // Opened while Janet is still on a turn: wait for it.
+      const waiting = awaitingReply(sorted);
+      if (waiting) void awaitReply(id, waiting.createdAt);
     },
-    []
+    [awaitReply]
   );
 
   async function selectConversation(id: string) {
@@ -143,6 +174,7 @@ export default function Agent() {
     setInput("");
 
     let convoId = conversationId;
+    let savedId: string | null = null;
     try {
       const client = getClient();
 
@@ -157,6 +189,7 @@ export default function Agent() {
           throw new Error(errors?.[0]?.message ?? "Failed to start conversation");
         }
         convoId = data.id;
+        activeRef.current = convoId;
         setConversationId(convoId);
         setHasTitle(false);
       }
@@ -166,14 +199,16 @@ export default function Agent() {
       const turnHistory = [...messages, userMsg];
       setMessages(turnHistory);
 
-      // Persist the user message in parallel with the agent call —
-      // saves a roundtrip vs. awaiting the create first.
-      void client.models.homeAgentMessage.create({
+      // Persist the user message first: its createdAt is where the reply
+      // is looked for.
+      const { data: saved } = await client.models.homeAgentMessage.create({
         conversationId: convoId,
         role: "user",
         content: text,
         sender,
       });
+      savedId = saved?.id ?? null;
+      const sentAt = saved?.createdAt ?? new Date(Date.now() - 60_000).toISOString();
 
       // The agent expects history as an AWSJSON-serialized array.
       // Cap at 10 turns so we don't blow the prompt.
@@ -186,9 +221,20 @@ export default function Agent() {
         message: text,
         history: JSON.stringify(history) as unknown as object, // AWSJSON
         sender,
+        conversationId: convoId,
       });
       if (errors?.length || !data) {
         throw new Error(errors?.[0]?.message ?? "Agent failed");
+      }
+
+      if (data.pending) {
+        // Janet saves the reply herself; wait for it.
+        if ((await awaitReply(convoId, sentAt)) && !hasTitle) {
+          const title = text.length > 50 ? text.slice(0, 47) + "..." : text;
+          void client.models.homeConversation.update({ id: convoId, title });
+          setHasTitle(true);
+        }
+        return;
       }
 
       const actionsTaken = parseActions(data.actionsTaken);
@@ -219,16 +265,18 @@ export default function Agent() {
       }
     } catch (err: any) {
       Alert.alert("Send failed", err?.message ?? String(err));
-      // Roll back the optimistic user turn so they can retry.
+      // Roll back the user turn (screen and saved row) so they can retry.
+      if (savedId) void getClient().models.homeAgentMessage.delete({ id: savedId });
       setMessages((prev) => prev.slice(0, -1));
       setInput(text);
     } finally {
-      setSending(false);
+      if (activeRef.current === convoId) setSending(false);
     }
   }
 
   async function newChat() {
-    if (sending) return;
+    activeRef.current = null;
+    setSending(false);
     setMessages([]);
     setConversationId(null);
     setHasTitle(false);

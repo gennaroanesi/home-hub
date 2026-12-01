@@ -179,6 +179,14 @@ backend.homeAgent.resources.lambda.role?.attachInlinePolicy(schedulerPolicy);
 // Env vars for agent lambda
 // (Data access via Amplify data client; no DDB policies needed)
 const agentLambda = backend.homeAgent.resources.lambda as LambdaFunction;
+// The web / phone chat runs a turn in the background by invoking the agent
+// itself asynchronously (AppSync's 30s limit). A separate policy, not the
+// role's default one, so the function doesn't depend on its own ARN.
+backend.homeAgent.resources.lambda.role?.attachInlinePolicy(
+  new Policy(dataStack, "homeAgentSelfInvokePolicy", {
+    statements: [new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] })],
+  }),
+);
 agentLambda.addEnvironment("SCHEDULER_LAMBDA_ARN", backend.homeScheduler.resources.lambda.functionArn);
 agentLambda.addEnvironment("SCHEDULER_ROLE_ARN", schedulerRole.roleArn);
 agentLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
