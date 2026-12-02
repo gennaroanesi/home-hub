@@ -34,6 +34,7 @@ import {
   earliestNextOccurrence,
 } from "@/lib/reminder-schedule";
 import type { Schema } from "@/amplify/data/resource";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -339,13 +340,7 @@ export function ReminderModal({
                           </Button>
                         )}
                       </div>
-                      <Input
-                        size="sm"
-                        label="Notes (optional)"
-                        placeholder="take with food"
-                        value={item.notes ?? ""}
-                        onValueChange={(v) => update({ notes: v || null })}
-                      />
+                      <NotesField label="Notes (optional)" value={item.notes ?? ""} onChange={(v) => update({ notes: v || null })} placeholder="take with food" />
                       <SchedulePicker
                         value={{ firesAt: item.firesAt, rrule: item.rrule }}
                         onChange={(next) =>

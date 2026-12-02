@@ -38,6 +38,7 @@ import { PetFormModal } from "../../../../components/PetFormModal";
 import { PetMedicationFormModal } from "../../../../components/PetMedicationFormModal";
 import { PetVaccineFormModal } from "../../../../components/PetVaccineFormModal";
 import { AttachmentSection } from "../../../../components/AttachmentSection";
+import { NotesText } from "../../../../components/NotesField";
 
 interface PetData {
   pet: Pet;
@@ -211,7 +212,7 @@ export default function PetDetail() {
             <>
               <SectionHeader title="Notes" />
               <View style={styles.infoCard}>
-                <Text style={styles.infoBody}>{data.pet.notes}</Text>
+                <NotesText content={data.pet.notes} />
               </View>
             </>
           )}

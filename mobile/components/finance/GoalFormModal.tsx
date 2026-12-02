@@ -12,6 +12,7 @@ import { DateField, Field, FormSheet, Input, cleanAmount, ff } from "./form";
 import { ACCENT, Chip, fs, type OpResultOf } from "./ui";
 import type { AccountRef } from "./ScheduleFormModal";
 import { useChipSearch } from "../ChipSearch";
+import { NotesField } from "../NotesField";
 
 export type FinanceGoal = OpResultOf<"list_finance_goals">["goals"][number];
 
@@ -124,9 +125,7 @@ export function GoalFormModal({ visible, goal, accounts, onClose, onSaved }: { v
         </Pressable>
       </View>
 
-      <Field label="Notes">
-        <Input value={notes} onChangeText={setNotes} multiline />
-      </Field>
+      <NotesField value={notes} onChange={setNotes} />
       {goal && (
         <View style={ff.box}>
           <View style={ff.switchRow}>

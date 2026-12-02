@@ -18,6 +18,7 @@ import { HOUSEHOLD, financePeople, ledgerPeople } from "../../../lib/finance/led
 import { CategoryField, Field, FormSheet, Input, PersonChips, cleanAmount, ff, forgetFinanceCategories } from "./form";
 import { SpendGroupField } from "./SpendGroupField";
 import { ACCENT, Chip, Money, WARN, fs, type OpResultOf } from "./ui";
+import { NotesField } from "../NotesField";
 
 export type FinanceTx = OpResultOf<"list_finance_transactions">["transactions"][number];
 
@@ -143,9 +144,7 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
         <SpendGroupField value={group} onChange={setGroup} />
       </Field>
 
-      <Field label="Notes">
-        <Input value={notes} onChangeText={setNotes} placeholder="Notes" multiline />
-      </Field>
+      <NotesField value={notes} onChange={setNotes} />
 
       {(tx.amount ?? 0) < 0 &&
         (items.length === 0 ? (

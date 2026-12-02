@@ -42,6 +42,7 @@ import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -857,11 +858,7 @@ export default function DocumentsPage() {
                     onChange={(v) => setForm((f) => ({ ...f, expiresDate: v }))}
                   />
                 </div>
-                <Textarea
-                  label="Notes"
-                  value={form.notes}
-                  onValueChange={(v) => setForm((f) => ({ ...f, notes: v }))}
-                />
+                <NotesField value={form.notes} onChange={(v) => setForm((f) => ({ ...f, notes: v }))} />
                 <div>
                   <label className="text-xs text-default-600 block mb-1">
                     File {editingDoc?.s3Key ? "(leave empty to keep existing)" : "(optional)"}

@@ -46,6 +46,7 @@ import {
   formatTripRange,
   shortLocation,
 } from "../../../../lib/trip";
+import { NotesText } from "../../../../components/NotesField";
 
 interface TripData {
   trip: Trip;
@@ -299,7 +300,7 @@ function TripHeader({ trip }: { trip: Trip }) {
           </View>
         )}
       </View>
-      {!!trip.notes && <Text style={styles.tripNotes}>{trip.notes}</Text>}
+      <NotesText content={trip.notes} />
     </View>
   );
 }

@@ -30,6 +30,8 @@ import { fmtCurrency, fmtDate, todayIso } from "@/lib/finance/dates";
 import { accountTypeLabel } from "@/lib/finance/accounts";
 import { goalAccountIds, goalProgress, milestoneViews, type MilestoneLike, type MilestoneStatus } from "@/lib/finance/goals";
 import { SearchMultiSelect } from "@/components/search-select";
+import { NotesField } from "@/components/notes-field";
+import { NotesText } from "@/components/notes-field";
 
 type MilestoneDraft = { id?: string; targetAmount: string; targetDate: string; label: string };
 
@@ -287,7 +289,7 @@ export default function GoalsPage() {
                       </Chip>
                     )}
                   </div>
-                  {g.notes && <p className="text-xs text-default-500">{g.notes}</p>}
+                  <NotesText content={g.notes} className="text-xs" />
                 </CardBody>
               </Card>
             );
@@ -334,7 +336,7 @@ export default function GoalsPage() {
                   ) : (
                     <Input label="Priority" type="number" value={form.priority} onValueChange={(v) => setForm({ ...form, priority: v })} description="Lower is funded first" />
                   )}
-                  <Input label="Notes" value={form.notes} onValueChange={(v) => setForm({ ...form, notes: v })} className="sm:col-span-2" />
+                  <NotesField value={form.notes} onChange={(v) => setForm({ ...form, notes: v })} className="sm:col-span-2" />
                 </div>
                 <MilestoneEditor rows={form.milestones} onChange={(milestones) => setForm({ ...form, milestones })} />
               </ModalBody>

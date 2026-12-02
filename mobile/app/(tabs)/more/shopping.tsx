@@ -32,6 +32,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getClient } from "../../../lib/amplify";
 import { ShoppingItemModal } from "../../../components/ShoppingItemModal";
 import type { Schema } from "../../../../amplify/data/resource";
+import { notePreview } from "../../../../lib/note-search";
 
 type List = Schema["homeShoppingList"]["type"];
 type Item = Schema["homeShoppingItem"]["type"];
@@ -456,7 +457,7 @@ function ItemRow({
   onToggle: () => void;
   onEdit: () => void;
 }) {
-  const detail = [item.quantity, item.notes].filter(Boolean).join(" · ");
+  const detail = [item.quantity, item.notes ? notePreview(item.notes) : null].filter(Boolean).join(" · ");
   return (
     <View style={styles.row}>
       <Pressable onPress={onToggle} hitSlop={8} style={styles.checkBtn}>

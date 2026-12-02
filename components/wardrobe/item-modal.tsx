@@ -25,6 +25,7 @@ import {
 import type { Schema } from "@/amplify/data/resource";
 import { SHEET_MODAL_CLASSES, uploadWardrobePhotos, type WardrobeItem } from "./shared";
 import { ShareLinkButton } from "@/components/share-link";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -290,7 +291,7 @@ export function ItemModal({
               }
             />
           </div>
-          <Textarea label="Notes" value={f.notes ?? ""} onValueChange={set("notes")} minRows={2} />
+          <NotesField value={f.notes ?? ""} onChange={set("notes")} minRows={2} />
         </ModalBody>
         <ModalFooter className="justify-between">
           {editing ? (

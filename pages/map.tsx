@@ -46,6 +46,8 @@ import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
+import { NotesField } from "@/components/notes-field";
+import { NotesText } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -479,7 +481,7 @@ function RoomPanel({
           Open in inventory →
         </NextLink>
       </div>
-      {room.notes && <p className="text-xs text-default-500 whitespace-pre-line">{room.notes}</p>}
+      <NotesText content={room.notes} className="text-xs" />
     </aside>
   );
 }
@@ -684,7 +686,7 @@ function RoomModal({
                 onValueChange={setHaArea}
                 description="Optional — lets devices show up in this room later."
               />
-              <Textarea label="Notes" value={notes} onValueChange={setNotes} minRows={2} />
+              <NotesField value={notes} onChange={setNotes} minRows={2} />
             </ModalBody>
             <ModalFooter>
               {editing && (

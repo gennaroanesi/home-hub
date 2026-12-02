@@ -34,6 +34,7 @@ import { usePeople } from "../../lib/use-people";
 import { usePerson } from "../../lib/use-person";
 import { invoiceOwnerError } from "../../../lib/finance/invoice-owner";
 import { useChipSearch } from "../ChipSearch";
+import { NotesField } from "../NotesField";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -302,9 +303,7 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
             <Text style={fs.text}>Paid</Text>
             <Switch value={form.paid} onValueChange={(v) => set("paid", v)} />
           </View>
-          <Field label="Notes">
-            <Input value={form.notes} onChangeText={(v) => set("notes", v)} multiline placeholder="Optional" />
-          </Field>
+          <NotesField value={form.notes} onChange={(v) => set("notes", v)} />
 
           {/* Items */}
           <View style={ff.box}>

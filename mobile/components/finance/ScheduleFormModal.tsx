@@ -11,6 +11,7 @@ import { HOUSEHOLD, accountLedger, financePeople, ledgerLabel, ledgerPeople } fr
 import { CategoryField, DateField, Field, FormSheet, Input, PersonChips, cleanAmount, ff } from "./form";
 import { Chip, fs, type OpResultOf } from "./ui";
 import { useChipSearch } from "../ChipSearch";
+import { NotesField } from "../NotesField";
 
 export type FinanceSchedule = OpResultOf<"list_finance_schedules">["schedules"][number];
 export type AccountRef = { id: string; name: string; type: string | null; ownerPersonIds?: string[] };
@@ -193,9 +194,7 @@ export function ScheduleFormModal({
       <Field label="Link">
         <Input value={url} onChangeText={setUrl} placeholder="https://…" autoCapitalize="none" autoCorrect={false} keyboardType="url" />
       </Field>
-      <Field label="Notes">
-        <Input value={notes} onChangeText={setNotes} multiline />
-      </Field>
+      <NotesField value={notes} onChange={setNotes} />
     </FormSheet>
   );
 }

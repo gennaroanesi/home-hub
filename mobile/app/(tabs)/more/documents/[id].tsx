@@ -40,6 +40,7 @@ import { requireLocalAuth } from "../../../../lib/local-auth";
 import { usePeople } from "../../../../lib/use-people";
 import { usePerson } from "../../../../lib/use-person";
 import { DocumentFormModal } from "../../../../components/DocumentFormModal";
+import { NotesText } from "../../../../components/NotesField";
 
 export default function DocumentDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -308,7 +309,7 @@ export default function DocumentDetail() {
             <>
               <Text style={styles.sectionLabel}>Notes</Text>
               <View style={styles.notesCard}>
-                <Text style={styles.notes}>{doc.notes}</Text>
+                <NotesText content={doc.notes} />
               </View>
             </>
           )}

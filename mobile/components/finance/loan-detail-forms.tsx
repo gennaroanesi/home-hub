@@ -24,6 +24,7 @@ import {
   numOrNull,
   type LoanTermsForm,
 } from "../../../lib/finance/loan-detail";
+import { NotesField } from "../NotesField";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -201,9 +202,7 @@ export function LoanTermsSheet({
           </View>
         </View>
       )}
-      <Field label="Notes">
-        <Input value={f.notes} onChangeText={set("notes")} multiline />
-      </Field>
+      <NotesField value={f.notes} onChange={set("notes")} />
       <Pressable onPress={remove} disabled={busy} style={ff.dangerBtn}>
         <Text style={ff.dangerText}>Remove loan</Text>
       </Pressable>
@@ -366,9 +365,7 @@ export function LoanPaymentSheet({
       <Field label="Payment #" hint="The lender's number, optional">
         <Input value={f.paymentNumber} onChangeText={(v) => setF((x) => ({ ...x, paymentNumber: v.replace(/[^0-9]/g, "") }))} keyboardType="number-pad" />
       </Field>
-      <Field label="Notes">
-        <Input value={f.notes} onChangeText={(v) => setF((x) => ({ ...x, notes: v }))} />
-      </Field>
+      <NotesField value={f.notes} onChange={(v) => setF((x) => ({ ...x, notes: v }))} />
       {!isNew && (
         <Pressable onPress={remove} disabled={busy} style={ff.dangerBtn}>
           <Text style={ff.dangerText}>Delete payment</Text>

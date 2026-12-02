@@ -31,6 +31,7 @@ import { fmtDate } from "@/lib/finance/dates";
 import { groupAutoAssignCandidates, groupNetSpend, listGroupTransactions } from "@/lib/finance/group-spend";
 import { SPEND_GROUP_KINDS, SPEND_GROUP_KIND_LABELS, type SpendGroupKind } from "@/lib/finance/spend-groups";
 import { useUrlState } from "@/components/use-url-state";
+import { NotesField } from "@/components/notes-field";
 
 const KINDS = SPEND_GROUP_KINDS;
 type Kind = SpendGroupKind;
@@ -227,7 +228,7 @@ export default function GroupsPage() {
                     value={form.budget}
                     onValueChange={(v) => setForm({ ...form, budget: v })}
                   />
-                  <Input label="Notes" value={form.notes} onValueChange={(v) => setForm({ ...form, notes: v })} />
+                  <NotesField value={form.notes} onChange={(v) => setForm({ ...form, notes: v })} />
                   <Switch size="sm" isSelected={form.keepOutOfBudget} onValueChange={(v) => setForm({ ...form, keepOutOfBudget: v })} className="sm:col-span-2">
                     <span className="text-sm">Keep out of the monthly budget</span>
                     <span className="block text-xs text-default-500">

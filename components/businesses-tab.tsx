@@ -36,6 +36,8 @@ import {
   businessCategoryLabel,
   businessMatches,
 } from "@/lib/businesses";
+import { NotesField } from "@/components/notes-field";
+import { NotesText } from "@/components/notes-field";
 
 const EMPTY = {
   name: "",
@@ -287,11 +289,7 @@ export function BusinessesTab({ client }: { client: any }) {
                     {b.address}
                   </p>
                 )}
-                {b.notes && (
-                  <p className="text-xs text-default-500 line-clamp-2">
-                    {b.notes}
-                  </p>
-                )}
+                <NotesText content={b.notes} clamp className="text-xs" />
               </div>
               <div className="flex gap-1">
                 {b.source === "health" ? (
@@ -421,13 +419,7 @@ export function BusinessesTab({ client }: { client: any }) {
                   value={form.lastUsedOn}
                   onValueChange={(v) => setForm({ ...form, lastUsedOn: v })}
                 />
-                <Textarea
-                  label="Notes"
-                  value={form.notes}
-                  onValueChange={(v) => setForm({ ...form, notes: v })}
-                  minRows={2}
-                  placeholder="Price, quality, would we use them again?"
-                />
+                <NotesField value={form.notes} onChange={(v) => setForm({ ...form, notes: v })} placeholder="Price, quality, would we use them again?" minRows={2} />
                 <Switch
                   size="sm"
                   isSelected={form.active}

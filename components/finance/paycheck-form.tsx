@@ -30,6 +30,7 @@ import {
   type PaycheckLineItemDraft,
   type PaycheckLineItemType,
 } from "@/lib/finance/paycheck-screen";
+import { NotesField } from "@/components/notes-field";
 
 export type PaycheckFormInit = {
   id?: string;
@@ -173,7 +174,7 @@ export function PaycheckForm({ init, people, onClose, onSaved }: { init: Paychec
             </div>
           </div>
 
-          <Textarea label="Notes" size="sm" minRows={1} value={notes} onValueChange={(val) => set("notes", val)} />
+          <NotesField value={notes} onChange={(val) => set("notes", val)} minRows={1} />
         </ModalBody>
         <ModalFooter>
           {init.id && (

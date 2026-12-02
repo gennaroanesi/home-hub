@@ -25,6 +25,8 @@ import { INTEREST_ACCRUALS, INTEREST_ACCRUAL_LABELS, LOAN_TYPES, LOAN_TYPE_LABEL
 import { NEW_SCHEDULE, NO_SCHEDULE, estimatePaymentSplit, formContractualPayment, loanTermsFormFrom, loanTermsSaveInput, newPaymentDraft, numOrNull as num, type LoanTermsForm } from "@/lib/finance/loan-detail";
 import { ASSET_TYPES, ASSET_TYPE_LABELS } from "@/lib/finance/net-worth";
 import { DEFAULT_ANNUAL_DEPRECIATION, VALUE_PROVIDERS, VALUE_PROVIDER_LABELS } from "@/lib/finance/asset-values";
+import { NotesField } from "@/components/notes-field";
+import { notePreview } from "@/lib/note-search";
 
 const BY_HAND = "__manual__";
 
@@ -217,7 +219,7 @@ export function AssetModal({
                 )}
               </>
             )}
-            <Textarea label="Notes" className="sm:col-span-2" minRows={2} value={f.notes} onValueChange={(v) => setF({ ...f, notes: v })} />
+            <NotesField value={f.notes} onChange={(v) => setF({ ...f, notes: v })} className="sm:col-span-2" minRows={2} />
           </div>
 
           {!isNew && loans.length > 0 && (
@@ -243,7 +245,7 @@ export function AssetModal({
                     <Money value={v.value} cents={false} className="w-28" />
                     <span className="flex-1 truncate text-default-500 text-xs">
                       {(v.source ?? "").toLowerCase()}
-                      {v.notes ? ` · ${v.notes}` : ""}
+                      {v.notes ? ` · ${notePreview(v.notes)}` : ""}
                     </span>
                     <Button size="sm" isIconOnly variant="light" aria-label="Remove valuation" isDisabled={saving} onPress={() => run({ assetId: asset.id, removeValuationId: v.id }, false)}>
                       <FaTrash className="text-default-400" />
@@ -493,7 +495,7 @@ export function LoanModal({
                 </Switch>
               </>
             )}
-            <Textarea label="Notes" className="sm:col-span-2" minRows={2} value={f.notes} onValueChange={set("notes")} />
+            <NotesField value={f.notes} onChange={set("notes")} className="sm:col-span-2" minRows={2} />
           </div>
         </ModalBody>
         <ModalFooter className="justify-between">
@@ -621,7 +623,7 @@ export function PaymentModal({
             <Input label="Escrow" type="number" min={0} startContent={$} value={f.escrow} onValueChange={(v) => setTotal(f.total, f.isExtra, v)} />
             <Input label="Fees" type="number" min={0} startContent={$} value={f.fees} onValueChange={(v) => setTotal(f.total, f.isExtra, f.escrow, v)} />
             <Input label="Payment #" type="number" min={1} value={f.paymentNumber} onValueChange={(v) => setF({ ...f, paymentNumber: v })} description="The lender's number, optional" />
-            <Input label="Notes" value={f.notes} onValueChange={(v) => setF({ ...f, notes: v })} />
+            <NotesField value={f.notes} onChange={(v) => setF({ ...f, notes: v })} />
           </div>
           <div className={`text-xs ${off ? "text-danger" : "text-default-500"}`}>
             {off

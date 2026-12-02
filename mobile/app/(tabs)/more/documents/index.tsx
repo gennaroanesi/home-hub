@@ -52,6 +52,7 @@ import { requireLocalAuth } from "../../../../lib/local-auth";
 import { usePeople } from "../../../../lib/use-people";
 import { usePerson } from "../../../../lib/use-person";
 import { DocumentFormModal } from "../../../../components/DocumentFormModal";
+import { NotesText } from "../../../../components/NotesField";
 
 type ScopeFilter = "all" | "mine" | "household";
 
@@ -562,7 +563,7 @@ function DocumentCard({
           {!!doc.notes && (
             <>
               <Text style={styles.sectionLabel}>Notes</Text>
-              <Text style={styles.notes}>{doc.notes}</Text>
+              <NotesText content={doc.notes} />
             </>
           )}
 

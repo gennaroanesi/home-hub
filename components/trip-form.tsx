@@ -45,6 +45,7 @@ import {
   tripToFormState,
 } from "@/lib/trip";
 import type { Schema } from "@/amplify/data/resource";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -324,12 +325,7 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
         selectedIds={form.participantIds}
         onChange={(ids) => setForm((f) => ({ ...f, participantIds: ids }))}
       />
-      <Textarea
-        label="Notes"
-        value={form.notes}
-        onValueChange={(v) => setForm((f) => ({ ...f, notes: v }))}
-        minRows={2}
-      />
+      <NotesField value={form.notes} onChange={(v) => setForm((f) => ({ ...f, notes: v }))} minRows={2} />
 
       <div className="border-t border-default-200 pt-4">
         <RemindersSection
@@ -577,13 +573,7 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
                     onValueChange={(v) => updateLeg({ url: v })}
                   />
                 </div>
-                <Textarea
-                  size="sm"
-                  label="Notes"
-                  value={leg.notes}
-                  onValueChange={(v) => updateLeg({ notes: v })}
-                  minRows={1}
-                />
+                <NotesField value={leg.notes} onChange={(v) => updateLeg({ notes: v })} minRows={1} />
               </div>
             );
           })}
@@ -762,13 +752,7 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
                     className="max-w-[6rem]"
                   />
                 </div>
-                <Textarea
-                  size="sm"
-                  label="Notes"
-                  value={res.notes}
-                  onValueChange={(v) => updateRes({ notes: v })}
-                  minRows={1}
-                />
+                <NotesField value={res.notes} onChange={(v) => updateRes({ notes: v })} minRows={1} />
                 {res.id && (
                   <AttachmentSection
                     parentType="RESERVATION"

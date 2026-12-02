@@ -30,6 +30,7 @@ import { fmtCurrency, fmtDate, round2, todayIso } from "../../../../lib/finance/
 import { listAccounts, listAssets, listLoanPayments, listLoans, listSchedules } from "../../../../lib/finance/data";
 import { LOAN_TYPE_LABELS, fmtDuration, loanOutlook, type LoanType } from "../../../../lib/finance/loans";
 import { loanTermsOf, longDate, monthYear, owedOnAccount, payoffSeries, payoffWhatIf, paymentsByYear, planByPayment, ratePct, yearEndBalances } from "../../../../lib/finance/loan-detail";
+import { NotesText } from "../../../components/NotesField";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -277,7 +278,7 @@ export default function FinanceLoan() {
                 </Pressable>
               )}
             </Row>
-            {loan.notes ? <Text style={fs.muted}>{loan.notes}</Text> : null}
+            <NotesText content={loan.notes} />
           </Card>
 
           {/* Payments */}

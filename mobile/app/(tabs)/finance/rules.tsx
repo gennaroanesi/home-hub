@@ -30,6 +30,8 @@ import {
   type RuleChange,
 } from "../../../../lib/finance/rule-tools";
 import { REFUND_LOOKBACK_DAYS } from "../../../../lib/finance/refunds";
+import { NotesField } from "../../../components/NotesField";
+import { notePreview } from "../../../../lib/note-search";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -205,7 +207,7 @@ export default function FinanceRules() {
                   </View>
                   {r.notes ? (
                     <Text style={[fs.muted, { fontStyle: "italic" }]} numberOfLines={2}>
-                      {r.notes}
+                      {notePreview(r.notes)}
                     </Text>
                   ) : null}
                 </View>
@@ -321,9 +323,7 @@ function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; peopl
           ))}
         </View>
       </Field>
-      <Field label="Notes">
-        <Input value={notes} onChangeText={setNotes} placeholder="Optional" />
-      </Field>
+      <NotesField value={notes} onChange={setNotes} />
       {isNew && (
         <Field label="Position">
           <View style={fs.chipRow}>

@@ -25,6 +25,7 @@ import { fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../..
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { getClient } from "../../../lib/amplify";
+import { notePreview } from "../../../../lib/note-search";
 
 type Result = OpResultOf<"list_finance_transactions">;
 
@@ -289,7 +290,7 @@ function TxRow({ tx, group, onPress }: { tx: FinanceTx; group?: string; onPress:
         </Text>
         {tx.notes ? (
           <Text style={[fs.muted, { fontStyle: "italic" }]} numberOfLines={1}>
-            {tx.notes}
+            {notePreview(tx.notes)}
           </Text>
         ) : null}
       </View>

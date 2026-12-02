@@ -34,6 +34,7 @@ import { SIMPLEFIN_CONNECTIONS } from "../../../lib/finance/simplefin-connection
 import { financePeople } from "../../../lib/finance/ledger";
 import { Field, FormSheet, Input, ff } from "./form";
 import { ACCENT, Chip, fs } from "./ui";
+import { NotesField } from "../NotesField";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -218,9 +219,7 @@ export function AccountFormModal({
         </Pressable>
       </View>
 
-      <Field label="Notes">
-        <Input value={form.notes} onChangeText={(v) => set("notes", v)} multiline />
-      </Field>
+      <NotesField value={form.notes} onChange={(v) => set("notes", v)} />
       <View style={ff.box}>
         <View style={ff.switchRow}>
           <Text style={fs.textFlex}>Active</Text>

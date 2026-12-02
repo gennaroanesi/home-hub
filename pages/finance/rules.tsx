@@ -38,6 +38,8 @@ import {
   type RuleChange,
 } from "@/lib/finance/rule-tools";
 import { REFUND_LOOKBACK_DAYS } from "@/lib/finance/refunds";
+import { NotesField } from "@/components/notes-field";
+import { notePreview } from "@/lib/note-search";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -243,7 +245,7 @@ function RuleList({
                   {ledgerLabel(r.ledger, people)}&apos;s budget
                 </Chip>
               )}
-              {r.notes && <span className="text-xs text-default-500 italic truncate">{r.notes}</span>}
+              {r.notes && <span className="text-xs text-default-500 italic truncate">{notePreview(r.notes)}</span>}
             </div>
           </div>
           {editable && (
@@ -341,7 +343,7 @@ function RuleModal({
               <SelectItem key={p.id}>{p.name}</SelectItem>
             ))}
           </Select>
-          <Input label="Notes" value={notes} onValueChange={setNotes} />
+          <NotesField value={notes} onChange={setNotes} />
           {isNew && (
             <Select label="Position" selectedKeys={[position]} onChange={(e) => e.target.value && setPosition(e.target.value as "top" | "bottom")}>
               <SelectItem key="top">Top (wins over everything)</SelectItem>

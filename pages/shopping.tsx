@@ -23,6 +23,7 @@ import { Markdown } from "@/components/markdown";
 import { ShoppingListModal } from "@/components/shopping-list-modal";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -354,7 +355,7 @@ export default function ShoppingPage() {
                     onValueChange={setFormItemQuantity}
                     placeholder="2, 1 lb, 500g…"
                   />
-                  <Input label="Notes" value={formItemNotes} onValueChange={setFormItemNotes} />
+                  <NotesField value={formItemNotes} onChange={setFormItemNotes} />
                 </ModalBody>
                 <ModalFooter>
                   <Button variant="light" onPress={onClose}>Cancel</Button>

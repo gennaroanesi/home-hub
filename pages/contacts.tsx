@@ -77,6 +77,7 @@ import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -588,13 +589,7 @@ export default function ContactsPage() {
                     value={form.email}
                     onValueChange={(v) => setForm({ ...form, email: v })}
                   />
-                  <Textarea
-                    label="Notes (optional)"
-                    value={form.notes}
-                    onValueChange={(v) => setForm({ ...form, notes: v })}
-                    minRows={2}
-                    description="Markdown: **bold**, - lists, [links](https://…)"
-                  />
+                  <NotesField label="Notes (optional)" value={form.notes} onChange={(v) => setForm({ ...form, notes: v })} minRows={2} />
                   {form.notes.trim() && (
                     <div className="rounded-md border border-default-200 px-3 py-2">
                       <p className="text-[10px] uppercase tracking-wider text-default-400 mb-1">Preview</p>

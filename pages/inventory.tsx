@@ -57,6 +57,7 @@ import { SearchSelect } from "@/components/search-select";
 import { setUrlQuery, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
 import { loginHref } from "@/lib/login-redirect";
+import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -1107,7 +1108,7 @@ function ItemModal({
           </div>
           <Input label="Link" type="url" placeholder="https://" value={f.url ?? ""} onValueChange={set("url")} />
           <Input label="Tags" placeholder="nursery, feeding" value={f.tags ?? ""} onValueChange={set("tags")} />
-          <Textarea label="Notes" minRows={2} value={f.notes ?? ""} onValueChange={set("notes")} />
+          <NotesField value={f.notes ?? ""} onChange={set("notes")} minRows={2} />
         </ModalBody>
         <ModalFooter className="justify-between">
           <div>

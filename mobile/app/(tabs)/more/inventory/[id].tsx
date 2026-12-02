@@ -18,6 +18,7 @@ import { ACQUIRED_VIA_LABELS, formatUsd } from "../../../../../lib/inventory";
 import { ACCENT, Card, FinanceHeader, HeaderButton, WARN, fs, type OpResultOf } from "../../../../components/finance/ui";
 import { ItemFormModal } from "../../../../components/inventory/ItemFormModal";
 import { openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
+import { NotesText } from "../../../../components/NotesField";
 
 type Detail = OpResultOf<"get_inventory_item">;
 
@@ -153,7 +154,7 @@ export default function InventoryItemScreen() {
               </Text>
             </Pressable>
           ) : null}
-          {i.notes ? <Text style={[fs.text, { marginTop: 4 }]}>{i.notes}</Text> : null}
+          <NotesText content={i.notes} />
         </Card>
 
         {d.parts.length > 0 && (

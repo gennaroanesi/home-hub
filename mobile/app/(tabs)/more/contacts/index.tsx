@@ -47,6 +47,7 @@ import {
   type BusinessRow,
 } from "../../../../../lib/businesses";
 import type { Schema } from "../../../../../amplify/data/resource";
+import { notePreview } from "../../../../../lib/note-search";
 
 type Person = Schema["homePerson"]["type"];
 type Tab = "people" | "businesses";
@@ -343,7 +344,7 @@ function ContactRow({
         )}
         {!!person.notes && (
           <Text style={styles.rowSub} numberOfLines={1}>
-            {person.notes}
+            {notePreview(person.notes)}
           </Text>
         )}
       </View>
@@ -394,7 +395,7 @@ function BusinessItem({ business: b, onPress }: { business: BusinessRow; onPress
         )}
         {!!b.notes && (
           <Text style={styles.rowSub} numberOfLines={2}>
-            {b.notes}
+            {notePreview(b.notes)}
           </Text>
         )}
       </View>

@@ -31,6 +31,7 @@ import {
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
 import { loginHref } from "@/lib/login-redirect";
+import { notePreview } from "@/lib/note-search";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -254,7 +255,7 @@ export default function RemindersPage() {
                         •{" "}
                         <span className="font-medium">{item.name}</span>
                         {item.notes && (
-                          <span className="text-default-400"> — {item.notes}</span>
+                          <span className="text-default-400"> — {notePreview(item.notes)}</span>
                         )}
                         <span className="text-default-400">
                           {" "}

@@ -90,6 +90,8 @@ import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
+import { NotesField } from "@/components/notes-field";
+import { NotesText } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 const TZ = HEALTH_TZ;
@@ -375,7 +377,7 @@ export default function HealthPage() {
                                   </span>
                                 )}
                               </p>
-                              {c.notes && <p className="text-xs text-default-400 mt-1">{c.notes}</p>}
+                              <NotesText content={c.notes} clamp className="text-xs mt-1" />
                             </button>
                             <Select
                               size="sm"
@@ -491,7 +493,7 @@ export default function HealthPage() {
                           </p>
                         )}
                         {v.status !== "PLANNED" && v.notes && (
-                          <p className="text-xs text-default-500 mt-1 line-clamp-2">{v.notes}</p>
+                          <NotesText content={v.notes} clamp className="text-xs mt-1" />
                         )}
                       </button>
                     );
@@ -1449,7 +1451,7 @@ function PregnancyModal({
                   <DateInput label="Birth date" value={deliveredAt} onChange={setDeliveredAt} />
                 )}
               </div>
-              <Textarea label="Notes" value={notes} onValueChange={setNotes} minRows={2} />
+              <NotesField value={notes} onChange={setNotes} minRows={2} />
             </ModalBody>
             <ModalFooter>
               <Button variant="light" onPress={onClose}>
@@ -1640,7 +1642,7 @@ function CareItemModal({
                 <input type="checkbox" checked={optional} onChange={(e) => setOptional(e.target.checked)} />
                 Optional
               </label>
-              <Textarea label="Notes" value={notes} onValueChange={setNotes} minRows={2} />
+              <NotesField value={notes} onChange={setNotes} minRows={2} />
               {editing && (
                 <div className="pt-2 border-t border-default-200">
                   <h3 className="text-sm font-semibold mb-2">Files</h3>

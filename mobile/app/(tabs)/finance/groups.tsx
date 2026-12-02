@@ -27,6 +27,8 @@ import { listAllPages } from "../../../../lib/list-all";
 import { effectiveCategory, UNCATEGORIZED } from "../../../../lib/finance/categories";
 import { SPEND_GROUP_KINDS, SPEND_GROUP_KIND_LABELS, spendGroupFields, type SpendGroupKind } from "../../../../lib/finance/spend-groups";
 import { groupAutoAssignCandidates, groupNetSpend, listGroupTransactions } from "../../../../lib/finance/group-spend";
+import { NotesField } from "../../../components/NotesField";
+import { NotesText } from "../../../components/NotesField";
 
 type Group = OpResultOf<"list_finance_spend_groups">["groups"][number];
 type Trip = { id: string; name: string; startDate: string | null; endDate: string | null };
@@ -312,7 +314,7 @@ function GroupDetail({ id }: { id: string }) {
                 </Text>
                 {group.budget != null && <BudgetBar spent={spent} budgeted={group.budget} />}
                 <Text style={fs.muted}>{group.keepOutOfBudget ? "Not in the monthly budget: its transactions only count here." : "Its transactions also count in the monthly budget, under their category."}</Text>
-                {group.notes ? <Text style={[fs.muted, { fontStyle: "italic" }]}>{group.notes}</Text> : null}
+                <NotesText content={group.notes} />
               </Card>
               <Text style={[fs.label, { paddingHorizontal: 4 }]}>
                 {tagged.length} transaction{tagged.length === 1 ? "" : "s"}
@@ -576,9 +578,7 @@ function GroupFormModal({ visible, group, trips, onClose, onSaved }: { visible: 
       <Field label="Budget" hint="What the whole group may cost (optional)">
         <Input value={d.budget} onChangeText={(v) => setD({ ...d, budget: cleanAmount(v) })} placeholder="$0" keyboardType="decimal-pad" />
       </Field>
-      <Field label="Notes">
-        <Input value={d.notes} onChangeText={(v) => setD({ ...d, notes: v })} multiline />
-      </Field>
+      <NotesField value={d.notes} onChange={(v) => setD({ ...d, notes: v })} />
       <View style={ff.box}>
         <View style={ff.switchRow}>
           <Text style={fs.textFlex}>Keep out of the monthly budget</Text>

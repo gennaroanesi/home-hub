@@ -31,6 +31,7 @@ import { fmtCurrency, fmtDate, round2, todayIso } from "@/lib/finance/dates";
 import type { ExtractedLoanSchedule } from "@/lib/finance/loan-schedule-extract";
 import { LOAN_TYPE_LABELS, fmtDuration, loanOutlook, type LoanType } from "@/lib/finance/loans";
 import { loanTermsOf, longDate, monthYear, owedOnAccount, payoffSeries, payoffWhatIf, paymentsByYear, planByPayment, ratePct } from "@/lib/finance/loan-detail";
+import { NotesText } from "@/components/notes-field";
 
 export default function LoanPage() {
   const router = useRouter();
@@ -327,7 +328,7 @@ export default function LoanPage() {
                   </button>
                 )}
               </Row>
-              {loan.notes && <div className="text-xs text-default-500 mt-2 whitespace-pre-wrap">{loan.notes}</div>}
+              <NotesText content={loan.notes} className="text-xs mt-2" />
             </CardBody>
           </Card>
         </div>

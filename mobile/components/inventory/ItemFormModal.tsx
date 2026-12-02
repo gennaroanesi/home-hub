@@ -18,6 +18,7 @@ import { OptionSheet, choosePhotoSource } from "../wardrobe/shared";
 import { ChipRow, DetailInputs } from "./DetailInputs";
 import { CategorySheet } from "./CategorySheet";
 import { forgetInventoryRefs } from "./refs";
+import { NotesField } from "../NotesField";
 
 export type InventoryItem = OpResultOf<"list_inventory">["items"][number];
 export type InventoryCategory = OpResultOf<"list_inventory_categories">["categories"][number];
@@ -285,9 +286,7 @@ export function ItemFormModal({
       <Field label="Tags" hint="Comma separated: nursery, feeding">
         <Input value={f.tags ?? ""} onChangeText={set("tags")} autoCapitalize="none" />
       </Field>
-      <Field label="Notes">
-        <Input value={f.notes ?? ""} onChangeText={set("notes")} multiline />
-      </Field>
+      <NotesField value={f.notes ?? ""} onChange={set("notes")} />
 
       {item && (
         <Pressable onPress={remove} style={({ pressed }) => [{ paddingVertical: 14, alignItems: "center" }, pressed && fs.pressed]}>

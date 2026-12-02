@@ -36,6 +36,7 @@ import {
   EMPTY_INVOICE_ITEM,
   invoiceItemsSum,
 } from "@/lib/finance/invoice-screen";
+import { NotesField } from "@/components/notes-field";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -262,7 +263,7 @@ export function InvoiceDetailModal({
               </Button>
             )}
           </div>
-          <Textarea size="sm" label="Notes" minRows={2} value={form.notes} onValueChange={(v) => set("notes", v)} />
+          <NotesField value={form.notes} onChange={(v) => set("notes", v)} minRows={2} />
 
           {/* Items */}
           <div>

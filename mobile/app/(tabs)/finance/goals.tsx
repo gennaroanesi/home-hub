@@ -12,6 +12,7 @@ import { callOp } from "../../../lib/ops";
 import { GoalFormModal, type FinanceGoal } from "../../../components/finance/GoalFormModal";
 import { BudgetBar, Chip, DANGER, FinanceHeader, GOOD, HeaderButton, fs, useFinanceAccounts } from "../../../components/finance/ui";
 import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
+import { NotesText } from "../../../components/NotesField";
 
 const STATUS_ICON = { HIT: "checkmark-circle", MISSED: "close-circle", PENDING: "ellipse-outline" } as const;
 const STATUS_COLOR = { HIT: GOOD, MISSED: DANGER, PENDING: "#999" } as const;
@@ -85,7 +86,7 @@ export default function FinanceGoals() {
                   ))}
                 </View>
               )}
-              {g.notes ? <Text style={[fs.muted, { fontStyle: "italic" }]}>{g.notes}</Text> : null}
+              <NotesText content={g.notes} />
             </Pressable>
           ))}
         </ScrollView>

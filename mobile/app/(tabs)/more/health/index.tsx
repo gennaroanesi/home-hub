@@ -61,6 +61,7 @@ import { ProviderFormModal } from "../../../../components/health/ProviderFormMod
 import { PregnancyFormModal } from "../../../../components/health/PregnancyFormModal";
 import { LabResultFormModal } from "../../../../components/health/LabResultFormModal";
 import type { Schema } from "../../../../../amplify/data/resource";
+import { notePreview } from "../../../../../lib/note-search";
 
 type Person = Schema["homePerson"]["type"];
 type Pregnancy = Schema["homePregnancy"]["type"];
@@ -552,7 +553,7 @@ function CareList({
               {(booked || done) && <Text style={styles.rowMetaQuiet}>window {window}</Text>}
               {!!c.notes && (
                 <Text style={styles.rowMetaQuiet} numberOfLines={3}>
-                  {c.notes}
+                  {notePreview(c.notes)}
                 </Text>
               )}
             </Pressable>
@@ -609,7 +610,7 @@ function VisitRow({
         {v.status === "PLANNED" && !!v.questions && <Text style={styles.rowMetaQuiet}>{v.questions}</Text>}
         {v.status !== "PLANNED" && !!v.notes && (
           <Text style={styles.rowMetaQuiet} numberOfLines={2}>
-            {v.notes}
+            {notePreview(v.notes)}
           </Text>
         )}
       </View>

@@ -34,6 +34,7 @@ import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, canTakeScheduleLedger, le
 import { SearchSelect } from "@/components/search-select";
 import { ScheduleHistoryModal } from "@/components/finance/schedule-history-modal";
 import { useUrlState } from "@/components/use-url-state";
+import { NotesField } from "@/components/notes-field";
 
 type Schedule = any;
 const ACCOUNT_LEDGER = "__account";
@@ -471,7 +472,7 @@ export default function ScheduledPage() {
                     className="sm:col-span-2"
                   />
                   <Input label="Link (optional)" placeholder="https://…" value={form.url} onValueChange={(v) => setForm({ ...form, url: v })} className="sm:col-span-2" />
-                  <Input label="Notes" value={form.notes} onValueChange={(v) => setForm({ ...form, notes: v })} className="sm:col-span-2" />
+                  <NotesField value={form.notes} onChange={(v) => setForm({ ...form, notes: v })} className="sm:col-span-2" />
                   <Switch isSelected={form.autopay} onValueChange={(v) => setForm({ ...form, autopay: v })}>
                     Autopay
                   </Switch>

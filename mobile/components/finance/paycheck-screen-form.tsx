@@ -24,6 +24,7 @@ import {
 import { DateField, Field, FormSheet, Input, ff } from "./form";
 import { ACCENT, Chip, WARN, fs } from "./ui";
 import { openFinancePdf } from "./paycheck-screen-pdf";
+import { NotesField } from "../NotesField";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -200,9 +201,7 @@ export function PaycheckFormSheet({
         ))}
       </View>
 
-      <Field label="Notes">
-        <Input value={f.notes} onChangeText={(v) => set("notes", v)} multiline placeholder="Optional" />
-      </Field>
+      <NotesField value={f.notes} onChange={(v) => set("notes", v)} />
 
       {init?.id ? (
         <Pressable onPress={remove} style={ff.dangerBtn}>

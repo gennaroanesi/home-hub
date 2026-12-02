@@ -42,6 +42,7 @@ import {
   type SfConnection,
 } from "@/lib/finance/account-form";
 import { DEFAULT_SIMPLEFIN_CONNECTION, SIMPLEFIN_CONNECTIONS, simplefinConnectionLabel } from "@/lib/finance/simplefin-connections";
+import { NotesField } from "@/components/notes-field";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -336,7 +337,7 @@ export default function FinanceAccountsPage() {
                   </Button>
                 </div>
 
-                <Textarea label="Notes" value={form.notes} onValueChange={(v) => set("notes", v)} minRows={2} />
+                <NotesField value={form.notes} onChange={(v) => set("notes", v)} minRows={2} />
                 <Switch isSelected={form.active} onValueChange={(v) => set("active", v)}>
                   Active
                 </Switch>

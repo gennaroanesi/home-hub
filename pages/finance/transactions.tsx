@@ -44,6 +44,8 @@ import { SearchSelect } from "@/components/search-select";
 import { setUrlQuery, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
 import { budgetAccounts, budgetRows } from "@/lib/finance/accounts";
+import { NotesField } from "@/components/notes-field";
+import { notePreview } from "@/lib/note-search";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -599,7 +601,7 @@ export default function TransactionsPage() {
                         {groupName.get(t.spendGroupId) ?? "group"}
                       </Chip>
                     )}
-                    {t.notes && <span className="italic truncate max-w-[16rem]">{t.notes}</span>}
+                    {t.notes && <span className="italic truncate max-w-[16rem]">{notePreview(t.notes)}</span>}
                   </div>
                 </div>
                 <Money value={t.amount} sign className="text-sm font-medium shrink-0" />
@@ -808,7 +810,7 @@ function EditModal({
             </>
           )}
           <GroupSelect value={group} onChange={setGroup} refs={refs} />
-          <Input label="Notes" value={notes} onValueChange={setNotes} />
+          <NotesField value={notes} onChange={setNotes} />
           {(tx.amount ?? 0) < 0 && (
             <ItemsEditor
               items={items}
@@ -1079,7 +1081,7 @@ function AddModal({ accounts, refs, onClose, onSaved }: { accounts: any[]; refs:
               <CategoryInput value={category} onValueChange={setCategory} options={refs.categories} />
               {type === "INCOME" && <PersonSelect value={person} onChange={setPerson} people={refs.people} label="Contributor" />}
               <GroupSelect value={group} onChange={setGroup} refs={refs} />
-              <Input label="Notes" value={notes} onValueChange={setNotes} />
+              <NotesField value={notes} onChange={setNotes} />
             </>
           )}
         </ModalBody>
