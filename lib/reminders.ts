@@ -21,7 +21,7 @@
 // notifyWhatsApp). Plain-message reminders for the same people and channels
 // that come due in the same sweep go out as one message (`bundleKey`).
 
-import { nextOccurrence } from "./reminder-schedule";
+import { formatScheduleLabel, nextOccurrence } from "./reminder-schedule";
 
 export const REMINDER_CHANNELS = ["PUSH", "WHATSAPP", "EMAIL"] as const;
 export type ReminderChannel = (typeof REMINDER_CHANNELS)[number];
@@ -187,4 +187,31 @@ export function reminderProblem(r: ReminderLike): string | null {
   }
   if (r.startDate && r.endDate && r.endDate < r.startDate) return "The end date is before the start";
   return null;
+}
+
+/** "1 day before each flight", "daily @ 8:00am until Dec 12", "once, Thu, Dec 3, 9:00 AM": when it fires, in words. */
+export function describeWhen(r: ReminderLike, tz: string): string {
+  if (r.relativeTo) {
+    const what = RELATIVE_LABELS[r.relativeTo as RelativeTo] ?? r.relativeTo;
+    return r.offsetMinutes ? `${offsetLabel(r.offsetMinutes)} before ${what}` : `when ${what}`;
+  }
+  if (r.rrule?.trim()) {
+    const label = formatScheduleLabel({ rrule: r.rrule });
+    const from = r.startDate ? ` from ${r.startDate}` : "";
+    return `${label}${from}${r.endDate ? ` until ${r.endDate}` : ""}`;
+  }
+  if (!r.scheduledAt) return "";
+  const at = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(r.scheduledAt));
+  return `once, ${at}`;
+}
+
+/** What it sends, in a line or two: the message, the built-in, Janet's prompt. */
+export function reminderSummary(r: ReminderLike): string {
+  return [
+    r.message?.trim() || null,
+    r.contentKind ? CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind : null,
+    r.prompt?.trim() ? `Janet: ${r.prompt.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

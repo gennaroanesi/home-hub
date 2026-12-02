@@ -1,9 +1,7 @@
-// Reminders — browse + pause/resume/delete, and change who a PERSON
-// reminder goes to (PeoplePickerSheet). Creating reminders
-// is a Janet flow ("remind us every morning at 8am to take vitamins")
-// because the items blob is rich and the natural-language path is
-// dramatically faster on mobile than a form. The web /reminders page
-// keeps the full editor for power-user tweaks.
+// Reminders (lib/reminders.ts) — browse + pause/resume/delete, and change
+// who a PERSON reminder goes to (PeoplePickerSheet). Creating one is a
+// Janet flow ("remind me a day before each flight to check in"); the web
+// /reminders page has the full editor.
 //
 // Lives outside the (tabs) group so it stacks on top of the tabbar
 // when the user navigates from More.
@@ -26,33 +24,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getClient } from "../../../lib/amplify";
 import { useAllPeople } from "../../../lib/use-people";
 import { PeoplePickerSheet } from "../../../components/PeoplePicker";
+import { callOp } from "../../../lib/ops";
+import { CHANNEL_LABELS, describeWhen, reminderSummary, type ReminderChannel } from "../../../../lib/reminders";
 import type { Schema } from "../../../../amplify/data/resource";
+
+const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 type Reminder = Schema["homeReminder"]["type"];
 type StatusFilter = "active" | "all";
-
-interface ReminderItem {
-  id?: string;
-  name?: string;
-  notes?: string;
-  firesAt?: string;
-  rrule?: string;
-}
-
-// AWSJSON tolerant parser, same shape as lib/reminder-schedule on web.
-function parseItems(raw: unknown): ReminderItem[] {
-  if (raw == null) return [];
-  if (Array.isArray(raw)) return raw as ReminderItem[];
-  if (typeof raw === "string") {
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
 
 const STATUS_COLORS: Record<string, string> = {
   PENDING: "#4e5e53",
@@ -129,12 +108,9 @@ export default function Reminders() {
       prev.map((x) => (x.id === r.id ? { ...x, status: next } : x))
     );
     try {
-      const client = getClient();
-      const { errors } = await client.models.homeReminder.update({
-        id: r.id,
-        status: next,
-      });
-      if (errors?.length) throw new Error(errors[0].message);
+      const res = await callOp("set_reminder_status", { reminderId: r.id, status: next });
+      if ("error" in res) throw new Error(res.error);
+      void load();
     } catch (err: any) {
       Alert.alert("Update failed", err?.message ?? String(err));
       void load();
@@ -145,9 +121,8 @@ export default function Reminders() {
     if (personId === r.personId) return;
     setReminders((prev) => prev.map((x) => (x.id === r.id ? { ...x, personId } : x)));
     try {
-      const client = getClient();
-      const { errors } = await client.models.homeReminder.update({ id: r.id, personId });
-      if (errors?.length) throw new Error(errors[0].message);
+      const res = await callOp("save_reminder", { reminderId: r.id, personId });
+      if ("error" in res) throw new Error(res.error);
     } catch (err: any) {
       Alert.alert("Update failed", err?.message ?? String(err));
       void load();
@@ -225,7 +200,7 @@ export default function Reminders() {
           ListEmptyComponent={
             <Text style={styles.empty}>
               {statusFilter === "active"
-                ? 'No active reminders. Ask Janet: "remind us every morning at 8am to take vitamins".'
+                ? 'No active reminders. Ask Janet: "remind me every morning at 8am to take my vitamins" or "a day before each flight, remind me to check in".'
                 : "No reminders yet."}
             </Text>
           }
@@ -266,7 +241,6 @@ function ReminderRow({
   targetLabel: string;
   onPress: () => void;
 }) {
-  const items = parseItems(reminder.items);
   const status = reminder.status ?? "PENDING";
   const next = new Date(reminder.scheduledAt);
 
@@ -277,9 +251,17 @@ function ReminderRow({
           {reminder.name}
         </Text>
         <Text style={styles.rowMeta}>
-          {items.length} item{items.length === 1 ? "" : "s"} · {targetLabel}
+          {describeWhen(reminder, viewerTz)} · {targetLabel}
         </Text>
-        <Text style={styles.rowMeta}>Next: {formatNext(next, status)}</Text>
+        {!!reminderSummary(reminder) && (
+          <Text style={styles.rowWhat} numberOfLines={3}>
+            {reminderSummary(reminder)}
+          </Text>
+        )}
+        <Text style={styles.rowMeta}>
+          Next: {formatNext(next, status)}
+          {(reminder.channels ?? []).length ? ` · ${(reminder.channels ?? []).filter(Boolean).map((c) => CHANNEL_LABELS[c as ReminderChannel] ?? c).join(", ")}` : ""}
+        </Text>
       </View>
       <View style={[styles.statusBadge, { backgroundColor: STATUS_COLORS[status] ?? "#888" }]}>
         <Text style={styles.statusText}>{status}</Text>
@@ -359,6 +341,7 @@ const styles = StyleSheet.create({
   rowMain: { flex: 1 },
   rowTitle: { fontSize: 15, color: "#222", marginBottom: 2 },
   rowMeta: { fontSize: 12, color: "#888", marginTop: 1 },
+  rowWhat: { fontSize: 13, color: "#555", marginTop: 2 },
 
   statusBadge: {
     paddingHorizontal: 8,

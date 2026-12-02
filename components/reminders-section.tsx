@@ -21,13 +21,13 @@ import {
   type ReminderModalInitialValues,
   type ReminderParentType,
 } from "@/components/reminder-modal";
-import {
-  parseItems as parseReminderItems,
-  formatScheduleLabel,
-} from "@/lib/reminder-schedule";
+import { describeWhen, reminderSummary } from "@/lib/reminders";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
+const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 
 type Reminder = Schema["homeReminder"]["type"];
 type Person = Schema["homePerson"]["type"];
@@ -122,7 +122,8 @@ export function RemindersSection({
   async function toggleStatus(r: Reminder) {
     if (r.status === "CANCELLED" || r.status === "EXPIRED") return;
     const next = r.status === "PAUSED" ? "PENDING" : "PAUSED";
-    await client.models.homeReminder.update({ id: r.id, status: next });
+    const res = await callOp(client, "set_reminder_status", { reminderId: r.id, status: next });
+    if ("error" in res) alert(res.error);
     await load();
   }
 
@@ -187,7 +188,6 @@ export function RemindersSection({
 
       <div className="space-y-1.5">
         {reminders.map((r) => {
-          const items = parseReminderItems(r.items);
           const personName = r.personId
             ? people.find((p) => p.id === r.personId)?.name ?? "?"
             : null;
@@ -213,7 +213,7 @@ export function RemindersSection({
                   </div>
                   <div className="flex items-center gap-2 mt-0.5 text-xs text-default-400">
                     <span>
-                      {personName ? `For ${personName}` : "Group"}
+                      {personName ? `For ${personName}` : "Household"}
                     </span>
                     <span>·</span>
                     <span>
@@ -225,22 +225,12 @@ export function RemindersSection({
                       })}
                     </span>
                   </div>
-                  {items.length > 0 && (
-                    <div className="mt-1 space-y-0.5">
-                      {items.map((item) => (
-                        <div key={item.id} className="text-xs text-default-600">
-                          • <span className="font-medium">{item.name}</span>
-                          <span className="text-default-400">
-                            {" "}
-                            {formatScheduleLabel({
-                              firesAt: item.firesAt,
-                              rrule: item.rrule,
-                            })}
-                          </span>
-                        </div>
-                      ))}
+                  <div className="mt-1">
+                    <div className="text-xs text-default-600 space-y-0.5">
+                      <p className="text-default-500">{describeWhen(r, viewerTz) || "—"}</p>
+                      {reminderSummary(r) && <p className="whitespace-pre-line">{reminderSummary(r)}</p>}
                     </div>
-                  )}
+                  </div>
                 </div>
                 <div className="flex gap-1 shrink-0">
                   {(r.status === "PENDING" || r.status === "PAUSED") && (

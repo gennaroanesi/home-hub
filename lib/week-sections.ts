@@ -8,7 +8,7 @@
 
 import { gestationalAge, careUrgency } from "./pregnancy";
 import { parseLegIso } from "./trip";
-import { nextOccurrence, parseItems } from "./reminder-schedule";
+import { type ReminderLike, nextTimedFire } from "./reminders";
 import { effectiveCategory, isExcludedFromBudget } from "./finance/categories";
 import { occurrencesBetween } from "./finance/dates";
 import { isScheduleLive } from "./finance/recurring";
@@ -222,15 +222,15 @@ export function buildWeekSections(
   const until = zonedMidnight(addDays(weekEnd, 1), timeZone);
   for (const r of rows.reminders ?? []) {
     if (r.status !== "PENDING") continue;
+    // Time-based ones (lib/reminders.ts); ones before each trip / flight / hotel show with the travel.
+    if (r.relativeTo) continue;
     const times: Date[] = [];
-    for (const item of parseItems(r.items)) {
-      let after = new Date(from.getTime() - 1);
-      for (let i = 0; i < 60; i++) {
-        const next = nextOccurrence(item, after, timeZone);
-        if (!next || next >= until) break;
-        times.push(next);
-        after = next;
-      }
+    let after = new Date(from.getTime() - 1);
+    for (let i = 0; i < 60; i++) {
+      const next = r.rrule ? nextTimedFire(r as ReminderLike, after, timeZone) : r.scheduledAt && !r.lastFiredAt && i === 0 ? new Date(r.scheduledAt) : null;
+      if (!next || next >= until || next < from) break;
+      times.push(next);
+      after = next;
     }
     if (!times.length) continue;
     times.sort((a, b) => a.getTime() - b.getTime());

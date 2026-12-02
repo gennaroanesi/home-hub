@@ -1,40 +1,37 @@
 "use client";
 
-// Reusable create/edit modal for homeReminder, lifted out of
-// pages/reminders.tsx so it can also be opened from a task, event, or
-// trip detail view (via components/reminders-section.tsx).
-//
-// In create mode, `initialValues` pre-fills the form — callers use this
-// to wire up context-aware defaults (e.g. a task reminder pre-fills
-// parentType="TASK", parentId=task.id, a single item with firesAt set
-// to the task's dueDate). In edit mode, `editing` carries the existing
-// reminder and `initialValues` is ignored.
+// Create / edit one reminder (lib/reminders.ts): when, what it sends, who
+// to, on which channels. Saves through the save_reminder op, so the rules
+// (and the next time it fires) are the same as Janet's and the API's.
+// Opened from /reminders and from a task, event or trip
+// (components/reminders-section.tsx), which pre-fills `initialValues`.
 
 import React, { useEffect, useState } from "react";
 import { generateClient } from "aws-amplify/data";
 import { Button } from "@heroui/button";
-import { Input } from "@heroui/input";
-import { Switch } from "@heroui/switch";
+import { Input, Textarea } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
-import {
-  Modal,
-  ModalContent,
-  ModalHeader,
-  ModalBody,
-  ModalFooter,
-} from "@heroui/modal";
+import { Checkbox, CheckboxGroup } from "@heroui/checkbox";
+import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
 import { addToast } from "@heroui/react";
-import { FaPlus, FaTrash } from "react-icons/fa";
 
 import { SchedulePicker } from "@/components/schedule-picker";
 import { PeoplePicker } from "@/components/people-picker";
+import { parseItems } from "@/lib/reminder-schedule";
 import {
-  type ReminderItem,
-  parseItems as parseReminderItems,
-  earliestNextOccurrence,
-} from "@/lib/reminder-schedule";
+  CHANNEL_LABELS,
+  CONTENT_KINDS,
+  CONTENT_LABELS,
+  CONTENT_NEEDS,
+  RELATIVE_LABELS,
+  RELATIVE_TO,
+  REMINDER_CHANNELS,
+  type ContentKind,
+  type RelativeTo,
+  type ReminderChannel,
+} from "@/lib/reminders";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
-import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -45,11 +42,12 @@ export type ReminderParentType = "TASK" | "EVENT" | "TRIP";
 
 export interface ReminderModalInitialValues {
   name?: string;
+  message?: string;
   kind?: string;
-  useLlm?: boolean;
   targetKind?: "PERSON" | "GROUP";
   personId?: string;
-  items?: ReminderItem[];
+  /** One-time: ISO datetime (or local "YYYY-MM-DDTHH:mm"). */
+  firesAt?: string | null;
   parentType?: ReminderParentType | null;
   parentId?: string | null;
 }
@@ -66,319 +64,236 @@ interface ReminderModalProps {
   onSaved?: (reminderId: string) => void;
 }
 
-function genId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+type Timing = "TIME" | "RELATIVE";
+const UNITS = [
+  { key: "60", label: "hours" },
+  { key: "1440", label: "days" },
+  { key: "1", label: "minutes" },
+];
+
+/** An ISO instant as the browser's local "YYYY-MM-DDTHH:mm" (what SchedulePicker's once field shows). */
+function toLocalInput(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  if (!/[zZ]|[+-]\d{2}:?\d{2}$/.test(iso)) return iso.slice(0, 16);
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function emptyItem(): ReminderItem {
-  return { id: genId(), name: "", rrule: "" };
+function splitOffset(minutes: number | null | undefined): { amount: string; unit: string } {
+  const m = minutes ?? 0;
+  if (m && m % 1440 === 0) return { amount: String(m / 1440), unit: "1440" };
+  if (m && m % 60 === 0) return { amount: String(m / 60), unit: "60" };
+  return { amount: String(m), unit: "1" };
 }
 
-export function ReminderModal({
-  isOpen,
-  onOpenChange,
-  people,
-  editing,
-  initialValues,
-  onSaved,
-}: ReminderModalProps) {
-  const [formName, setFormName] = useState("");
-  const [formKind, setFormKind] = useState("");
-  const [formUseLlm, setFormUseLlm] = useState(true);
-  const [formTargetKind, setFormTargetKind] = useState<"GROUP" | "PERSON">("GROUP");
-  const [formPersonId, setFormPersonId] = useState<string>("");
-  const [formItems, setFormItems] = useState<ReminderItem[]>([emptyItem()]);
-  // Parent context is stamped on create and preserved on update. Not
-  // editable from the form itself — the parent view owns the link.
+export function ReminderModal({ isOpen, onOpenChange, people, editing, initialValues, onSaved }: ReminderModalProps) {
+  const [name, setName] = useState("");
+  const [kind, setKind] = useState("");
+  const [timing, setTiming] = useState<Timing>("TIME");
+  const [schedule, setSchedule] = useState<{ firesAt?: string | null; rrule?: string | null }>({});
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [relativeTo, setRelativeTo] = useState<RelativeTo>("TRIP");
+  const [offsetAmount, setOffsetAmount] = useState("1");
+  const [offsetUnit, setOffsetUnit] = useState("1440");
+  const [message, setMessage] = useState("");
+  const [contentKind, setContentKind] = useState<ContentKind | "">("");
+  const [prompt, setPrompt] = useState("");
+  const [targetKind, setTargetKind] = useState<"GROUP" | "PERSON">("GROUP");
+  const [personId, setPersonId] = useState("");
+  const [channels, setChannels] = useState<ReminderChannel[]>([]);
   const [parentType, setParentType] = useState<ReminderParentType | null>(null);
   const [parentId, setParentId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    if (editing) {
-      setFormName(editing.name);
-      setFormKind(editing.kind ?? "");
-      setFormUseLlm(editing.useLlm !== false);
-      setFormTargetKind((editing.targetKind as "GROUP" | "PERSON") ?? "GROUP");
-      setFormPersonId(editing.personId ?? "");
-      const items = parseReminderItems(editing.items);
-      setFormItems(items.length > 0 ? items : [emptyItem()]);
-      setParentType(
-        (editing.parentType as ReminderParentType | null | undefined) ?? null
-      );
-      setParentId(editing.parentId ?? null);
-    } else {
-      setFormName(initialValues?.name ?? "");
-      setFormKind(initialValues?.kind ?? "");
-      setFormUseLlm(initialValues?.useLlm ?? true);
-      setFormTargetKind(initialValues?.targetKind ?? "GROUP");
-      setFormPersonId(initialValues?.personId ?? "");
-      setFormItems(
-        initialValues?.items && initialValues.items.length > 0
-          ? initialValues.items
-          : [emptyItem()]
-      );
-      setParentType(initialValues?.parentType ?? null);
-      setParentId(initialValues?.parentId ?? null);
-    }
+    const r = editing;
+    // An old-style reminder with items: its items become the message.
+    const legacy = r && !r.message && !r.contentKind && !r.prompt ? parseItems(r.items) : [];
+    setName(r?.name ?? initialValues?.name ?? "");
+    setKind(r?.kind ?? initialValues?.kind ?? "");
+    setTiming(r?.relativeTo ? "RELATIVE" : "TIME");
+    setSchedule(
+      r
+        ? r.rrule
+          ? { rrule: r.rrule }
+          : legacy[0]?.rrule
+            ? { rrule: legacy[0].rrule }
+            : { firesAt: toLocalInput(r.scheduledAt) }
+        : { firesAt: toLocalInput(initialValues?.firesAt) },
+    );
+    setStartDate(r?.startDate ?? "");
+    setEndDate(r?.endDate ?? legacy[0]?.endDate ?? "");
+    setRelativeTo((r?.relativeTo as RelativeTo) ?? "TRIP");
+    const off = splitOffset(r?.offsetMinutes ?? 1440);
+    setOffsetAmount(off.amount);
+    setOffsetUnit(off.unit);
+    setMessage(r?.message ?? (legacy.length ? legacy.map((i) => [i.name, i.notes].filter(Boolean).join(", ")).join("\n") : initialValues?.message ?? ""));
+    setContentKind((r?.contentKind as ContentKind) ?? "");
+    setPrompt(r?.prompt ?? "");
+    setTargetKind(((r?.targetKind ?? initialValues?.targetKind) as "GROUP" | "PERSON") ?? "GROUP");
+    setPersonId(r?.personId ?? initialValues?.personId ?? "");
+    setChannels(((r?.channels ?? []) as string[]).filter((c): c is ReminderChannel => (REMINDER_CHANNELS as readonly string[]).includes(c)));
+    setParentType((r?.parentType as ReminderParentType) ?? initialValues?.parentType ?? null);
+    setParentId(r?.parentId ?? initialValues?.parentId ?? null);
   }, [isOpen, editing, initialValues]);
 
+  // Built-ins that fit the timing picked: trip / flight / hotel ones only before that event.
+  const builtIns = CONTENT_KINDS.filter((k) => {
+    const needs = CONTENT_NEEDS[k];
+    return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
+  });
+
   async function save(onClose: () => void) {
-    if (!formName.trim()) {
-      addToast({ title: "Name is required", color: "warning" });
+    if (targetKind === "PERSON" && !personId) {
+      addToast({ title: "Pick a person", color: "warning" });
       return;
     }
-    if (formItems.length === 0) {
-      addToast({ title: "Add at least one item", color: "warning" });
+    const minutes = Math.round(Number(offsetAmount || 0) * Number(offsetUnit));
+    const timed = timing === "TIME";
+    const at = timed && !schedule.rrule && schedule.firesAt ? new Date(schedule.firesAt).toISOString() : null;
+    if (timed && !schedule.rrule && !at) {
+      addToast({ title: "Pick when it fires", color: "warning" });
       return;
     }
-
-    const cleanItems = formItems
-      .filter((i) => i.name.trim())
-      .map((i) => ({
-        id: i.id,
-        name: i.name.trim(),
-        ...(i.notes ? { notes: i.notes } : {}),
-        ...(i.firesAt ? { firesAt: new Date(i.firesAt).toISOString() } : {}),
-        ...(i.rrule ? { rrule: i.rrule } : {}),
-        ...(i.startDate ? { startDate: i.startDate } : {}),
-        ...(i.endDate ? { endDate: i.endDate } : {}),
-        ...(i.lastFiredAt ? { lastFiredAt: i.lastFiredAt } : {}),
-      }));
-
-    if (cleanItems.length === 0) {
-      addToast({ title: "Each item needs a name", color: "warning" });
-      return;
-    }
-
-    const missingSchedule = cleanItems.find(
-      (i) => !(i as any).firesAt && !(i as any).rrule
-    );
-    if (missingSchedule) {
-      addToast({
-        title: `Item "${missingSchedule.name}" is missing a schedule`,
-        description: "Pick a schedule (Once, Daily, Weekly, etc.) for each item",
-        color: "warning",
-      });
-      return;
-    }
-
-    if (formTargetKind === "PERSON" && !formPersonId) {
-      addToast({
-        title: "Pick a person",
-        description: 'Target is set to "Person" but no person is selected',
-        color: "warning",
-      });
-      return;
-    }
-
-    const payload = {
-      name: formName.trim(),
-      // AWSJSON field — MUST be pre-stringified, see
-      // feedback_awsjson_stringify memory.
-      items: JSON.stringify(cleanItems) as any,
-      useLlm: formUseLlm,
-      targetKind: formTargetKind,
-      personId: formTargetKind === "PERSON" ? formPersonId || null : null,
-      groupJid: null,
-      kind: formKind.trim() || null,
-      parentType: parentType ?? null,
-      parentId: parentId ?? null,
-    };
-
-    let savedId: string | null = null;
-    try {
-      if (editing) {
-        const { data, errors } = await client.models.homeReminder.update({
-          id: editing.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        savedId = data?.id ?? editing.id;
-      } else {
-        const now = new Date();
-        const earliest = earliestNextOccurrence(cleanItems, now);
-        if (!earliest) {
-          addToast({
-            title: "Couldn't compute a valid schedule",
-            description:
-              "All items have a schedule set, but none produced a future fire time. Check start/end dates and RRULE.",
-            color: "danger",
-          });
-          return;
-        }
-        const { data, errors } = await client.models.homeReminder.create({
-          ...payload,
-          scheduledAt: earliest.toISOString(),
-          status: "PENDING",
-          createdBy: "ui",
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        savedId = data?.id ?? null;
-      }
-    } catch (err: any) {
-      console.error("Failed to save reminder:", err);
-      addToast({
-        title: "Save failed",
-        description: err?.message ?? String(err),
-        color: "danger",
-      });
-      return;
-    }
-
-    addToast({
-      title: editing ? "Reminder updated" : "Reminder created",
-      color: "success",
+    setSaving(true);
+    const res = await callOp(client, "save_reminder", {
+      ...(editing ? { reminderId: editing.id } : {}),
+      name: name.trim(),
+      kind: kind.trim() || null,
+      message: message.trim() || null,
+      contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
+      prompt: prompt.trim() || null,
+      ...(timed
+        ? schedule.rrule
+          ? { rrule: schedule.rrule, startDate: startDate || null, endDate: endDate || null }
+          : { at, startDate: null, endDate: null }
+        : { relativeTo, offsetMinutes: minutes, startDate: null, endDate: null }),
+      personId: targetKind === "PERSON" ? personId : null,
+      channels,
+      parentType,
+      parentId,
     });
+    setSaving(false);
+    if ("error" in res) {
+      addToast({ title: "Couldn't save the reminder", description: res.error, color: "danger" });
+      return;
+    }
+    addToast({ title: editing ? "Reminder updated" : "Reminder created", description: res.result.reminder.when, color: "success" });
     onClose();
-    if (savedId) onSaved?.(savedId);
+    onSaved?.(res.result.reminder.id);
   }
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      size="2xl"
-      scrollBehavior="inside"
-    >
+    <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="2xl" scrollBehavior="inside">
       <ModalContent>
         {(onClose) => (
           <>
-            <ModalHeader>{editing ? "Edit Reminder" : "New Reminder"}</ModalHeader>
-            <ModalBody>
-              <Input
-                label="Name"
-                placeholder="Daily supplements, Pick up kids, …"
-                value={formName}
-                onValueChange={setFormName}
-                isRequired
-              />
-              <Input
-                label="Kind (optional tag)"
-                placeholder="medication, chore, adhoc…"
-                value={formKind}
-                onValueChange={setFormKind}
-              />
+            <ModalHeader>{editing ? "Edit reminder" : "New reminder"}</ModalHeader>
+            <ModalBody className="gap-4">
+              <Input label="Name" placeholder="Ibuprofen, Flight check-in, Week ahead…" value={name} onValueChange={setName} isRequired />
 
-              <div className="flex gap-2">
+              <section className="space-y-2">
+                <p className="text-sm font-medium">When</p>
                 <Select
-                  label="Target"
-                  selectedKeys={[formTargetKind]}
-                  onChange={(e) =>
-                    setFormTargetKind(e.target.value as "GROUP" | "PERSON")
-                  }
-                  className="max-w-[150px]"
-                >
-                  <SelectItem key="GROUP">Group</SelectItem>
-                  <SelectItem key="PERSON">Person</SelectItem>
-                </Select>
-                {formTargetKind === "PERSON" && (
-                  <PeoplePicker
-                    single
-                    label="Person"
-                    people={people}
-                    selectedIds={formPersonId ? [formPersonId] : []}
-                    onChange={(ids) => setFormPersonId(ids[0] ?? "")}
-                    className="flex-1"
-                  />
-                )}
-              </div>
-
-              <Switch
-                size="sm"
-                isSelected={formUseLlm}
-                onValueChange={setFormUseLlm}
-              >
-                <span className="text-xs">
-                  LLM compose (Haiku writes each message, varies wording)
-                </span>
-              </Switch>
-
-              <div className="flex items-center justify-between mt-2">
-                <p className="text-sm font-medium">Items</p>
-                <Button
+                  aria-label="Timing"
+                  selectedKeys={[timing]}
+                  onChange={(e) => e.target.value && setTiming(e.target.value as Timing)}
                   size="sm"
-                  variant="flat"
-                  startContent={<FaPlus size={10} />}
-                  onPress={() => setFormItems((prev) => [...prev, emptyItem()])}
                 >
-                  Add item
-                </Button>
-              </div>
-              <div className="space-y-2">
-                {formItems.map((item, idx) => {
-                  const update = (patch: Partial<ReminderItem>) =>
-                    setFormItems((prev) =>
-                      prev.map((i, j) => (j === idx ? { ...i, ...patch } : i))
-                    );
-                  const remove = () =>
-                    setFormItems((prev) => prev.filter((_, j) => j !== idx));
-                  return (
-                    <div
-                      key={item.id}
-                      className="border border-default-200 rounded-md p-2 space-y-2 bg-default-50"
-                    >
+                  <SelectItem key="TIME">At a time, or repeating</SelectItem>
+                  <SelectItem key="RELATIVE">Before each trip / flight / hotel</SelectItem>
+                </Select>
+                {timing === "TIME" ? (
+                  <>
+                    <SchedulePicker value={schedule} onChange={(next) => setSchedule({ firesAt: next.firesAt ?? null, rrule: next.rrule ?? null })} />
+                    {schedule.rrule && (
                       <div className="flex gap-2">
-                        <Input
-                          size="sm"
-                          label="Item name"
-                          placeholder="Vitamin B12, Oxycodone 5mg, …"
-                          value={item.name}
-                          onValueChange={(v) => update({ name: v })}
-                          isRequired
-                          className="flex-1"
-                        />
-                        {formItems.length > 1 && (
-                          <Button
-                            size="sm"
-                            isIconOnly
-                            variant="light"
-                            color="danger"
-                            onPress={remove}
-                          >
-                            <FaTrash size={10} />
-                          </Button>
-                        )}
+                        <Input size="sm" type="date" label="From (optional)" placeholder=" " value={startDate} onValueChange={setStartDate} />
+                        <Input size="sm" type="date" label="Until (optional)" placeholder=" " value={endDate} onValueChange={setEndDate} description="The last day it fires, e.g. the end of a course" />
                       </div>
-                      <NotesField label="Notes (optional)" value={item.notes ?? ""} onChange={(v) => update({ notes: v || null })} placeholder="take with food" />
-                      <SchedulePicker
-                        value={{ firesAt: item.firesAt, rrule: item.rrule }}
-                        onChange={(next) =>
-                          update({
-                            firesAt: next.firesAt ?? null,
-                            rrule: next.rrule ?? null,
-                          })
-                        }
-                      />
-                      <div className="flex gap-2">
-                        <Input
-                          size="sm"
-                          label="Start date (optional)"
-                          type="date"
-                          placeholder=" "
-                          value={item.startDate ?? ""}
-                          onValueChange={(v) => update({ startDate: v || null })}
-                        />
-                        <Input
-                          size="sm"
-                          label="End date (optional)"
-                          type="date"
-                          placeholder=" "
-                          value={item.endDate ?? ""}
-                          onValueChange={(v) => update({ endDate: v || null })}
-                          description="Used for time-limited Rx"
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input size="sm" type="number" min={0} aria-label="How long before" value={offsetAmount} onValueChange={setOffsetAmount} className="w-20" />
+                    <Select size="sm" aria-label="Unit" selectedKeys={[offsetUnit]} onChange={(e) => e.target.value && setOffsetUnit(e.target.value)} className="w-28">
+                      {UNITS.map((u) => (
+                        <SelectItem key={u.key}>{u.label}</SelectItem>
+                      ))}
+                    </Select>
+                    <span className="text-sm text-default-500">before</span>
+                    <Select size="sm" aria-label="Event" selectedKeys={[relativeTo]} onChange={(e) => e.target.value && setRelativeTo(e.target.value as RelativeTo)} className="w-52">
+                      {RELATIVE_TO.map((k) => (
+                        <SelectItem key={k}>{RELATIVE_LABELS[k]}</SelectItem>
+                      ))}
+                    </Select>
+                    <p className="text-xs text-default-400 w-full">Covers every upcoming one, and goes to that trip&apos;s people.</p>
+                  </div>
+                )}
+              </section>
+
+              <section className="space-y-2">
+                <p className="text-sm font-medium">What it sends</p>
+                <Textarea size="sm" label="Message" placeholder="Ibuprofen 600mg, with food" minRows={1} value={message} onValueChange={setMessage} />
+                <Select
+                  size="sm"
+                  label="Built-in content (optional)"
+                  selectedKeys={contentKind && builtIns.includes(contentKind) ? [contentKind] : []}
+                  onChange={(e) => setContentKind((e.target.value as ContentKind) || "")}
+                >
+                  {builtIns.map((k) => (
+                    <SelectItem key={k}>{CONTENT_LABELS[k]}</SelectItem>
+                  ))}
+                </Select>
+                <Textarea
+                  size="sm"
+                  label="Ask Janet (optional)"
+                  placeholder="What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?"
+                  description="Janet answers this when it fires, looking up live data. She only reads; she can't change anything."
+                  minRows={2}
+                  value={prompt}
+                  onValueChange={setPrompt}
+                />
+              </section>
+
+              <section className="space-y-2">
+                <p className="text-sm font-medium">To</p>
+                <div className="flex gap-2">
+                  <Select size="sm" aria-label="To" selectedKeys={[targetKind]} onChange={(e) => e.target.value && setTargetKind(e.target.value as "GROUP" | "PERSON")} className="max-w-[160px]">
+                    <SelectItem key="GROUP">Household</SelectItem>
+                    <SelectItem key="PERSON">A person</SelectItem>
+                  </Select>
+                  {targetKind === "PERSON" && (
+                    <PeoplePicker single label="Person" people={people} selectedIds={personId ? [personId] : []} onChange={(ids) => setPersonId(ids[0] ?? "")} className="flex-1" />
+                  )}
+                </div>
+                <CheckboxGroup
+                  size="sm"
+                  orientation="horizontal"
+                  label="Channels"
+                  description={channels.length ? undefined : "None picked: each person's defaults (WhatsApp and phone notifications, never email)."}
+                  value={channels}
+                  onValueChange={(v) => setChannels(v as ReminderChannel[])}
+                >
+                  {REMINDER_CHANNELS.map((c) => (
+                    <Checkbox key={c} value={c}>
+                      {CHANNEL_LABELS[c]}
+                    </Checkbox>
+                  ))}
+                </CheckboxGroup>
+              </section>
+
+              <Input size="sm" label="Tag (optional)" placeholder="medication, chore…" value={kind} onValueChange={setKind} />
             </ModalBody>
             <ModalFooter>
               <Button variant="light" onPress={onClose}>
                 Cancel
               </Button>
-              <Button color="primary" onPress={() => save(onClose)}>
+              <Button color="primary" isLoading={saving} onPress={() => save(onClose)}>
                 {editing ? "Save" : "Create"}
               </Button>
             </ModalFooter>

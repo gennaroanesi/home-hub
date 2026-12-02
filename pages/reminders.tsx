@@ -24,16 +24,15 @@ import {
 
 import DefaultLayout from "@/layouts/default";
 import { ReminderModal } from "@/components/reminder-modal";
-import {
-  parseItems as parseReminderItems,
-  formatScheduleLabel,
-} from "@/lib/reminder-schedule";
+import { CHANNEL_LABELS, type ReminderChannel, describeWhen, reminderSummary } from "@/lib/reminders";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
 import { loginHref } from "@/lib/login-redirect";
-import { notePreview } from "@/lib/note-search";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
+const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 
 type Reminder = Schema["homeReminder"]["type"];
 type Person = Schema["homePerson"]["type"];
@@ -101,7 +100,8 @@ export default function RemindersPage() {
   async function toggleStatus(r: Reminder) {
     if (r.status === "CANCELLED" || r.status === "EXPIRED") return;
     const next = r.status === "PAUSED" ? "PENDING" : "PAUSED";
-    await client.models.homeReminder.update({ id: r.id, status: next });
+    const res = await callOp(client, "set_reminder_status", { reminderId: r.id, status: next });
+    if ("error" in res) alert(res.error);
     await loadAll();
   }
 
@@ -147,7 +147,7 @@ export default function RemindersPage() {
             <CardBody className="px-4 py-10 text-center">
               <p className="text-sm text-default-500 mb-2">No active reminders.</p>
               <p className="text-xs text-default-400">
-                Create one here, or ask Janet: "remind us every morning at 8am to take our vitamins".
+                Create one here, or ask Janet: "remind me every morning at 8am to take my vitamins", "a day before each flight, remind me to check in".
               </p>
             </CardBody>
           </Card>
@@ -155,7 +155,6 @@ export default function RemindersPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 items-start">
           {visibleReminders.map((r) => {
-            const items = parseReminderItems(r.items);
             const personName = r.personId
               ? people.find((p) => p.id === r.personId)?.name ?? "?"
               : null;
@@ -198,13 +197,9 @@ export default function RemindersPage() {
                         </span>
                       ) : (
                         <span className="flex items-center gap-1">
-                          <FaUsers size={10} /> Group
+                          <FaUsers size={10} /> Household
                         </span>
                       )}
-                      <span>·</span>
-                      <span>
-                        {items.length} item{items.length === 1 ? "" : "s"}
-                      </span>
                       <span>·</span>
                       <span>
                         next: {nextFire.toLocaleString(undefined, {
@@ -214,10 +209,16 @@ export default function RemindersPage() {
                           minute: "2-digit",
                         })}
                       </span>
-                      {r.useLlm && (
+                      {r.prompt && (
                         <>
                           <span>·</span>
-                          <span className="text-primary-500">LLM</span>
+                          <span className="text-primary-500">Janet</span>
+                        </>
+                      )}
+                      {(r.channels ?? []).length > 0 && (
+                        <>
+                          <span>·</span>
+                          <span>{(r.channels ?? []).filter(Boolean).map((c) => CHANNEL_LABELS[c as ReminderChannel] ?? c).join(", ")}</span>
                         </>
                       )}
                     </div>
@@ -249,23 +250,9 @@ export default function RemindersPage() {
                   </div>
                 </CardHeader>
                 <CardBody className="px-4 pt-0 pb-3">
-                  <div className="space-y-0.5">
-                    {items.map((item) => (
-                      <div key={item.id} className="text-xs text-default-600">
-                        •{" "}
-                        <span className="font-medium">{item.name}</span>
-                        {item.notes && (
-                          <span className="text-default-400"> — {notePreview(item.notes)}</span>
-                        )}
-                        <span className="text-default-400">
-                          {" "}
-                          {formatScheduleLabel({
-                            firesAt: item.firesAt,
-                            rrule: item.rrule,
-                          })}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="text-xs text-default-600 space-y-0.5">
+                    <p className="text-default-500">{describeWhen(r, viewerTz) || "—"}</p>
+                    {reminderSummary(r) && <p className="whitespace-pre-line">{reminderSummary(r)}</p>}
                   </div>
                 </CardBody>
               </Card>

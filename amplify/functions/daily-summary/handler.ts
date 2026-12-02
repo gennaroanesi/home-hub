@@ -6,10 +6,7 @@ import { getAmplifyDataClientConfig } from "@aws-amplify/backend/function/runtim
 import { env } from "$amplify/env/daily-summary";
 import type { Schema } from "../../data/resource";
 import { HassClient } from "../hass-sync/hass-client.js";
-import {
-  parseItems as parseReminderItems,
-  nextOccurrence as nextReminderOccurrence,
-} from "../../../lib/reminder-schedule.js";
+import { nextTimedFire } from "../../../lib/reminders.js";
 import {
   DEFAULT_ICAO,
   getMorningWeatherBriefing,
@@ -342,23 +339,18 @@ async function gatherTodayReminders(
     const results: SummaryData["todayReminders"] = [];
 
     for (const r of reminders ?? []) {
-      const items = parseReminderItems(r.items);
+      // Time-based ones only (lib/reminders.ts); the summary itself is a reminder.
+      if (r.relativeTo || r.contentKind === "MORNING_SUMMARY") continue;
       const targetPerson = r.personId ? peopleTzById.get(r.personId) : null;
       const tz = resolveReminderTimezone({
         targetKind: r.targetKind,
         targetPersonTz: targetPerson?.tz ?? null,
         householdTz,
       });
-      // Does ANY item have a next occurrence today?
       const now = new Date();
-      let earliestToday: Date | null = null;
-      for (const item of items) {
-        const next = nextReminderOccurrence(item, now, tz);
-        if (!next) continue;
-        if (isoDate(next) !== todayStr) continue;
-        if (!earliestToday || next < earliestToday) earliestToday = next;
-      }
-      if (!earliestToday) continue;
+      const next = r.rrule ? nextTimedFire(r, now, tz) : r.scheduledAt && !r.lastFiredAt && new Date(r.scheduledAt) > now ? new Date(r.scheduledAt) : null;
+      if (!next || isoDate(next) !== todayStr) continue;
+      const earliestToday = next;
 
       const target =
         r.targetKind === "PERSON"
@@ -375,10 +367,7 @@ async function gatherTodayReminders(
         kind: r.kind ?? null,
         target,
         nextFireLabel,
-        items: items.map((i) => ({
-          name: i.name,
-          ...(i.notes ? { notes: i.notes } : {}),
-        })),
+        items: r.message ? [{ name: r.message }] : [],
       });
     }
 

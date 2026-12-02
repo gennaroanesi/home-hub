@@ -13172,7 +13172,7 @@
               "name": "items",
               "isArray": false,
               "type": "AWSJSON",
-              "isRequired": true,
+              "isRequired": false,
               "attributes": []
             },
             "useLlm": {
@@ -13181,6 +13181,87 @@
               "type": "Boolean",
               "isRequired": false,
               "attributes": []
+            },
+            "message": {
+              "name": "message",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
+            "contentKind": {
+              "name": "contentKind",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
+            "prompt": {
+              "name": "prompt",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
+            "channels": {
+              "name": "channels",
+              "isArray": true,
+              "type": "String",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
+            "rrule": {
+              "name": "rrule",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
+            "startDate": {
+              "name": "startDate",
+              "isArray": false,
+              "type": "AWSDate",
+              "isRequired": false,
+              "attributes": []
+            },
+            "endDate": {
+              "name": "endDate",
+              "isArray": false,
+              "type": "AWSDate",
+              "isRequired": false,
+              "attributes": []
+            },
+            "lastFiredAt": {
+              "name": "lastFiredAt",
+              "isArray": false,
+              "type": "AWSDateTime",
+              "isRequired": false,
+              "attributes": []
+            },
+            "relativeTo": {
+              "name": "relativeTo",
+              "isArray": false,
+              "type": {
+                "enum": "HomeReminderRelativeTo"
+              },
+              "isRequired": false,
+              "attributes": []
+            },
+            "offsetMinutes": {
+              "name": "offsetMinutes",
+              "isArray": false,
+              "type": "Int",
+              "isRequired": false,
+              "attributes": []
+            },
+            "firedFor": {
+              "name": "firedFor",
+              "isArray": true,
+              "type": "String",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
             },
             "targetKind": {
               "name": "targetKind",
@@ -14274,6 +14355,14 @@
           "values": [
             "IOS",
             "ANDROID"
+          ]
+        },
+        "HomeReminderRelativeTo": {
+          "name": "HomeReminderRelativeTo",
+          "values": [
+            "TRIP",
+            "FLIGHT",
+            "HOTEL"
           ]
         },
         "HomeReminderTargetKind": {

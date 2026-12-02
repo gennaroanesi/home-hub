@@ -1,22 +1,18 @@
 // Factories that build the pre-filled ReminderModalInitialValues for
 // "create reminder from X" flows. Lives in lib/ so page components
-// don't have to know the conventions (lead times, item shape,
+// don't have to know the conventions (lead times,
 // assignee → personId mapping).
 //
 // Convention refresher:
-//   TASK  → item fires at the task's dueDate
-//   EVENT → item fires 1 hour before the event's startAt
-//   TRIP  → item fires at 9am local on the trip's startDate
+//   TASK  → fires at the task's dueDate
+//   EVENT → fires 1 hour before the event's startAt
+//   TRIP  → fires at 9am local on the trip's startDate
 //
 // These are first-pass defaults chosen with the user; they're meant
 // to be good enough that a typical reminder can be saved in one
 // click, and the user can still edit anything before saving.
 
 import type { ReminderModalInitialValues } from "@/components/reminder-modal";
-
-function genId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
 
 /**
  * Pick a target (group or a single person) from an array of assignee
@@ -44,14 +40,8 @@ export function buildReminderDefaultsForTask(args: {
     targetKind,
     personId,
     kind: "task",
-    items: [
-      {
-        id: genId(),
-        name: args.title,
-        firesAt: args.dueDate || null,
-        rrule: null,
-      },
-    ],
+    message: args.title,
+    firesAt: args.dueDate || null,
   };
 }
 
@@ -76,14 +66,8 @@ export function buildReminderDefaultsForEvent(args: {
     targetKind,
     personId,
     kind: "event",
-    items: [
-      {
-        id: genId(),
-        name: args.title,
-        firesAt,
-        rrule: null,
-      },
-    ],
+    message: args.title,
+    firesAt,
   };
 }
 
@@ -104,13 +88,7 @@ export function buildReminderDefaultsForTrip(args: {
     targetKind,
     personId,
     kind: "trip",
-    items: [
-      {
-        id: genId(),
-        name: args.name,
-        firesAt,
-        rrule: null,
-      },
-    ],
+    message: args.name,
+    firesAt,
   };
 }

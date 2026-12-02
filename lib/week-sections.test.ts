@@ -67,8 +67,9 @@ describe("sections", () => {
           { id: "o9", taskId: "ended", scheduledFor: "2026-04-30T15:00:00.000Z" },
         ],
         reminders: [
-          { id: "pill", name: "Dolce's pill", status: "PENDING", targetKind: "GROUP", items: [{ id: "i", name: "pill", rrule: "FREQ=DAILY;BYHOUR=8;BYMINUTE=0" }] },
-          { id: "paused", name: "Paused", status: "PAUSED", items: [{ id: "i", name: "x", rrule: "FREQ=DAILY" }] },
+          { id: "pill", name: "Dolce's pill", status: "PENDING", targetKind: "GROUP", rrule: "RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=0" },
+          { id: "paused", name: "Paused", status: "PAUSED", rrule: "RRULE:FREQ=DAILY" },
+          { id: "flight", name: "Check in", status: "PENDING", relativeTo: "FLIGHT", offsetMinutes: 1440 },
         ],
         trips: [{ id: "aus", name: "Austin", startDate: "2026-11-20", endDate: "2026-11-22", participantIds: ["gen"] }],
         legs: [
