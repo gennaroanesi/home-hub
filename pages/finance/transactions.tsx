@@ -114,7 +114,8 @@ export default function TransactionsPage() {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const today = todayIso();
 
-  const [period, setPeriod] = useState<string>(today.slice(0, 7));
+  // Last 90 days unless the link or the person picks a month / dates.
+  const [period, setPeriod] = useState<string>(LAST_90);
   const [txs, setTxs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -184,7 +185,7 @@ export default function TransactionsPage() {
       exact: exactCats ? "1" : null,
       except: exceptCats.join(",") || null,
       sort: sort === "newest" ? null : sort,
-      period: period === CUSTOM || period === today.slice(0, 7) ? null : period,
+      period: period === CUSTOM || period === LAST_90 ? null : period,
       month: null,
       from: period === CUSTOM ? customFrom : null,
       to: period === CUSTOM ? customTo : null,

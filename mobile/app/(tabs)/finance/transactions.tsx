@@ -21,7 +21,7 @@ import { financePeople, ledgerPeople } from "../../../../lib/finance/ledger";
 import { TransactionEditModal, type FinanceTx } from "../../../components/finance/TransactionEditModal";
 import { useSpendGroups } from "../../../components/finance/SpendGroupField";
 import { ACCENT, Chip, FinanceHeader, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
-import { fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
+import { addDays, fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { getClient } from "../../../lib/amplify";
@@ -29,7 +29,7 @@ import { notePreview } from "../../../../lib/note-search";
 
 type Result = OpResultOf<"list_finance_transactions">;
 
-const LIMIT = 300;
+const LIMIT = 500; // 90 days by default: room for a busy quarter (the op's max)
 
 export default function FinanceTransactions() {
   const params = useLocalSearchParams<{ uncategorized?: string; categories?: string; accountId?: string; month?: string; title?: string; ledger?: string; from?: string; to?: string; exact?: string; except?: string }>();
@@ -47,7 +47,12 @@ export default function FinanceTransactions() {
     categories: params.categories ? params.categories.split(",").filter(Boolean) : [],
     uncategorized: params.uncategorized === "1",
     ...(params.ledger ? { ledger: params.ledger } : {}),
-    ...(params.from && params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.from) && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? { custom: { from: params.from, to: params.to } } : {}),
+    // Dates from a link; else the last 90 days, unless a link asks for a month.
+    ...(params.from && params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.from) && /^\d{4}-\d{2}-\d{2}$/.test(params.to)
+      ? { custom: { from: params.from, to: params.to } }
+      : params.month
+        ? {}
+        : { custom: { from: addDays(todayIso(), -90), to: todayIso() } }),
   }));
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<Result | null>(null);

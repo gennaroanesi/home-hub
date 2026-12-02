@@ -151,7 +151,7 @@ function ScreenTable({ rows, title, nameOf }: { rows: ScreenRow[]; title: string
 export default function UsagePage() {
   const router = useRouter();
   // Period and person live in the URL (?days ?person): a refresh keeps them.
-  const [period, setPeriod] = useUrlState("days", "30");
+  const [period, setPeriod] = useUrlState("days", "90");
   const [person, setPerson] = useUrlState("person");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
