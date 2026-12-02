@@ -743,13 +743,16 @@ function buildFallbackPushBody(data: SummaryData): string {
 
 // ── Main handler ─────────────────────────────────────────────────────────────
 
-export const handler: Handler = async () => {
+export const handler: Handler = async (event?: { compose?: boolean }) => {
   console.log("Daily summary — gathering data");
   const data = await gatherData();
   console.log("Daily summary data:", JSON.stringify(data));
 
   const composed = await composeSummary(data);
   console.log("Daily summary composed:", composed);
+  // The morning-summary reminder (reminder sweep) only wants the text: it
+  // delivers on the reminder's own channels.
+  if (event?.compose) return composed;
 
   const { data: created, errors } = await client.models.homeOutboundMessage.create({
     channel: "WHATSAPP",

@@ -1,227 +1,278 @@
+// Reminder sweep, every 5 minutes (amplify/backend.ts). The rules are in
+// lib/reminders.ts; this reads the rows, decides what's due, writes the
+// message and delivers it.
+//
+//  - Time-based reminders fire each occurrence once (lastFiredAt);
+//    reminders before each trip / flight / hotel fire once per target
+//    (firedFor), to the trip's participants.
+//  - The message is the fixed text, a built-in (trip checklist, flight,
+//    hotel, week plan via week-review, morning summary via daily-summary),
+//    or Janet's answer to the reminder's prompt (the agent Lambda's
+//    composeReminder: read-only tools).
+//  - Plain-message reminders due together for the same people and channels
+//    go out as one message (medications taken at the same time).
+//  - Delivery (lib/reminder-delivery.ts): WhatsApp through the outbound
+//    queue (the WA bot sends it), Expo push directly, email through SES
+//    from Janet.
+//
+// Once an hour it also makes sure upcoming trips have their auto
+// checklists, and archives the checklists of trips that are over.
+
 import type { Handler } from "aws-lambda";
-import Anthropic from "@anthropic-ai/sdk";
 import { Amplify } from "aws-amplify";
 import { generateClient } from "aws-amplify/data";
 import { getAmplifyDataClientConfig } from "@aws-amplify/backend/function/runtime";
+import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { env } from "$amplify/env/reminder-sweep";
 import type { Schema } from "../../data/resource";
-import {
-  type ReminderItem,
-  parseItems,
-  nextOccurrence,
-  earliestNextOccurrence,
-} from "../../../lib/reminder-schedule.js";
-import { DEPARTURE_REMINDER_KIND, archivePastTripChecklists, departureMessage, ensureTripPrep } from "../../../lib/trip-prep.js";
-import {
-  getHouseholdTimezone,
-  resolveReminderTimezone,
-} from "../../../lib/household-settings.js";
+import { archivePastTripChecklists, departureMessage, ensureTripPrep } from "../../../lib/trip-prep.js";
+import { getHouseholdTimezone, resolveReminderTimezone } from "../../../lib/household-settings.js";
 import { sendExpoPush, type ExpoPushMessage } from "../../../lib/expo-push.js";
 import { householdMembers } from "../../../lib/household.js";
+import {
+  type ReminderTarget,
+  type RelativeTo,
+  bundleKey,
+  bundledText,
+  nextFiredFor,
+  nextRelativeFire,
+  nextTimedFire,
+  offsetLabel,
+  pickedChannels,
+  relativeDue,
+  timedDue,
+} from "../../../lib/reminders.js";
+import { type DeliveryPerson, emailHtml, planDelivery } from "../../../lib/reminder-delivery.js";
+import { type LegRow, type ReservationRow, type TripRow, flightText, hotelText, reminderTargets } from "../../../lib/reminder-content.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
 const client = generateClient<Schema>();
+const lambda = new LambdaClient({});
+const ses = new SESv2Client({});
 
-const anthropic = new Anthropic();
-const MODEL_ID = "claude-haiku-4-5-20251001";
+const APP_URL = process.env.APP_URL ?? "https://home.cristinegennaro.com";
+const EMAIL_FROM = process.env.REMINDER_EMAIL_FROM || "Janet <janet@cristinegennaro.com>";
 
-// Early-bias window: items that come due within this many minutes from
-// now are considered "due now" and will fire on this sweep. Cheap
-// insurance against items missing their window due to sweep timing —
-// we'd rather tell someone about a pill 5 minutes early than late.
-const EARLY_BIAS_MIN = 15;
+type Reminder = Schema["homeReminder"]["type"];
+type Person = Schema["homePerson"]["type"];
 
-// Lookback window: also catch items whose next occurrence fell in the
-// last few minutes (in case a sweep missed). Smaller than early-bias
-// because late delivery is worse than early.
-const LOOKBACK_MIN = 5;
+/** What a reminder sends: a title (push / email subject), the text, and optionally a shorter push body and a link. */
+type Composed = { title: string; text: string; pushText?: string; link?: string | null };
 
-// How many recent sent messages to load for LLM composition context.
-// Helps Haiku vary wording and not repeat itself.
-const LLM_HISTORY_LIMIT = 5;
-
-// ── Recipient resolution ─────────────────────────────────────────────────
-// One stop for "who wants WA, who wants push" given a reminder. The
-// dispatcher uses `wantWhatsApp` to decide whether to write the
-// homeOutboundMessage row at all, and `pushTokens` for the direct
-// Expo push fan-out.
-
-interface Recipients {
-  wantWhatsApp: boolean;
-  pushTokens: string[];
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function listAll(model: any, args: Record<string, unknown> = {}): Promise<any[]> {
+  const out: any[] = [];
+  let nextToken: string | null | undefined;
+  do {
+    const res = await model.list({ ...args, limit: 1000, nextToken });
+    if (res.errors?.length) throw new Error(res.errors[0].message);
+    out.push(...(res.data ?? []));
+    nextToken = res.nextToken;
+  } while (nextToken);
+  return out;
 }
 
-async function collectRecipients(
-  reminder: Schema["homeReminder"]["type"]
-): Promise<Recipients> {
-  if (reminder.targetKind === "PERSON" && reminder.personId) {
-    const { data: person } = await client.models.homePerson.get({
-      id: reminder.personId,
-    });
-    if (!person) return { wantWhatsApp: false, pushTokens: [] };
-    const wantWhatsApp = person.notifyWhatsApp !== false;
-    const pushTokens = person.notifyPush !== false
-      ? await tokensForPerson(person.id)
-      : [];
-    return { wantWhatsApp, pushTokens };
+async function invokeJson<T>(functionName: string | undefined, payload: unknown): Promise<T | null> {
+  if (!functionName) {
+    console.warn("reminder-sweep: function name missing from env");
+    return null;
   }
+  const res = await lambda.send(new InvokeCommand({ FunctionName: functionName, Payload: Buffer.from(JSON.stringify(payload)) }));
+  if (res.FunctionError) throw new Error(`${functionName}: ${res.FunctionError} ${Buffer.from(res.Payload ?? []).toString()}`);
+  return JSON.parse(Buffer.from(res.Payload ?? []).toString() || "null") as T;
+}
 
-  // GROUP / household: WA goes to the configured group; push fans
-  // out to every household member (Cognito group "home-users") who
-  // has notifyPush enabled. We key off the cached groups field on
-  // homePerson rather than cognitoUsername — invited guests will
-  // have a username but shouldn't receive household reminders.
-  const { data: people } = await client.models.homePerson.list();
-  const household = householdMembers(people ?? []);
-  const wantWhatsApp = household.some((p) => p.notifyWhatsApp !== false);
-  const pushable = household.filter((p) => p.notifyPush !== false);
-  const tokenLists = await Promise.all(
-    pushable.map((p) => tokensForPerson(p.id))
+// The agent's function name is published in SSM (amplify/backend.ts: the
+// data stack can't be referenced from this one).
+let agentFunction: string | undefined;
+async function agentFunctionName(): Promise<string | undefined> {
+  if (agentFunction || !process.env.AGENT_FUNCTION_PARAM) return agentFunction;
+  const res = await new SSMClient({}).send(new GetParameterCommand({ Name: process.env.AGENT_FUNCTION_PARAM }));
+  agentFunction = res.Parameter?.Value;
+  return agentFunction;
+}
+
+// ── Content ──────────────────────────────────────────────────────────────
+
+type TripData = { trips: TripRow[]; legs: LegRow[]; reservations: ReservationRow[] };
+
+async function checklistText(tripId: string, tripName: string, lead: string | null): Promise<string> {
+  const lists = (await listAll(client.models.homeChecklist, { filter: { entityType: { eq: "TRIP" }, entityId: { eq: tripId } } }))
+    .filter((l) => l.isArchived !== true)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  const withItems = await Promise.all(
+    lists.map(async (l) => {
+      const items = await listAll(client.models.homeChecklistItem, { filter: { checklistId: { eq: l.id } } });
+      return { name: l.name, items: items.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) };
+    }),
   );
-  return {
-    wantWhatsApp,
-    pushTokens: tokenLists.flat(),
-  };
+  return departureMessage(tripName, withItems, 15, lead);
 }
 
-async function tokensForPerson(personId: string): Promise<string[]> {
-  const { data } = await client.models.homePushSubscription.list({
-    filter: { personId: { eq: personId } },
-  });
-  return (data ?? []).map((s) => s.expoPushToken).filter(Boolean);
+/** The built-in content, or null when there's nothing to send (the week is already reviewed). */
+async function builtIn(r: Reminder, target: ReminderTarget | null, data: TripData): Promise<Composed | null | undefined> {
+  const trip = target ? data.trips.find((t) => t.id === target.tripId) : undefined;
+  const tripLink = target ? `${APP_URL}/trips/${target.tripId}` : null;
+  switch (r.contentKind) {
+    case "TRIP_CHECKLIST": {
+      if (!target) return undefined;
+      const text = await checklistText(target.tripId, trip?.name ?? target.label, r.offsetMinutes ? offsetLabel(r.offsetMinutes) : null);
+      return { title: `Last look: ${trip?.name ?? target.label}`, text, link: tripLink };
+    }
+    case "FLIGHT": {
+      const leg = target && data.legs.find((l) => `leg:${l.id}` === target.key);
+      return leg ? { ...flightText(leg, trip?.name ?? ""), link: tripLink } : undefined;
+    }
+    case "HOTEL": {
+      const res = target && data.reservations.find((x) => `res:${x.id}` === target.key);
+      return res ? { ...hotelText(res, trip?.name ?? ""), link: tripLink } : undefined;
+    }
+    case "WEEK_PLAN": {
+      const out = await invokeJson<{ skipped?: string; text?: string; weekStart?: string }>(process.env.WEEK_REVIEW_FUNCTION, { dryRun: true });
+      if (out?.skipped) return null;
+      if (!out?.text) return undefined;
+      return { title: "The week ahead", text: out.text, link: `${APP_URL}/week${out.weekStart ? `?week=${out.weekStart}` : ""}` };
+    }
+    case "MORNING_SUMMARY": {
+      const out = await invokeJson<{ whatsappText?: string; pushTitle?: string; pushBody?: string }>(process.env.DAILY_SUMMARY_FUNCTION, { compose: true });
+      if (!out?.whatsappText) return undefined;
+      return { title: out.pushTitle || "Good morning", text: out.whatsappText, pushText: out.pushBody, link: APP_URL };
+    }
+    default:
+      return undefined;
+  }
 }
 
-// ── Composition ─────────────────────────────────────────────────────────────
+async function compose(r: Reminder, target: ReminderTarget | null, data: TripData, sender: string): Promise<Composed | null> {
+  const base = r.contentKind ? await builtIn(r, target, data) : undefined;
+  if (base === null) return null;
+  const message = r.message?.trim() || null;
+  const fallbackTitle = target ? `${r.name}: ${target.label}` : r.name;
+  if (r.prompt?.trim()) {
+    const context = [
+      target ? `This reminder is for ${target.label}, at ${target.at.toISOString()} (${r.offsetMinutes ? `${offsetLabel(r.offsetMinutes)} from now` : "now"}).` : null,
+      message,
+      base?.text ?? null,
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    try {
+      const out = await invokeJson<{ text?: string }>(await agentFunctionName(), {
+        composeReminder: { prompt: r.prompt, context: context || null, sender, reminderName: r.name },
+      });
+      if (out?.text?.trim()) return { title: base?.title ?? fallbackTitle, text: out.text.trim(), link: base?.link ?? null };
+    } catch (err) {
+      console.warn(`reminder-sweep: Janet couldn't write ${r.id}:`, err);
+    }
+    // Janet failed: send what we have rather than nothing.
+  }
+  if (base) return message ? { ...base, text: `${message}\n\n${base.text}`, pushText: base.pushText ? `${message} ${base.pushText}` : undefined } : base;
+  return { title: fallbackTitle, text: message || r.name };
+}
 
-async function composeWithLlm(
-  reminder: { name: string; kind?: string | null },
-  dueItems: ReminderItem[],
-  recentMessages: { sentAt: string; text: string }[],
-  now: Date
-): Promise<string> {
-  const timeLabel = now.toLocaleTimeString("en-US", {
-    timeZone: "America/Chicago",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  const itemsText = dueItems
-    .map((i) => `- ${i.name}${i.notes ? ` (${i.notes})` : ""}`)
-    .join("\n");
-  const historyText =
-    recentMessages.length > 0
-      ? recentMessages
-          .map((m) => {
-            const when = new Date(m.sentAt).toLocaleString("en-US", {
-              timeZone: "America/Chicago",
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            });
-            return `[${when}] ${m.text}`;
-          })
-          .join("\n")
-      : "(no recent messages)";
+// ── Delivery ─────────────────────────────────────────────────────────────
 
-  const prompt = `You are Janet, a household assistant. Compose a brief WhatsApp reminder message.
+const toDelivery = (p: Person): DeliveryPerson => ({ id: p.id, name: p.name, email: p.email, notifyPush: p.notifyPush, notifyWhatsApp: p.notifyWhatsApp });
 
-Reminder: ${reminder.name}
-${reminder.kind ? `Kind: ${reminder.kind}` : ""}
-Current time: ${timeLabel} Central
+async function tokensFor(personIds: string[]): Promise<string[]> {
+  const lists = await Promise.all(
+    personIds.map(async (id) => (await listAll(client.models.homePushSubscription, { filter: { personId: { eq: id } } })).map((s) => s.expoPushToken).filter(Boolean)),
+  );
+  return [...new Set(lists.flat() as string[])];
+}
 
-Items due now:
-${itemsText}
-
-Last ${recentMessages.length} messages sent for this reminder (avoid repeating phrasing):
-${historyText}
-
-Constraints:
-- Output ONLY the message text. No preamble, no explanation, no quotes.
-- Brief — aim for under 30 words unless listing many items.
-- Include WHAT needs to be done (item names), so the recipient doesn't have to look it up.
-- Vary phrasing vs the recent history when possible.
-- At most one emoji, only if it adds value.
-- Friendly but not cloying.`;
-
-  try {
-    const response = await anthropic.messages.create({
-      model: MODEL_ID,
-      max_tokens: 300,
-      messages: [{ role: "user", content: prompt }],
+/**
+ * Send one message. `audience`: who it's for (a person, or the household /
+ * a trip's participants). Returns how many deliveries were attempted.
+ */
+async function deliver(
+  reminders: Reminder[],
+  audience: { targetKind: "PERSON" | "GROUP"; personId?: string | null; groupJid?: string | null; people: Person[] },
+  channels: ReturnType<typeof pickedChannels>,
+  msg: Composed,
+  allPeople: Person[],
+): Promise<void> {
+  const plan = planDelivery(audience, channels, audience.people.map(toDelivery), allPeople.map(toDelivery));
+  const first = reminders[0];
+  if (plan.whatsapp) {
+    const { errors } = await client.models.homeOutboundMessage.create({
+      channel: "WHATSAPP",
+      target: plan.whatsapp.target,
+      personId: plan.whatsapp.target === "PERSON" ? plan.whatsapp.personId : null,
+      groupJid: plan.whatsapp.target === "GROUP" ? audience.groupJid ?? null : null,
+      text: msg.link && !msg.text.includes(msg.link) ? `${msg.text}\n${msg.link}` : msg.text,
+      status: "PENDING",
+      kind: first.kind ?? "reminder",
+      sourceReminderId: first.id,
+      sourceReminderItemIds: reminders.length > 1 ? reminders.map((r) => r.id) : null,
     });
-    const text = response.content
-      .filter((b): b is Anthropic.TextBlock => b.type === "text")
-      .map((b) => b.text)
-      .join("\n")
-      .trim();
-    return text || composeDeterministic(reminder, dueItems);
-  } catch (err) {
-    console.warn("LLM compose failed, falling back to deterministic:", err);
-    return composeDeterministic(reminder, dueItems);
+    if (errors?.length) throw new Error(`WhatsApp queue: ${errors[0].message}`);
+  }
+  if (plan.pushPersonIds.length) {
+    try {
+      const tokens = await tokensFor(plan.pushPersonIds);
+      const body = msg.pushText || msg.text;
+      const messages: ExpoPushMessage[] = tokens.map((to) => ({ to, title: msg.title, body, data: { kind: first.kind ?? "reminder", reminderId: first.id, url: msg.link ?? undefined } }));
+      if (messages.length) {
+        const tickets = await sendExpoPush(messages);
+        const bad = tickets.filter((t) => t.status === "error").length;
+        if (bad) console.warn(`reminder-sweep: ${bad}/${tickets.length} push tickets failed for ${first.id}`);
+      }
+    } catch (err) {
+      console.warn(`reminder-sweep: push failed for ${first.id}:`, err);
+    }
+  }
+  for (const to of plan.emails) {
+    try {
+      await ses.send(
+        new SendEmailCommand({
+          FromEmailAddress: EMAIL_FROM,
+          Destination: { ToAddresses: [to] },
+          Content: {
+            Simple: {
+              Subject: { Data: msg.title, Charset: "UTF-8" },
+              Body: {
+                Text: { Data: msg.link ? `${msg.text}\n\n${msg.link}` : msg.text, Charset: "UTF-8" },
+                Html: { Data: emailHtml(msg.title, msg.text, msg.link), Charset: "UTF-8" },
+              },
+            },
+          },
+        }),
+      );
+    } catch (err) {
+      console.warn(`reminder-sweep: email to ${to} failed for ${first.id}:`, err);
+    }
   }
 }
 
-function composeDeterministic(
-  reminder: { name: string },
-  dueItems: ReminderItem[]
-): string {
-  if (dueItems.length === 1) {
-    const item = dueItems[0];
-    return item.notes ? `${item.name} — ${item.notes}` : item.name;
-  }
-  const list = dueItems
-    .map((i) => `• ${i.name}${i.notes ? ` (${i.notes})` : ""}`)
-    .join("\n");
-  return `*${reminder.name}*\n${list}`;
+/** Who a reminder before a trip / flight / hotel goes to: one participant gets it personally, several share the household channels. */
+function relativeAudience(r: Reminder, target: ReminderTarget, household: Person[], people: Person[]) {
+  if (r.targetKind === "PERSON") return { targetKind: "PERSON" as const, personId: r.personId, people: household };
+  const ids = target.participantIds ?? [];
+  if (ids.length === 1) return { targetKind: "PERSON" as const, personId: ids[0], people: household };
+  const who = ids.length ? people.filter((p) => ids.includes(p.id)) : household;
+  return { targetKind: "GROUP" as const, groupJid: r.groupJid, people: who };
 }
 
-// A trip's "last look" reminder (lib/trip-prep.ts): what's still unchecked
-// on the trip's checklists right now, not when the reminder was made.
-async function composeDeparture(tripId: string, fallback: string): Promise<string> {
-  try {
-    const { data: trip } = await client.models.homeTrip.get({ id: tripId });
-    const { data: lists } = await client.models.homeChecklist.list({
-      filter: { entityType: { eq: "TRIP" }, entityId: { eq: tripId } },
-      limit: 1000,
-    });
-    const active = (lists ?? []).filter((l) => l.isArchived !== true).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-    const withItems = await Promise.all(
-      active.map(async (l) => {
-        const { data: items } = await client.models.homeChecklistItem.list({ filter: { checklistId: { eq: l.id } }, limit: 1000 });
-        return { name: l.name, items: (items ?? []).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) };
-      }),
-    );
-    return departureMessage(trip?.name ?? "your trip", withItems);
-  } catch (err) {
-    console.warn(`reminder-sweep: couldn't read checklists for trip ${tripId}:`, err);
-    return fallback;
-  }
-}
+// ── Trip upkeep (hourly) ─────────────────────────────────────────────────
 
-// Once an hour, make sure every upcoming trip has its auto checklists and
-// departure reminder (lib/trip-prep.ts), in case a save path didn't.
-async function prepUpcomingTrips(now: Date, householdTz: string) {
+async function prepUpcomingTrips(now: Date) {
   const today = now.toISOString().slice(0, 10);
   const horizon = new Date(now.getTime() + 21 * 86400_000).toISOString().slice(0, 10);
-  const { data: trips } = await client.models.homeTrip.list({
-    filter: { and: [{ endDate: { ge: today } }, { startDate: { le: horizon } }] },
-    limit: 1000,
-  });
-  for (const t of trips ?? []) {
+  const trips = await listAll(client.models.homeTrip, { filter: { and: [{ endDate: { ge: today } }, { startDate: { le: horizon } }] } });
+  for (const t of trips) {
     try {
-      const r = await ensureTripPrep(client, t.id, { now, householdTz });
-      if (r.checklistsAdded.length || r.reminder === "created" || r.reminder === "moved") {
-        console.log(`reminder-sweep: trip prep ${t.name}: ${JSON.stringify(r)}`);
-      }
+      const r = await ensureTripPrep(client, t.id, { now });
+      if (r.checklistsAdded.length) console.log(`reminder-sweep: trip prep ${t.name}: ${JSON.stringify(r)}`);
     } catch (err) {
       console.warn(`reminder-sweep: trip prep failed for ${t.id}:`, err);
     }
   }
 }
 
-// Checklists of trips that are over get archived (once each; see
-// archivePastTripChecklists), so the Checklists page only shows what's ahead.
 async function archiveFinishedTrips(now: Date, householdTz: string) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: householdTz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   try {
@@ -232,269 +283,136 @@ async function archiveFinishedTrips(now: Date, householdTz: string) {
   }
 }
 
-// ── Per-reminder processing ─────────────────────────────────────────────────
-
-async function processReminder(
-  reminder: Schema["homeReminder"]["type"],
-  now: Date,
-  householdTz: string
-): Promise<{
-  fired: boolean;
-  nextScheduledAt: string | null;
-  updatedItems: ReminderItem[];
-}> {
-  const items = parseItems(reminder.items);
-  if (items.length === 0) {
-    return { fired: false, nextScheduledAt: null, updatedItems: [] };
-  }
-
-  // Resolve effective TZ: person's TZ if the reminder is PERSON-targeted
-  // and that person has a defaultTimezone set; else household TZ.
-  let targetPersonTz: string | null = null;
-  if (reminder.targetKind === "PERSON" && reminder.personId) {
-    try {
-      const { data: person } = await client.models.homePerson.get({
-        id: reminder.personId,
-      });
-      targetPersonTz = person?.defaultTimezone ?? null;
-    } catch {
-      // fall through to household TZ
-    }
-  }
-  const tz = resolveReminderTimezone({
-    targetKind: reminder.targetKind,
-    targetPersonTz,
-    householdTz,
-  });
-
-  // Window: items whose next occurrence falls in (now - lookback, now + earlyBias]
-  const windowStart = new Date(now.getTime() - LOOKBACK_MIN * 60_000);
-  const windowEnd = new Date(now.getTime() + EARLY_BIAS_MIN * 60_000);
-
-  // For each item, compute its next occurrence past the last fire (or start).
-  const dueItems: ReminderItem[] = [];
-  const updatedItems: ReminderItem[] = [];
-  for (const item of items) {
-    const lastSeen = item.lastFiredAt ? new Date(item.lastFiredAt) : windowStart;
-    const searchFrom = lastSeen > windowStart ? lastSeen : windowStart;
-    const next = nextOccurrence(item, searchFrom, tz);
-    if (next && next >= windowStart && next <= windowEnd) {
-      dueItems.push(item);
-      updatedItems.push({ ...item, lastFiredAt: next.toISOString() });
-    } else {
-      updatedItems.push(item);
-    }
-  }
-
-  if (dueItems.length === 0) {
-    // Nothing due yet — recompute scheduledAt and move on.
-    const nextAcross = earliestNextOccurrence(items, now, tz);
-    return {
-      fired: false,
-      nextScheduledAt: nextAcross
-        ? new Date(nextAcross.getTime() - EARLY_BIAS_MIN * 60_000).toISOString()
-        : null,
-      updatedItems: items,
-    };
-  }
-
-  // Fetch recent messages for LLM context (only if needed)
-  let recentMessages: { sentAt: string; text: string }[] = [];
-  if (reminder.useLlm) {
-    try {
-      const { data: history } = await client.models.homeOutboundMessage.list({
-        filter: { sourceReminderId: { eq: reminder.id } },
-        limit: 50,
-      });
-      recentMessages = (history ?? [])
-        .filter((m) => m.sentAt)
-        .sort((a, b) => (b.sentAt ?? "").localeCompare(a.sentAt ?? ""))
-        .slice(0, LLM_HISTORY_LIMIT)
-        .map((m) => ({ sentAt: m.sentAt ?? "", text: m.text }));
-    } catch (err) {
-      console.warn("Failed to load recent messages for LLM context:", err);
-    }
-  }
-
-  // Compose message text
-  const text = reminder.kind === DEPARTURE_REMINDER_KIND && reminder.parentId
-    ? await composeDeparture(reminder.parentId, reminder.name)
-    : reminder.useLlm
-    ? await composeWithLlm(
-        { name: reminder.name, kind: reminder.kind },
-        dueItems,
-        recentMessages,
-        now
-      )
-    : composeDeterministic({ name: reminder.name }, dueItems);
-
-  // ── Dispatch ───────────────────────────────────────────────────────────
-  // Look up the recipients' notification preferences. PERSON-targeted
-  // reminders consult only that person's flags. GROUP-targeted ones
-  // fan push out to every household member with notifyPush enabled
-  // (the WhatsApp side stays a single group message).
-  const recipients = await collectRecipients(reminder);
-
-  // WhatsApp: write the outbound row only when at least one
-  // recipient wants WA (PERSON: that person; GROUP: at least one
-  // household member). Skip the WA write entirely if everyone has
-  // notifyWhatsApp=false so the WA bot doesn't deliver a message
-  // nobody wants.
-  const firedItemIds = dueItems.map((i) => i.id);
-  if (recipients.wantWhatsApp) {
-    const outboundPayload = {
-      channel: "WHATSAPP" as const,
-      target: reminder.targetKind ?? "GROUP",
-      personId: reminder.personId ?? null,
-      groupJid: reminder.groupJid ?? null,
-      text,
-      status: "PENDING" as const,
-      kind: reminder.kind ?? "reminder",
-      sourceReminderId: reminder.id,
-      sourceReminderItemIds: firedItemIds,
-    };
-    const { errors: outErrors } = await client.models.homeOutboundMessage.create(
-      outboundPayload
-    );
-    if (outErrors?.length) {
-      throw new Error(
-        `Failed to write outbound message for reminder ${reminder.id}: ${JSON.stringify(outErrors)}`
-      );
-    }
-  }
-
-  // Expo push: send directly. We don't go through homeOutboundMessage
-  // for push because there's no WA-bot-equivalent consumer — this
-  // lambda just hits the Expo push API itself.
-  if (recipients.pushTokens.length > 0) {
-    const messages: ExpoPushMessage[] = recipients.pushTokens.map((token) => ({
-      to: token,
-      title: reminder.name,
-      body: text,
-      data: { kind: reminder.kind ?? "reminder", reminderId: reminder.id },
-    }));
-    try {
-      const tickets = await sendExpoPush(messages);
-      const errCount = tickets.filter((t) => t.status === "error").length;
-      if (errCount > 0) {
-        console.warn(
-          `Reminder ${reminder.id}: ${errCount}/${tickets.length} push tickets returned error`
-        );
-      }
-    } catch (err) {
-      // Push failure is non-fatal — the WA path (if enabled) still
-      // delivers, and the reminder is marked fired.
-      console.warn(`Reminder ${reminder.id} push failed:`, err);
-    }
-  }
-
-  // Compute next scheduledAt across items after this firing
-  const nextAcross = earliestNextOccurrence(updatedItems, now, tz);
-
-  return {
-    fired: true,
-    nextScheduledAt: nextAcross
-      ? new Date(nextAcross.getTime() - EARLY_BIAS_MIN * 60_000).toISOString()
-      : null,
-    updatedItems,
-  };
+async function loadTrips(now: Date): Promise<TripData> {
+  // Trips not over yet (a day of slack for timezones), and their legs and hotels.
+  const since = new Date(now.getTime() - 86400_000).toISOString().slice(0, 10);
+  const trips = (await listAll(client.models.homeTrip)).filter((t) => !t.endDate || t.endDate >= since) as TripRow[];
+  const ids = new Set(trips.map((t) => t.id));
+  const [legs, reservations] = await Promise.all([listAll(client.models.homeTripLeg), listAll(client.models.homeTripReservation)]);
+  return { trips, legs: legs.filter((l) => ids.has(l.tripId)), reservations: reservations.filter((x) => ids.has(x.tripId)) };
 }
 
-// ── Handler ─────────────────────────────────────────────────────────────────
+/** Record a time-based reminder's occurrence as sent; true when that was its last. */
+async function markFired(r: Reminder, occurrence: Date, tz: string): Promise<boolean> {
+  const next = r.rrule ? nextTimedFire(r, occurrence, tz) : null;
+  await client.models.homeReminder.update({
+    id: r.id,
+    lastFiredAt: occurrence.toISOString(),
+    ...(next ? { scheduledAt: next.toISOString() } : { status: "EXPIRED" as const }),
+  });
+  return !next;
+}
 
-export const handler: Handler = async () => {
-  const now = new Date();
-  console.log(`reminder-sweep: starting at ${now.toISOString()}`);
+// ── Handler ──────────────────────────────────────────────────────────────
 
-  // Household TZ is read once per sweep. Per-person overrides are
-  // resolved inside processReminder when the reminder is PERSON-targeted.
+export const handler: Handler = async (event?: { now?: string; reminderId?: string }) => {
+  const now = event?.now ? new Date(event.now) : new Date();
   const householdTz = await getHouseholdTimezone(client);
-  console.log(`reminder-sweep: household TZ = ${householdTz}`);
+  console.log(`reminder-sweep: ${now.toISOString()} (${householdTz})`);
 
   if (now.getUTCMinutes() < 5) {
-    await prepUpcomingTrips(now, householdTz);
+    await prepUpcomingTrips(now);
     await archiveFinishedTrips(now, householdTz);
   }
 
-  // Find reminders whose scheduledAt has come due. Filter on PENDING
-  // status to skip paused/cancelled/expired reminders.
-  const dueByTime = now.toISOString();
-  const { data: reminders, errors: listErrors } =
-    await client.models.homeReminder.list({
-      filter: {
-        and: [
-          { status: { eq: "PENDING" } },
-          { scheduledAt: { le: dueByTime } },
-        ],
-      },
-      limit: 200,
-    });
+  const reminders = (await listAll(client.models.homeReminder, { filter: { status: { eq: "PENDING" } } })).filter(
+    (r: Reminder) => !event?.reminderId || r.id === event.reminderId,
+  ) as Reminder[];
+  if (!reminders.length) return { fired: 0 };
 
-  if (listErrors?.length) {
-    console.error("Failed to list reminders:", listErrors);
-    throw new Error(listErrors[0].message);
-  }
-
-  const candidates = reminders ?? [];
-  console.log(`reminder-sweep: ${candidates.length} candidate reminders`);
+  const people = (await listAll(client.models.homePerson)) as Person[];
+  const household = householdMembers(people) as Person[];
+  const senderOf = (r: Reminder) => (r.targetKind === "PERSON" && people.find((p) => p.id === r.personId)?.name) || "household";
+  const tripData = reminders.some((r) => r.relativeTo) ? await loadTrips(now) : { trips: [], legs: [], reservations: [] };
+  const targetsBy = new Map<string, ReminderTarget[]>();
+  const targetsFor = (kind: RelativeTo) => {
+    if (!targetsBy.has(kind)) targetsBy.set(kind, reminderTargets(kind, tripData.trips, tripData.legs, tripData.reservations, householdTz));
+    return targetsBy.get(kind)!;
+  };
 
   let fired = 0;
-  let skipped = 0;
-  let expired = 0;
   let failed = 0;
+  let expired = 0;
+  const bundles = new Map<string, Reminder[]>();
+  const done: Array<{ r: Reminder; occurrence: Date; tz: string }> = [];
 
-  for (const reminder of candidates) {
+  for (const r of reminders) {
     try {
-      const result = await processReminder(reminder, now, householdTz);
+      const personTz = r.targetKind === "PERSON" ? people.find((p) => p.id === r.personId)?.defaultTimezone ?? null : null;
+      const tz = resolveReminderTimezone({ targetKind: r.targetKind, targetPersonTz: personTz, householdTz });
 
-      if (result.fired) {
-        fired++;
-        // Use the updatedItems (with new lastFiredAt) returned by
-        // processReminder. Avoids duplicating the window + occurrence
-        // math here — and ensures the per-reminder TZ resolution is
-        // consistent between the fire decision and the DB update.
-
-        // If no more occurrences across any item, mark EXPIRED
-        if (result.nextScheduledAt === null) {
-          await client.models.homeReminder.update({
-            id: reminder.id,
-            // a.json() fields must be pre-stringified at the wire level.
-            items: JSON.stringify(result.updatedItems) as any,
-            status: "EXPIRED",
-          });
-          expired++;
-        } else {
-          await client.models.homeReminder.update({
-            id: reminder.id,
-            // a.json() fields must be pre-stringified at the wire level.
-            items: JSON.stringify(result.updatedItems) as any,
-            scheduledAt: result.nextScheduledAt,
-          });
+      if (r.relativeTo) {
+        const targets = targetsFor(r.relativeTo as RelativeTo);
+        const due = relativeDue(r, targets, now);
+        const sent: string[] = [];
+        for (const t of due) {
+          const msg = await compose(r, t, tripData, senderOf(r));
+          if (msg) await deliver([r], relativeAudience(r, t, household, people), pickedChannels(r), msg, people);
+          sent.push(t.key);
+          fired++;
         }
-      } else {
-        skipped++;
-        // Recompute scheduledAt if it was stale (e.g. reminder was paused
-        // then resumed with items that have moved on)
-        if (result.nextScheduledAt === null) {
-          await client.models.homeReminder.update({
-            id: reminder.id,
-            status: "EXPIRED",
-          });
-          expired++;
-        } else if (result.nextScheduledAt !== reminder.scheduledAt) {
-          await client.models.homeReminder.update({
-            id: reminder.id,
-            scheduledAt: result.nextScheduledAt,
-          });
+        const live = new Set(targets.filter((t) => t.at > now).map((t) => t.key));
+        const firedFor = nextFiredFor(r.firedFor, sent, live);
+        const updated = { ...r, firedFor };
+        const next = nextRelativeFire(updated, targets, now);
+        const nextAt = (next ?? new Date(now.getTime() + 7 * 86400_000)).toISOString();
+        if (sent.length || JSON.stringify(firedFor) !== JSON.stringify(r.firedFor ?? []) || nextAt.slice(0, 16) !== r.scheduledAt?.slice(0, 16)) {
+          await client.models.homeReminder.update({ id: r.id, firedFor, scheduledAt: nextAt, ...(sent.length ? { lastFiredAt: now.toISOString() } : {}) });
         }
+        continue;
       }
+
+      const occurrence = timedDue(r, now, tz);
+      if (!occurrence) {
+        // Not due: keep scheduledAt showing the next time (or expire a finished one).
+        const windowStart = now.getTime() - 5 * 60_000;
+        const from = r.lastFiredAt && new Date(r.lastFiredAt).getTime() > windowStart ? new Date(r.lastFiredAt) : new Date(windowStart);
+        const next = r.rrule ? nextTimedFire(r, from, tz) : nextTimedFire(r, new Date(0), tz);
+        if (!next && (r.rrule || r.lastFiredAt)) await client.models.homeReminder.update({ id: r.id, status: "EXPIRED" });
+        else if (next && next.toISOString() !== new Date(r.scheduledAt).toISOString()) await client.models.homeReminder.update({ id: r.id, scheduledAt: next.toISOString() });
+        continue;
+      }
+      const key = bundleKey(r);
+      if (key) {
+        bundles.set(key, [...(bundles.get(key) ?? []), r]);
+      } else {
+        const msg = await compose(r, null, tripData, senderOf(r));
+        if (msg) {
+          const audience = r.targetKind === "PERSON" ? { targetKind: "PERSON" as const, personId: r.personId, people: household } : { targetKind: "GROUP" as const, groupJid: r.groupJid, people: household };
+          await deliver([r], audience, pickedChannels(r), msg, people);
+        }
+        fired++;
+        // Marked right away: a slow sweep that runs out of time mustn't send it twice.
+        if (await markFired(r, occurrence, tz)) expired++;
+        continue;
+      }
+      done.push({ r, occurrence, tz });
     } catch (err) {
-      console.error(`reminder-sweep: failed for ${reminder.id}:`, err);
+      console.error(`reminder-sweep: ${r.id} (${r.name}) failed:`, err);
       failed++;
     }
   }
 
-  const result = { fired, skipped, expired, failed };
+  for (const group of bundles.values()) {
+    const r = group[0];
+    try {
+      const audience = r.targetKind === "PERSON" ? { targetKind: "PERSON" as const, personId: r.personId, people: household } : { targetKind: "GROUP" as const, groupJid: r.groupJid, people: household };
+      await deliver(group, audience, pickedChannels(r), bundledText(group), people);
+      fired += group.length;
+    } catch (err) {
+      console.error(`reminder-sweep: bundle ${group.map((x) => x.id).join(",")} failed:`, err);
+      failed += group.length;
+      // Not marked fired: the next sweep tries again while it's in the window.
+      for (const x of group) {
+        const i = done.findIndex((d) => d.r.id === x.id);
+        if (i >= 0) done.splice(i, 1);
+      }
+    }
+  }
+
+  for (const { r, occurrence, tz } of done) if (await markFired(r, occurrence, tz)) expired++;
+
+  const result = { fired, expired, failed };
   console.log("reminder-sweep:", JSON.stringify(result));
   return result;
 };

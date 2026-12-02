@@ -2018,7 +2018,7 @@ interface Attachment {
 // tools know whether the request originated from a group chat (where
 // sensitive payloads must be redirected to DM) vs. a DM or the web UI.
 // API = the external REST gateway (pages/api/v1). Runs with API_TOOLS only.
-export type AgentChannel = "WA_GROUP" | "WA_DM" | "WEB" | "API";
+export type AgentChannel = "WA_GROUP" | "WA_DM" | "WEB" | "API" | "REMINDER";
 export interface ChatContext {
   channel: AgentChannel;
   chatJid: string | null;
@@ -2077,7 +2077,7 @@ async function executeTool(
         storage: createS3ImageStorage(s3, process.env.HOME_HUB_BUCKET),
         fileLink: documentDmLink,
         startTripPlan,
-        actor: { via: ctx.chatContext.channel === "API" ? "api" : "whatsapp", personName: ctx.sender, groupChat: ctx.chatContext.channel === "WA_GROUP" },
+        actor: { via: ctx.chatContext.channel === "API" || ctx.chatContext.channel === "REMINDER" ? "api" : "whatsapp", personName: ctx.sender, groupChat: ctx.chatContext.channel === "WA_GROUP" },
         messageImageKeys: ctx.currentImageKeys,
       },
       name,
@@ -5121,6 +5121,14 @@ const API_EXCLUDED_TOOLS = new Set([
 // Sensitive ops stay off the API like the tools above. API_TOOLS goes to
 // Claude as is (/ask), so it can only hold fields Claude accepts.
 const API_TOOLS = tools.filter((t) => !API_EXCLUDED_TOOLS.has(t.name) && findOp(t.name)?.access !== "sensitive");
+// Writing a reminder's message (composeReminder): look things up, change nothing.
+const REMINDER_TOOLS = tools.filter((t) => {
+  const op = findOp(t.name);
+  return op ? op.access === "read" : /^(list|get)_/.test(t.name);
+});
+const REMINDER_INSTRUCTIONS = `
+
+You are writing the message of a scheduled reminder, not chatting. Look up whatever the instructions need with the tools (they only read), then answer with ONLY the message to send: no preamble, no "here's your reminder", no questions back (nobody will answer). It's delivered on WhatsApp, as a phone notification and by email, so keep WhatsApp-style formatting (*bold*, "• " bullets), lead with what matters most, and keep it short unless the instructions ask for detail. Amounts and dates exact; if something couldn't be found, say so in a word instead of guessing.`;
 // What the OpenAPI spec and the CLI read: ops add output schema and access.
 const API_TOOL_LISTING = API_TOOLS.map((t) => {
   const op = findOp(t.name);
@@ -5176,6 +5184,23 @@ async function handleApiTool(payload: {
 // invoke of this same function) and returns `pending: true`; the
 // background run writes the reply as a homeAgentMessage row in that
 // conversation, which the chat polls for (lib/agent-chat.ts).
+/**
+ * A reminder's message from its prompt (reminder sweep, lib/reminders.ts):
+ * Janet answers with read-only tools and her reply is the message. `context`
+ * is the built-in content to start from, if any. Returns { text }.
+ */
+async function composeReminder(input: { prompt: string; context?: string | null; sender?: string | null; reminderName?: string | null }, context?: any): Promise<{ text: string }> {
+  const message = [
+    `Reminder: ${input.reminderName ?? "(unnamed)"}`,
+    input.context?.trim() ? `Starting point (built-in content for this reminder):\n${input.context.trim()}` : null,
+    `Instructions: ${input.prompt}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const res = (await handler({ arguments: { message, sender: input.sender ?? "household", chatContext: JSON.stringify({ channel: "REMINDER", chatJid: null }) } }, context)) as AgentResponse;
+  return { text: res?.message?.trim() ?? "" };
+}
+
 async function startWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<AgentResponse & { pending: boolean }> {
   const fn = context?.invokedFunctionArn ?? process.env.AWS_LAMBDA_FUNCTION_NAME;
   await new LambdaClient({}).send(
@@ -5209,6 +5234,7 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
   if (event?.apiListTools) return { tools: API_TOOL_LISTING };
   if (event?.apiTool) return handleApiTool(event.apiTool);
   if (event?.webTurn) return runWebTurn(event.webTurn, context);
+  if (event?.composeReminder) return composeReminder(event.composeReminder, context);
   if (event?.arguments?.conversationId) return startWebTurn(event.arguments, context);
 
   const isAsync = isAsyncInvoke(event);
@@ -5643,7 +5669,8 @@ Be concise and friendly. When creating items, confirm what you did. If the user'
     currentImageKeys: isAsync ? preloadedImageKeys : (imageS3Keys ?? []).filter(Boolean),
     currentFiles,
   };
-  const activeTools = parsedChatContext.channel === "API" ? API_TOOLS : tools;
+  const activeTools = parsedChatContext.channel === "API" ? API_TOOLS : parsedChatContext.channel === "REMINDER" ? REMINDER_TOOLS : tools;
+  const effectiveSystem = parsedChatContext.channel === "REMINDER" ? systemPrompt + REMINDER_INSTRUCTIONS : systemPrompt;
 
   // WhatsApp: stream each model turn and send the reply in chunks
   // (lib/reply-chunker.ts) — the opening line lands in a couple of
@@ -5674,8 +5701,8 @@ Be concise and friendly. When creating items, confirm what you did. If the user'
     : null;
   const runTurn = () =>
     chunker
-      ? streamClaude({ system: systemPrompt, messages, tools: activeTools }, (d) => chunker.push(d))
-      : callClaude({ system: systemPrompt, messages, tools: activeTools });
+      ? streamClaude({ system: effectiveSystem, messages, tools: activeTools }, (d) => chunker.push(d))
+      : callClaude({ system: effectiveSystem, messages, tools: activeTools });
 
   try {
     // Agentic loop

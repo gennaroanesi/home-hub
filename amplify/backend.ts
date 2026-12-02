@@ -14,7 +14,7 @@ try {
 
 import { defineBackend } from "@aws-amplify/backend";
 import { Policy, PolicyStatement, Effect } from "aws-cdk-lib/aws-iam";
-import { CfnOutput, Duration, RemovalPolicy, Stack, Tags } from "aws-cdk-lib";
+import { CfnOutput, Duration, RemovalPolicy, Stack, Tags, Token } from "aws-cdk-lib";
 import {
   CfnFunction,
   Function as LambdaFunction,
@@ -38,6 +38,7 @@ import * as s3 from "aws-cdk-lib/aws-s3";
 import * as codebuild from "aws-cdk-lib/aws-codebuild";
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager";
 import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 
 import { auth } from "./auth/resource";
 import { data } from "./data/resource";
@@ -95,11 +96,11 @@ const lambdaDescriptions: Record<string, string> = {
   homeAgent: "Home Hub — Anthropic agent (tasks, bills, calendar)",
   homeScheduler: "Home Hub — EventBridge reminder notifications (SNS)",
   recurringTasks: "Home Hub — Daily recurring task sweep",
-  dailySummary: "Home Hub — Daily summary composer (writes outbound message)",
+  dailySummary: "Home Hub — Morning summary composer (for the morning-summary reminder)",
   faceDetector: "Home Hub — Rekognition face detection on new photos (DDB stream)",
   retroactiveFaceMatch: "Home Hub — Bulk-assign existing unmatched faces after new enrollment (AppSync mutation)",
   hassSync: "Home Hub — Home Assistant device state sync (scheduled + on-demand)",
-  reminderSweep: "Home Hub — Every-5-minute reminder sweep (Haiku-composed messages)",
+  reminderSweep: "Home Hub — Every-5-minute reminder sweep (WhatsApp, push, email)",
   icsSync: "Home Hub — Every-15-minute calendar feed sync (ICS subscriptions, two-way CalDAV pull)",
   calendarPush: "Home Hub — Calendar event changes → two-way CalDAV calendars (DDB stream)",
   setPersonGroups: "Home Hub — Admin mutation: sync homePerson.groups + Cognito groups",
@@ -110,7 +111,7 @@ const lambdaDescriptions: Record<string, string> = {
   financeSync: "Home Hub — SimpleFIN sync for household finance accounts (scheduled 3×/day + syncFinance mutation)",
   paycheckProcessor: "Home Hub — Emailed / uploaded paystubs → paycheck review inbox (Claude extraction)",
   invoiceProcessor: "Home Hub — Emailed / uploaded invoices → homeInvoice (Claude extraction, auto-link)",
-  weekReview: "Home Hub — Sunday week-planner nudge to the household WhatsApp group",
+  weekReview: "Home Hub — Week-plan nudge text (for the week-plan reminder)",
 };
 
 for (const [key, desc] of Object.entries(lambdaDescriptions)) {
@@ -319,8 +320,8 @@ new scheduler.CfnSchedule(recurringStack, "recurringTasksDailySchedule", {
 
 // ── Daily summary ──────────────────────────────────────────────────────────
 // Composes the household's morning summary (today + next 3 days) via
-// Anthropic and writes it as a PENDING homeOutboundMessage. The WA bot
-// picks it up from the queue and delivers it.
+// Anthropic. No schedule of its own: the MORNING_SUMMARY built-in of a
+// reminder (reminder sweep) invokes it with { compose: true } for the text.
 
 const dailySummaryLambda = backend.dailySummary.resources.lambda as LambdaFunction;
 dailySummaryLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
@@ -382,31 +383,6 @@ opsLambda.addToRolePolicy(new PolicyStatement({
   ],
 }));
 
-const dailySummaryScheduleRole = new iam.Role(recurringStack, "dailySummarySchedulerRole", {
-  assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com"),
-  inlinePolicies: {
-    invokeLambda: new iam.PolicyDocument({
-      statements: [
-        new iam.PolicyStatement({
-          effect: Effect.ALLOW,
-          actions: ["lambda:InvokeFunction"],
-          resources: [dailySummaryLambda.functionArn],
-        }),
-      ],
-    }),
-  },
-});
-
-// 12:00 UTC = 6am CST (winter) / 7am CDT (summer)
-new scheduler.CfnSchedule(recurringStack, "dailySummarySchedule", {
-  scheduleExpression: "cron(0 12 * * ? *)",
-  flexibleTimeWindow: { mode: "OFF" },
-  target: {
-    arn: dailySummaryLambda.functionArn,
-    roleArn: dailySummaryScheduleRole.roleArn,
-  },
-});
-
 // ── Finance sync — SimpleFIN, 3×/day ─────────────────────────────────────
 // Pulls the mapped household accounts (homeFinanceAccount.simplefinAccountId)
 // from SimpleFIN, classifies and reconciles transactions, links them to
@@ -465,26 +441,10 @@ new scheduler.CfnSchedule(financeSyncStack, "financeSyncSchedule", {
   },
 });
 
-// ── Week review — Sunday nudge ────────────────────────────────────────────────
-// Sundays 17:00 Chicago: the coming week's headline and what needs attention
-// (lib/week-plan.ts) to the household WhatsApp group, linking to /week.
-// Skipped when the week is already marked reviewed.
+// ── Week review ──────────────────────────────────────────────────────────────
+// No schedule of its own: the WEEK_PLAN built-in of a reminder (reminder
+// sweep) invokes it with { dryRun: true } for the text.
 const weekReviewLambda = backend.weekReview.resources.lambda as LambdaFunction;
-const weekReviewStack = Stack.of(weekReviewLambda);
-const weekReviewScheduleRole = new iam.Role(weekReviewStack, "weekReviewSchedulerRole", {
-  assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com"),
-  inlinePolicies: {
-    invokeLambda: new iam.PolicyDocument({
-      statements: [new iam.PolicyStatement({ effect: Effect.ALLOW, actions: ["lambda:InvokeFunction"], resources: [weekReviewLambda.functionArn] })],
-    }),
-  },
-});
-new scheduler.CfnSchedule(weekReviewStack, "weekReviewSchedule", {
-  scheduleExpression: "cron(0 17 ? * SUN *)",
-  scheduleExpressionTimezone: "America/Chicago",
-  flexibleTimeWindow: { mode: "OFF" },
-  target: { arn: weekReviewLambda.functionArn, roleArn: weekReviewScheduleRole.roleArn, input: "{}" },
-});
 
 // ── Finance inbound email: paychecks@ / invoices@import.cristinegennaro.com ─
 // SES (receipt rules in the account's single ACTIVE rule set, created by
@@ -543,9 +503,9 @@ new CfnOutput(inboundStack, "FinanceInboundMailBucketName", {
 });
 
 // ── Reminder sweep — every 5 min ───────────────────────────────────────────
-// Polls homeReminder for PENDING rows whose scheduledAt has come due,
-// composes messages (via Haiku if useLlm=true, else deterministic),
-// writes to homeOutboundMessage. The WA bot delivers from the queue.
+// Fires due reminders (lib/reminders.ts): time-based and before each trip /
+// flight / hotel; composes the message (text, built-in or Janet) and sends
+// it by WhatsApp (outbound queue), push and email (SES).
 //
 // 5-min granularity is plenty for medication / supplement reminders —
 // nobody suffers from a 3-minute-late pain med reminder — and keeps
@@ -553,6 +513,43 @@ new CfnOutput(inboundStack, "FinanceInboundMailBucketName", {
 
 const reminderSweepLambda = backend.reminderSweep.resources.lambda as LambdaFunction;
 reminderSweepLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
+// Built-ins and Janet prompts (lib/reminders.ts): the morning summary and the
+// week plan come from their own Lambdas, a prompt from the agent's
+// composeReminder. Email goes out through SES as Janet.
+reminderSweepLambda.addEnvironment("DAILY_SUMMARY_FUNCTION", dailySummaryLambda.functionName);
+reminderSweepLambda.addEnvironment("WEEK_REVIEW_FUNCTION", weekReviewLambda.functionName);
+// The agent sits in the data stack, which already depends on this one, so
+// the sweep can't reference it: the data stack publishes the agent's name in
+// SSM under a fixed path and grants the sweep's role the invoke itself.
+const agentStack = Stack.of(agentLambda);
+const agentParamName = `/home-hub/${backend.stack.stackName}/agent-function`;
+if (Token.isUnresolved(agentParamName)) throw new Error("agent SSM parameter name must be literal");
+new ssm.StringParameter(agentStack, "AgentFunctionNameParam", { parameterName: agentParamName, stringValue: agentLambda.functionName });
+new Policy(agentStack, "ReminderSweepInvokeAgent", {
+  roles: [reminderSweepLambda.role!],
+  statements: [new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] })],
+});
+reminderSweepLambda.addEnvironment("AGENT_FUNCTION_PARAM", agentParamName);
+reminderSweepLambda.addToRolePolicy(
+  new PolicyStatement({
+    actions: ["ssm:GetParameter"],
+    resources: [`arn:aws:ssm:${Stack.of(reminderSweepLambda).region}:${Stack.of(reminderSweepLambda).account}:parameter${agentParamName}`],
+  }),
+);
+reminderSweepLambda.addEnvironment("REMINDER_EMAIL_FROM", process.env.REMINDER_EMAIL_FROM ?? "Janet <janet@cristinegennaro.com>");
+reminderSweepLambda.addToRolePolicy(
+  new PolicyStatement({
+    actions: ["lambda:InvokeFunction"],
+    resources: [dailySummaryLambda.functionArn, weekReviewLambda.functionArn],
+  }),
+);
+reminderSweepLambda.addToRolePolicy(
+  new PolicyStatement({
+    actions: ["ses:SendEmail", "ses:SendRawEmail"],
+    resources: ["*"],
+    conditions: { StringLike: { "ses:FromAddress": "janet@cristinegennaro.com" } },
+  }),
+);
 
 const reminderSweepScheduleRole = new iam.Role(recurringStack, "reminderSweepSchedulerRole", {
   assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com"),

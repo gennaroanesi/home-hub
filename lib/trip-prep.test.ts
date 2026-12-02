@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEPARTURE_REMINDER_KIND, archivePastTripChecklists, departureMessage, ensureTripPrep, legInstant, tripDeparture } from "./trip-prep";
+import { archivePastTripChecklists, departureMessage, ensureTripPrep, legInstant, tripDeparture } from "./trip-prep";
 import { archivePatch, checklistNameFromTemplate } from "./checklist";
 
 describe("leg times", () => {
@@ -93,64 +93,23 @@ const seed = () => ({
 });
 
 describe("ensureTripPrep", () => {
-  it("copies the auto templates once and places the reminder 5h before departure", async () => {
+  it("copies the auto templates once (an archived copy still counts); past trips are left alone", async () => {
     const { client, tables } = fakeClient(seed());
-    const r = await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" });
-    expect(r).toEqual({ checklistsAdded: ["Every trip"], reminder: "created" });
+    expect(await ensureTripPrep(client, "t1", { now: NOW })).toEqual({ checklistsAdded: ["Every trip"] });
     const copy = tables.homeChecklist.find((l) => l.entityType === "TRIP")!;
     expect(copy).toMatchObject({ entityId: "t1", name: "Every trip", sourceTemplateId: "tpl" }); // "- Template" dropped
     expect(tables.homeChecklistItem.filter((i) => i.checklistId === copy.id).map((i) => [i.text, i.isDone, i.section])).toEqual([
       ["Power bank", false, undefined],
       ["Chargers", false, "Tech"],
     ]);
-    const rem = tables.homeReminder[0];
-    expect(rem).toMatchObject({ kind: DEPARTURE_REMINDER_KIND, parentType: "TRIP", parentId: "t1", targetKind: "PERSON", personId: "p1", status: "PENDING", useLlm: false });
-    expect(rem.scheduledAt).toBe("2026-11-16T20:07:00.000Z"); // 7:07 PM CST = 01:07Z, minus 5h
-
-    // Again: nothing new.
-    expect(await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" })).toEqual({ checklistsAdded: [], reminder: "kept" });
+    copy.isArchived = true;
+    expect(await ensureTripPrep(client, "t1", { now: NOW })).toEqual({ checklistsAdded: [] });
     expect(tables.homeChecklist.filter((l) => l.entityType === "TRIP")).toHaveLength(1);
-    expect(tables.homeReminder).toHaveLength(1);
-  });
-
-  it("an archived copy still counts; the reminder follows a moved leg until it fires", async () => {
-    const { client, tables } = fakeClient(seed());
-    await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" });
-    tables.homeChecklist.find((l) => l.entityType === "TRIP")!.isArchived = true;
-    tables.homeTripLeg[0].departAt = "2026-11-16T08:00:00.000Z";
-    expect(await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" })).toEqual({ checklistsAdded: [], reminder: "moved" });
-    expect(tables.homeReminder[0].scheduledAt).toBe("2026-11-16T09:00:00.000Z");
-
-    const items = JSON.parse(tables.homeReminder[0].items);
-    items[0].lastFiredAt = "2026-11-16T09:00:00.000Z";
-    tables.homeReminder[0].items = JSON.stringify(items);
-    tables.homeTripLeg[0].departAt = "2026-11-16T10:00:00.000Z";
-    expect((await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" })).reminder).toBe("fired");
-    expect(tables.homeReminder[0].scheduledAt).toBe("2026-11-16T09:00:00.000Z");
-  });
-
-  it("no reminder without a departure time, or once it's too late; past trips are left alone", async () => {
-    const s = seed();
-    s.homeTripLeg = [];
-    const { client, tables } = fakeClient(s);
-    expect((await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" })).reminder).toBe("none");
     expect(tables.homeReminder).toHaveLength(0);
 
-    const late = fakeClient(seed());
-    expect((await ensureTripPrep(late.client, "t1", { now: new Date("2026-11-16T22:00:00Z"), householdTz: "America/Chicago" })).reminder).toBe("none");
-    expect(late.tables.homeReminder).toHaveLength(0);
-
     const past = fakeClient(seed());
-    expect(await ensureTripPrep(past.client, "t1", { now: new Date("2026-12-01T00:00:00Z") })).toEqual({ checklistsAdded: [], reminder: "none" });
+    expect(await ensureTripPrep(past.client, "t1", { now: new Date("2026-12-01T00:00:00Z") })).toEqual({ checklistsAdded: [] });
     expect(past.tables.homeChecklist).toHaveLength(2);
-  });
-
-  it("a group trip reminds the household", async () => {
-    const s = seed();
-    s.homeTrip[0].participantIds = ["p1", "p2"];
-    const { client, tables } = fakeClient(s);
-    await ensureTripPrep(client, "t1", { now: NOW, householdTz: "America/Chicago" });
-    expect(tables.homeReminder[0]).toMatchObject({ targetKind: "GROUP", personId: null });
   });
 });
 

@@ -6,11 +6,10 @@
 //     copy comes back on the next save; to drop one from a trip, archive
 //     it (archived copies still count as attached). Flagging a template
 //     later adds it to every upcoming trip.
-//  2. One "last look" reminder (kind DEPARTURE_REMINDER_KIND, parent the
-//     trip) DEPARTURE_LEAD_HOURS before the first leg departs. It follows
-//     the leg if the time changes, until it has fired. When it fires, the
-//     reminder sweep lists whatever is still unchecked on the trip's
-//     checklists (departureMessage).
+//  2. The "last look" before leaving is a reminder rule, not a row per
+//     trip: a reminder before each trip with the TRIP_CHECKLIST built-in
+//     (lib/reminders.ts) lists what's still unchecked (departureMessage),
+//     timed from the first leg's departure (tripDeparture).
 //
 //  3. Once a trip is over (endDate before today), its checklists are
 //     archived (archivePastTripChecklists), once: a list unarchived by hand
@@ -20,15 +19,10 @@
 // phone, Janet) and from the reminder sweep for upcoming trips, so a save
 // path that forgets to call it is caught within minutes.
 
-import type { ReminderItem } from "./reminder-schedule";
-import { DEFAULT_HOUSEHOLD_TZ, parseItems } from "./reminder-schedule";
-import { getHouseholdTimezone } from "./household-settings";
+import { DEFAULT_HOUSEHOLD_TZ } from "./reminder-schedule";
 import { parseLegIso } from "./trip";
 import { archivePatch, copyChecklist } from "./checklist";
 
-export const DEPARTURE_REMINDER_KIND = "trip-departure";
-export const DEPARTURE_LEAD_HOURS = 5;
-const ITEM_ID = "departure";
 
 type Loc = { timezone?: string | null } | null | undefined;
 export type PrepLeg = { departAt?: string | null; fromLocation?: Loc; sortOrder?: number | null };
@@ -75,10 +69,6 @@ export function tripDeparture(legs: PrepLeg[], fallbackTz: string = DEFAULT_HOUS
   return first;
 }
 
-export function departureReminderAt(departure: Date): Date {
-  return new Date(departure.getTime() - DEPARTURE_LEAD_HOURS * 3600_000);
-}
-
 /**
  * The text sent when the reminder fires: what's still unchecked on the
  * trip's checklists, grouped by list (capped), or an all-clear.
@@ -87,9 +77,11 @@ export function departureMessage(
   tripName: string,
   lists: { name: string; items: { text: string; isDone?: boolean | null }[] }[],
   maxItems = 15,
+  /** "5 hours": how long before leaving this goes out. */
+  lead: string | null = null,
 ): string {
   const open = lists.map((l) => ({ name: l.name, items: l.items.filter((i) => !i.isDone) })).filter((l) => l.items.length);
-  const head = `Last look before ${tripName}: you leave in about ${DEPARTURE_LEAD_HOURS} hours.`;
+  const head = `Last look before ${tripName}${lead ? `: you leave in about ${lead}` : ""}.`;
   if (lists.length === 0) return `${head} No checklists on this trip.`;
   if (open.length === 0) return `${head} Every checklist is done ✅`;
   const total = open.reduce((n, l) => n + l.items.length, 0);
@@ -125,24 +117,23 @@ async function listAll(model: any, args: Record<string, unknown>): Promise<any[]
   return out;
 }
 
-export type TripPrepResult = { checklistsAdded: string[]; reminder: "created" | "moved" | "kept" | "none" | "fired" };
+export type TripPrepResult = { checklistsAdded: string[] };
 
 /**
- * Attach the auto templates and place the departure reminder for one trip.
+ * Attach the auto templates to one trip.
  * Past trips (ended before today) are left alone.
  */
 export async function ensureTripPrep(
   c: Client,
   tripId: string,
-  opts: { now?: Date; householdTz?: string } = {},
+  opts: { now?: Date } = {},
 ): Promise<TripPrepResult> {
   const now = opts.now ?? new Date();
-  const result: TripPrepResult = { checklistsAdded: [], reminder: "none" };
+  const result: TripPrepResult = { checklistsAdded: [] };
   const { data: trip } = await c.models.homeTrip.get({ id: tripId });
   if (!trip) return result;
   if (trip.endDate && trip.endDate < now.toISOString().slice(0, 10)) return result;
 
-  // 1. Checklists.
   const [templates, onTrip] = await Promise.all([
     listAll(c.models.homeChecklist, { filter: { entityType: { eq: "TEMPLATE" }, autoAttachTrips: { eq: true } } }),
     listAll(c.models.homeChecklist, { filter: { entityType: { eq: "TRIP" }, entityId: { eq: tripId } } }),
@@ -154,44 +145,7 @@ export async function ensureTripPrep(
     result.checklistsAdded.push(copy.name);
   }
 
-  // 2. Departure reminder.
-  const legs = await listAll(c.models.homeTripLeg, { filter: { tripId: { eq: tripId } } });
-  const departure = tripDeparture(legs, opts.householdTz ?? (await getHouseholdTimezone(c)));
-  const existing = (await listAll(c.models.homeReminder, { filter: { parentId: { eq: tripId } } })).find(
-    (r) => r.kind === DEPARTURE_REMINDER_KIND,
-  );
-  const item = existing ? parseItems(existing.items).find((i) => i.id === ITEM_ID) : undefined;
-  if (item?.lastFiredAt) return { ...result, reminder: "fired" };
-
-  const fireAt = departure ? departureReminderAt(departure) : null;
-  if (!fireAt || fireAt <= now) {
-    // No departure time yet, or it's already past the reminder time: nothing to send.
-    if (existing && existing.status === "PENDING") await c.models.homeReminder.update({ id: existing.id, status: "CANCELLED" });
-    return result;
-  }
-  const items: ReminderItem[] = [{ id: ITEM_ID, name: `Last look at the checklists for ${trip.name}`, firesAt: fireAt.toISOString(), rrule: null }];
-  const ids = ((trip.participantIds ?? []) as (string | null)[]).filter((x): x is string => !!x);
-  const target = ids.length === 1 ? { targetKind: "PERSON", personId: ids[0] } : { targetKind: "GROUP", personId: null };
-  const row = {
-    name: `Last look: ${trip.name}`,
-    items: JSON.stringify(items),
-    useLlm: false,
-    scheduledAt: fireAt.toISOString(),
-    status: "PENDING",
-    kind: DEPARTURE_REMINDER_KIND,
-    parentType: "TRIP",
-    parentId: tripId,
-    ...target,
-  };
-  if (!existing) {
-    const { errors } = await c.models.homeReminder.create({ ...row, createdBy: "trip-prep" });
-    if (errors?.length) throw new Error(`departure reminder: ${errors[0].message}`);
-    return { ...result, reminder: "created" };
-  }
-  if (item?.firesAt === row.scheduledAt && existing.status === "PENDING" && existing.name === row.name) return { ...result, reminder: "kept" };
-  const { errors } = await c.models.homeReminder.update({ id: existing.id, ...row });
-  if (errors?.length) throw new Error(`departure reminder: ${errors[0].message}`);
-  return { ...result, reminder: "moved" };
+  return result;
 }
 
 /**
@@ -216,7 +170,7 @@ export async function archivePastTripChecklists(c: Client, today: string, now: D
 }
 
 /** ensureTripPrep that never throws (for save paths: the trip is saved either way). */
-export async function ensureTripPrepQuietly(c: Client, tripId: string, opts?: { householdTz?: string }): Promise<TripPrepResult | null> {
+export async function ensureTripPrepQuietly(c: Client, tripId: string, opts?: { now?: Date }): Promise<TripPrepResult | null> {
   try {
     return await ensureTripPrep(c, tripId, opts);
   } catch (e) {

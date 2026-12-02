@@ -1,0 +1,190 @@
+// Reminders: one schedule and one message each (no items). Pure rules,
+// shared by the reminder sweep, the ops (Janet, API, hh) and the pages.
+//
+// A reminder fires either
+//   - on time: `scheduledAt` once, or repeating by `rrule` (household / the
+//     person's local time, lib/reminder-schedule.ts) between startDate and
+//     endDate; or
+//   - before each trip / flight / hotel check-in (`relativeTo` +
+//     `offsetMinutes`): one rule covers every upcoming one, and `firedFor`
+//     remembers which it already sent for.
+//
+// Its message is one of
+//   - `message`: fixed text ("Ibuprofen 600mg, with food");
+//   - `contentKind`: a built-in (the trip's unchecked checklist, a flight's
+//     or hotel's details, the week plan, the morning summary);
+//   - `prompt`: Janet writes it, looking things up with read-only tools
+//     (with a contentKind, the built-in is handed to her as a starting point).
+//
+// It goes to a person or the household on `channels` (PUSH, WHATSAPP,
+// EMAIL); none picked = the person's own defaults (notifyPush /
+// notifyWhatsApp). Plain-message reminders for the same people and channels
+// that come due in the same sweep go out as one message (`bundleKey`).
+
+import { nextOccurrence } from "./reminder-schedule";
+
+export const REMINDER_CHANNELS = ["PUSH", "WHATSAPP", "EMAIL"] as const;
+export type ReminderChannel = (typeof REMINDER_CHANNELS)[number];
+export const CHANNEL_LABELS: Record<ReminderChannel, string> = { PUSH: "Phone notification", WHATSAPP: "WhatsApp", EMAIL: "Email" };
+
+export const RELATIVE_TO = ["TRIP", "FLIGHT", "HOTEL"] as const;
+export type RelativeTo = (typeof RELATIVE_TO)[number];
+export const RELATIVE_LABELS: Record<RelativeTo, string> = { TRIP: "each trip starts", FLIGHT: "each flight", HOTEL: "each hotel check-in" };
+
+export const CONTENT_KINDS = ["TRIP_CHECKLIST", "FLIGHT", "HOTEL", "WEEK_PLAN", "MORNING_SUMMARY"] as const;
+export type ContentKind = (typeof CONTENT_KINDS)[number];
+export const CONTENT_LABELS: Record<ContentKind, string> = {
+  TRIP_CHECKLIST: "What's still unchecked on the trip's checklists",
+  FLIGHT: "The flight: times, confirmation, check-in nudge",
+  HOTEL: "The hotel: check-in time, confirmation, notes",
+  WEEK_PLAN: "The week plan",
+  MORNING_SUMMARY: "The morning summary",
+};
+/** Which built-ins need a trip / flight / hotel (they only make sense on a reminder relative to one). */
+export const CONTENT_NEEDS: Partial<Record<ContentKind, RelativeTo>> = { TRIP_CHECKLIST: "TRIP", FLIGHT: "FLIGHT", HOTEL: "HOTEL" };
+
+export type ReminderLike = {
+  id?: string;
+  name: string;
+  status?: string | null;
+  scheduledAt?: string | null;
+  rrule?: string | null;
+  startDate?: string | null;
+  endDate?: string | null;
+  lastFiredAt?: string | null;
+  relativeTo?: string | null;
+  offsetMinutes?: number | null;
+  firedFor?: (string | null)[] | null;
+  message?: string | null;
+  contentKind?: string | null;
+  prompt?: string | null;
+  channels?: (string | null)[] | null;
+  targetKind?: string | null;
+  personId?: string | null;
+};
+
+/** Window around "now" a sweep treats as due: up to 15 minutes early, a few minutes late. */
+export const EARLY_MS = 15 * 60_000;
+export const LATE_MS = 5 * 60_000;
+/** A relative reminder still goes out this late (a sweep missed, or the trip was added close to it). */
+export const RELATIVE_LATE_MS = 6 * 3600_000;
+
+/** An end date includes its whole day (a bare date would stop at its midnight UTC). */
+function endOfDay(d: string | null | undefined): string | null {
+  if (!d) return null;
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T23:59:59.999Z` : d;
+}
+
+/** The next time a time-based reminder fires after `after` (exclusive), or null when it's done. */
+export function nextTimedFire(r: ReminderLike, after: Date, tz: string): Date | null {
+  if (r.rrule?.trim()) {
+    // Without BYSECOND, rrule takes the seconds from the search start: pin them to :00.
+    const rrule = /BYSECOND=/i.test(r.rrule) ? r.rrule : `${r.rrule.trim()};BYSECOND=0`;
+    return nextOccurrence({ id: r.id ?? "r", name: r.name, rrule, startDate: r.startDate ?? null, endDate: endOfDay(r.endDate) }, after, tz);
+  }
+  if (!r.scheduledAt) return null;
+  const at = new Date(r.scheduledAt);
+  if (r.lastFiredAt && new Date(r.lastFiredAt) >= at) return null;
+  return at > after ? at : null;
+}
+
+/**
+ * Is a time-based reminder due in this sweep? Returns the occurrence it
+ * fires for (recorded as lastFiredAt), or null.
+ */
+export function timedDue(r: ReminderLike, now: Date, tz: string): Date | null {
+  const windowStart = new Date(now.getTime() - LATE_MS);
+  const windowEnd = new Date(now.getTime() + EARLY_MS);
+  if (r.rrule?.trim()) {
+    const last = r.lastFiredAt ? new Date(r.lastFiredAt) : null;
+    const from = last && last > windowStart ? last : new Date(windowStart.getTime() - 1);
+    const next = nextTimedFire(r, from, tz);
+    return next && next >= windowStart && next <= windowEnd ? next : null;
+  }
+  if (!r.scheduledAt) return null;
+  const at = new Date(r.scheduledAt);
+  if (r.lastFiredAt && new Date(r.lastFiredAt) >= at) return null;
+  // A one-time reminder that was missed still goes out (late beats never).
+  return at <= windowEnd ? at : null;
+}
+
+/** Something a relative reminder fires for: a trip, a flight leg or a hotel reservation. */
+export type ReminderTarget = { key: string; at: Date; label: string; tripId: string; participantIds?: string[] };
+
+/**
+ * The targets a relative reminder fires for in this sweep: their time minus
+ * the offset has come (up to 15 minutes early), the event itself hasn't
+ * started yet, and it wasn't already sent for them.
+ */
+export function relativeDue(r: ReminderLike, targets: ReminderTarget[], now: Date): ReminderTarget[] {
+  const offset = Math.max(0, r.offsetMinutes ?? 0) * 60_000;
+  const done = new Set((r.firedFor ?? []).filter((x): x is string => !!x));
+  return targets.filter((t) => {
+    if (done.has(t.key)) return false;
+    const fireAt = t.at.getTime() - offset;
+    return fireAt <= now.getTime() + EARLY_MS && fireAt >= now.getTime() - RELATIVE_LATE_MS && t.at.getTime() > now.getTime();
+  });
+}
+
+/** The next time a relative reminder would fire, for display (null when nothing's coming). */
+export function nextRelativeFire(r: ReminderLike, targets: ReminderTarget[], now: Date): Date | null {
+  const offset = Math.max(0, r.offsetMinutes ?? 0) * 60_000;
+  const done = new Set((r.firedFor ?? []).filter((x): x is string => !!x));
+  let best: Date | null = null;
+  for (const t of targets) {
+    if (done.has(t.key) || t.at.getTime() <= now.getTime()) continue;
+    const at = new Date(Math.max(now.getTime(), t.at.getTime() - offset));
+    if (!best || at < best) best = at;
+  }
+  return best;
+}
+
+/** firedFor after sending for `keys`, keeping only keys of targets still ahead (the list stays short). */
+export function nextFiredFor(previous: (string | null)[] | null | undefined, keys: string[], liveKeys: Set<string>): string[] {
+  return [...new Set([...(previous ?? []).filter((x): x is string => !!x && liveKeys.has(x)), ...keys])];
+}
+
+/** The channels picked, or null for "the person's defaults". */
+export function pickedChannels(r: ReminderLike): ReminderChannel[] | null {
+  const ch = (r.channels ?? []).filter((c): c is ReminderChannel => !!c && (REMINDER_CHANNELS as readonly string[]).includes(c));
+  return ch.length ? [...new Set(ch)] : null;
+}
+
+/** "2 days", "5 hours", "30 minutes": an offset in words. */
+export function offsetLabel(minutes: number | null | undefined): string {
+  const m = Math.max(0, minutes ?? 0);
+  if (m && m % 1440 === 0) return `${m / 1440} day${m === 1440 ? "" : "s"}`;
+  if (m && m % 60 === 0) return `${m / 60} hour${m === 60 ? "" : "s"}`;
+  return `${m} minute${m === 1 ? "" : "s"}`;
+}
+
+/** A plain-message reminder (no built-in, no prompt): ones due together for the same people and channels are bundled. */
+export function bundleKey(r: ReminderLike): string | null {
+  if (r.contentKind || r.prompt?.trim() || r.relativeTo) return null;
+  return [r.targetKind ?? "GROUP", r.personId ?? "", (pickedChannels(r) ?? ["default"]).sort().join("+")].join("|");
+}
+
+/** One message for several plain reminders due together. */
+export function bundledText(parts: Array<{ name: string; message?: string | null }>): { title: string; text: string } {
+  if (parts.length === 1) return { title: parts[0].name, text: parts[0].message?.trim() || parts[0].name };
+  return { title: "Reminders", text: parts.map((p) => `• ${p.message?.trim() || p.name}`).join("\n") };
+}
+
+/** Why this reminder can't be saved, or null. */
+export function reminderProblem(r: ReminderLike): string | null {
+  if (!r.name?.trim()) return "A reminder needs a name";
+  const hasContent = !!(r.message?.trim() || r.contentKind || r.prompt?.trim());
+  if (!hasContent) return "Say what it sends: a message, a built-in or a prompt for Janet";
+  if (r.contentKind && !(CONTENT_KINDS as readonly string[]).includes(r.contentKind)) return `Unknown built-in ${r.contentKind}`;
+  const needs = r.contentKind ? CONTENT_NEEDS[r.contentKind as ContentKind] : undefined;
+  if (r.relativeTo) {
+    if (!(RELATIVE_TO as readonly string[]).includes(r.relativeTo)) return `Unknown event ${r.relativeTo}`;
+    if (needs && needs !== r.relativeTo) return `"${CONTENT_LABELS[r.contentKind as ContentKind]}" goes with a reminder before ${RELATIVE_LABELS[needs]}`;
+    if (r.rrule?.trim()) return "A reminder before each trip / flight / hotel has no repeat of its own";
+  } else {
+    if (needs) return `"${CONTENT_LABELS[r.contentKind as ContentKind]}" needs a reminder before ${RELATIVE_LABELS[needs]}`;
+    if (!r.rrule?.trim() && !r.scheduledAt) return "Say when: a time, a repeat, or before each trip / flight / hotel";
+  }
+  if (r.startDate && r.endDate && r.endDate < r.startDate) return "The end date is before the start";
+  return null;
+}

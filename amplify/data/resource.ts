@@ -2449,20 +2449,35 @@ const schema = a
         allow.authenticated("identityPool"),
       ]),
 
+    // A reminder: one schedule and one message (lib/reminders.ts). When:
+    // scheduledAt once, or rrule (local time) between startDate and endDate,
+    // or offsetMinutes before each trip / flight / hotel (relativeTo;
+    // firedFor = what it already sent for). What: message, a built-in
+    // (contentKind) or a prompt Janet writes it from. Where: channels
+    // (PUSH / WHATSAPP / EMAIL; empty = the person's defaults).
     homeReminder: a
       .model({
         name: a.string().required(),
-        items: a.json().required(),
-        // When true, sweep calls Haiku to compose the message text from
-        // the due items + recent history. When false, items are
-        // concatenated deterministically ("Take your supplements:\n• …").
-        useLlm: a.boolean().default(true),
+        // Legacy compound reminders' items (new reminders don't have any).
+        items: a.json(),
+        // Legacy: rephrase items with Haiku.
+        useLlm: a.boolean().default(false),
+        message: a.string(),
+        contentKind: a.string(),
+        prompt: a.string(),
+        channels: a.string().array(),
+        rrule: a.string(),
+        startDate: a.date(),
+        endDate: a.date(),
+        lastFiredAt: a.datetime(),
+        relativeTo: a.enum(["TRIP", "FLIGHT", "HOTEL"]),
+        offsetMinutes: a.integer(),
+        firedFor: a.string().array(),
         targetKind: a.enum(["PERSON", "GROUP"]),
         personId: a.id(),
         groupJid: a.string(),
-        // Next time the sweep should check this reminder. Updated after
-        // each firing to the earliest next-occurrence across all items
-        // (minus the early-bias window).
+        // Next time it fires (one-time: the time). The sweep keeps it up
+        // to date; a relative one shows its next trip / flight / hotel.
         scheduledAt: a.datetime().required(),
         status: a.enum(["PENDING", "PAUSED", "EXPIRED", "CANCELLED"]),
         // Free-form label for filtering / display ("medication", "chore",
