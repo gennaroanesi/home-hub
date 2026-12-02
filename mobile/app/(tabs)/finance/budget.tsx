@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp } from "../../../lib/ops";
 import { BudgetLineModal, type BudgetLineRef } from "../../../components/finance/BudgetLineModal";
+import { NotesText } from "../../../components/NotesField";
 import { NewBudgetLineModal } from "../../../components/finance/NewBudgetLineModal";
 import { ACCENT, BudgetBar, Card, Chip, DANGER, FinanceHeader, HeaderButton, WARN, fs, openFinance, type OpResultOf } from "../../../components/finance/ui";
 import { BUDGET_PERIODS, type BudgetPeriod } from "../../../../lib/finance/budget";
@@ -193,7 +194,7 @@ export default function FinanceBudget() {
               b.contributions.map((c) => {
                 const direct = b.paidDirectly.find((p) => p.personId === c.personId)?.amount ?? 0;
                 const tag = [c.person, Math.abs(direct) >= 0.01 ? `${direct > 0 ? "incl." : "less"} ${fmtCurrency(Math.abs(direct))} ${direct > 0 ? "paid directly" : "personal from joint"}` : null].filter(Boolean).join(" · ");
-                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} onEdit={() => setEditing(c)} />;
+                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} onEdit={() => setEditing(c)} />;
               })
             )}
           </Card>
@@ -217,7 +218,7 @@ export default function FinanceBudget() {
           {(b.savings.length > 0 || b.savingsPlanned > 0) && (
             <Card title="Savings">
               {b.savings.map((v) => (
-                <PlanRow key={v.id} name={v.name} tag={v.account} period={v.period} spent={v.spent} budgeted={v.budgeted} onEdit={() => setEditing(v)} />
+                <PlanRow key={v.id} name={v.name} tag={v.account} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
               ))}
             </Card>
           )}
@@ -262,6 +263,7 @@ export default function FinanceBudget() {
                     <Pressable onPress={() => openTransactions(l.name, l.categories, { ledger: l.ledger || "household", except: otherCats(l.ledger, l.categories) })}>
                       <BudgetBar spent={l.spent} budgeted={l.budgeted} elapsed={b.elapsed} />
                     </Pressable>
+                    <NotesText content={l.notes} />
                     <Text style={fs.muted}>
                       {[
                         l.pace != null && b.elapsed < 1 ? `${l.pace.toFixed(1)}× pace` : null,
@@ -310,6 +312,7 @@ export default function FinanceBudget() {
                         <Text style={[fs.muted, l.remaining < 0 && fs.danger]}> {l.remaining < 0 ? "over" : "left"}</Text>
                       </Text>
                     </View>
+                    <NotesText content={l.notes} />
                     <BudgetBar spent={l.spent} budgeted={l.amount} />
                   </View>
                 );
@@ -367,7 +370,7 @@ function Stat({ label, value, sub, danger }: { label: string; value: number; sub
   );
 }
 
-function PlanRow({ name, tag, period, spent, budgeted, onEdit }: { name: string; tag: string | null; period: string; spent: number; budgeted: number; onEdit: () => void }) {
+function PlanRow({ name, tag, period, spent, budgeted, notes, onEdit }: { name: string; tag: string | null; period: string; spent: number; budgeted: number; notes?: string | null; onEdit: () => void }) {
   return (
     <View style={{ gap: 4 }}>
       <View style={fs.rowBetween}>
@@ -384,6 +387,7 @@ function PlanRow({ name, tag, period, spent, budgeted, onEdit }: { name: string;
         </Pressable>
       </View>
       <BudgetBar spent={Math.max(0, spent)} budgeted={budgeted} income />
+      <NotesText content={notes} />
     </View>
   );
 }

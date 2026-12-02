@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { Alert, Pressable, Text } from "react-native";
 
 import { callOp } from "../../lib/ops";
+import { NotesField } from "../NotesField";
 import { fmtDate, monthEnd, todayIso } from "../../../lib/finance/dates";
 import { Field, FormSheet, Input, cleanAmount, ff } from "./form";
 import { fs } from "./ui";
@@ -20,6 +21,7 @@ export type BudgetLineRef = {
   amount: number;
   period: string;
   categories?: string[];
+  notes?: string | null;
   /** One amount for these dates (a one-off line with an end): changes keep its dates. */
   span?: { from: string; to: string };
 };
@@ -27,24 +29,30 @@ export type BudgetLineRef = {
 export function BudgetLineModal({ line, from, onClose, onSaved }: { line: BudgetLineRef | null; from: string; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
+  const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!line) return;
     setName(line.name);
     setAmount("");
+    setNotes(line.notes ?? "");
   }, [line]);
 
   if (!line) return null;
   const n = Number(amount);
-  const changed = (amount.trim() && n > 0) || (name.trim() && name.trim() !== line.name);
+  const notesChanged = notes.trim() !== (line.notes ?? "").trim();
+  const reshaped = (amount.trim() && n > 0) || (name.trim() && name.trim() !== line.name);
+  const changed = reshaped || notesChanged;
 
   async function save() {
     if (!line || !changed) return onClose();
     setBusy(true);
     const r = await callOp("save_finance_budget", {
       seriesId: line.seriesId,
-      ...(line.span && line.id ? { versionId: line.id } : { effectiveFrom: from }),
+      // Only the notes: correct the version shown in place (no new version from this month).
+      ...((line.span || !reshaped) && line.id ? { versionId: line.id } : { effectiveFrom: from }),
+      ...(notesChanged ? { notes: notes.trim() || null } : {}),
       ...(name.trim() && name.trim() !== line.name ? { name: name.trim() } : {}),
       ...(amount.trim() && n > 0 ? { amount: n } : {}),
     });
@@ -80,6 +88,7 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
       <Field label="Name">
         <Input value={name} onChangeText={setName} />
       </Field>
+      <NotesField value={notes} onChange={setNotes} placeholder="What it's for, what's included" />
       {line.span ? (
         <Field label="Amount" hint={`One amount for ${d(line.span.from)} – ${d(line.span.to)}. Change the dates on the web.`}>
           <Input value={amount} onChangeText={(v) => setAmount(cleanAmount(v))} placeholder={String(line.amount)} keyboardType="decimal-pad" />

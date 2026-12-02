@@ -22,6 +22,7 @@ import { isOutsideCashFlow } from "@/lib/finance/accounts";
 import { fmtDate } from "@/lib/finance/dates";
 import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
 import { SearchMultiSelect } from "@/components/search-select";
+import { NotesField } from "@/components/notes-field";
 import { isIncomeCategory } from "@/lib/finance/categories";
 
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
@@ -141,7 +142,8 @@ export function BudgetLineModal({
         ? { versionId: d.version!.id }
         : { effectiveFrom: d.effectiveFrom, ...(d.effectiveTo ? { effectiveTo: d.effectiveTo } : {}) }),
       ...(d.label.trim() ? { label: d.label.trim() } : {}),
-      ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
+      // Empty clears them on an existing line.
+      ...(d.notes.trim() ? { notes: d.notes.trim() } : d.seriesId ? { notes: null } : {}),
     });
     setSaving(false);
     if ("error" in r) return addToast({ title: "Couldn't save the budget", description: r.error, color: "danger" });
@@ -305,7 +307,7 @@ export function BudgetLineModal({
             </div>
           )}
           {editing && <Input label="Why it changed (optional)" placeholder="baby arrives" value={d.label} onValueChange={(label) => set({ label })} />}
-          <Input label="Notes" value={d.notes} onValueChange={(notes) => set({ notes })} />
+          <NotesField value={d.notes} onChange={(notes) => set({ notes })} placeholder="What it's for, what's included, anything to remember" />
         </ModalBody>
         <ModalFooter>
           <Button variant="light" onPress={onClose}>

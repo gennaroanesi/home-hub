@@ -16,6 +16,7 @@ import { Chip } from "@heroui/chip";
 import { Spinner, addToast } from "@heroui/react";
 import { FaChevronDown, FaChevronUp, FaExclamationTriangle, FaHistory, FaPen, FaPlus, FaStop, FaTrash } from "react-icons/fa";
 
+import { NotesText } from "@/components/notes-field";
 import { FinanceShell } from "@/components/finance/finance-shell";
 import { FinanceCategoryManager } from "@/components/finance/category-manager";
 import { financeClient } from "@/components/finance/client";
@@ -763,6 +764,7 @@ function PlanRow({ v, tag, onEdit, onEnd }: { v: BudgetLineView; tag: React.Reac
             {period !== "MONTHLY" && <span className="text-xs text-default-400 font-normal ml-1">· {BUDGET_PERIOD_LABELS[period].toLowerCase()}</span>}
           </div>
           <div className="mt-0.5">{tag}</div>
+          <NotesText content={v.line.notes} clamp className="text-xs mt-0.5" />
         </div>
         <span className="md:hidden">
           <LineActions line={v.line} onEdit={onEdit} onEnd={onEnd} />
@@ -831,12 +833,18 @@ function ExpenseRow({
       )}
     </button>
   );
+  const titleWithNotes = (
+    <div className="min-w-0">
+      {title}
+      <NotesText content={v.line.notes} clamp className="text-xs mt-0.5" />
+    </div>
+  );
   return (
     <div className="py-3 md:py-2">
       {/* Phone: name, spent of budgeted, bar, then the details on one line. */}
       <div className="md:hidden flex flex-col gap-1.5 text-sm">
         <div className="flex items-start justify-between gap-2">
-          {title}
+          {titleWithNotes}
           <LineActions line={v.line} onEdit={onEdit} onEnd={onEnd} />
         </div>
         <div className="flex items-baseline justify-between gap-2">
@@ -862,7 +870,7 @@ function ExpenseRow({
 
       {/* Wider screens: one row per line under the column headers. */}
       <div className="hidden md:grid grid-cols-[1fr_6rem_6rem_6rem_10rem_6rem_4rem] gap-2 items-center text-sm">
-        {title}
+        {titleWithNotes}
         <span className="text-right">
           <Money value={v.budgeted} cents={false} />
           {shareText && <span className="block text-xs text-default-400">{shareText}</span>}
@@ -920,6 +928,7 @@ function SpanRow({ v, open, onToggle, list, onEdit, owner }: { v: BudgetLineView
           <FaPen className="text-xs" />
         </Button>
       </div>
+      <NotesText content={v.line.notes} clamp className="text-xs" />
       <div className="flex items-baseline justify-between gap-2">
         <span className="tabular-nums">
           <Money value={v.spent} /> <span className="text-default-400">of</span> <Money value={v.budgeted} cents={false} />

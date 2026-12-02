@@ -1038,3 +1038,19 @@ describe("nothing gets split by ratio", () => {
     expect(even.error).toBeUndefined();
   });
 });
+
+describe("budget line notes", () => {
+  it("are saved, read back with the line, kept on a change and cleared with null", async () => {
+    const { ctx, tables } = setup({ homePerson: people, homeFinanceAccount: [joint] });
+    const made: any = await runOp(ctx, "save_finance_budget", { name: "Groceries", kind: "EXPENSE", amount: 900, categories: ["Groceries"], notes: "**HEB** + Costco; - [ ] check Instacart fees" });
+    expect(made.error).toBeUndefined();
+    const seriesId = made.result.budget.seriesId;
+    const read = async () => ((await runOp(ctx, "get_finance_budget", { period: monthStart(today).slice(0, 7) })) as any).result.lines.find((l: any) => l.seriesId === seriesId);
+    expect((await read()).notes).toBe("**HEB** + Costco; - [ ] check Instacart fees");
+    const versionId = tables.homeFinanceBudget.find((l) => l.seriesId === seriesId).id;
+    await runOp(ctx, "save_finance_budget", { seriesId, versionId, amount: 950 });
+    expect((await read()).notes).toBe("**HEB** + Costco; - [ ] check Instacart fees");
+    await runOp(ctx, "save_finance_budget", { seriesId, versionId, notes: null });
+    expect((await read()).notes).toBeNull();
+  });
+});

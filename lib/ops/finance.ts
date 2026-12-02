@@ -360,6 +360,7 @@ const PlanLineOut = z.object({
   amount: z.number().describe("The line's amount per its own period (budgeted is scaled to the window)"),
   budgeted: z.number(),
   spent: z.number().describe("Contributions: what came in; savings: what landed in the account"),
+  notes: z.string().nullable().describe("The line's notes (markdown)"),
 });
 
 export const getFinanceBudget = defineOp({
@@ -412,6 +413,7 @@ export const getFinanceBudget = defineOp({
         status: z.enum(["under", "on", "over"]),
         pace: z.number().nullable().describe("Spent ÷ what the budget expects by today; 1 = on pace"),
         share: z.number().nullable().describe("This line's budget as a fraction of all spending lines"),
+        notes: z.string().nullable().describe("The line's notes (markdown)"),
       }),
     ),
     spans: z
@@ -428,6 +430,7 @@ export const getFinanceBudget = defineOp({
           spent: z.number().describe("Spent in its categories (and their sub-categories) from `from` up to today"),
           remaining: z.number(),
           status: z.enum(["under", "over"]),
+          notes: z.string().nullable().describe("The line's notes (markdown)"),
         }),
       )
       .describe("One-off spending lines for a stretch of dates (baby prep until the birth) that overlap the period: each against everything spent over its own dates, no pacing; not in the period's totals"),
@@ -455,6 +458,7 @@ export const getFinanceBudget = defineOp({
       amount: r2(v.line.amount ?? 0),
       budgeted: r2(v.budgeted),
       spent: r2(v.spent),
+      notes: v.line.notes?.trim() || null,
     });
     const elapsed = view.expenseViews[0]?.elapsed ?? view.incomeViews[0]?.elapsed ?? view.savingsViews[0]?.elapsed ?? 0;
     return {
@@ -495,6 +499,7 @@ export const getFinanceBudget = defineOp({
         status: v.status,
         pace: v.pace == null ? null : Math.round(v.pace * 100) / 100,
         share: view.allocated > 0 ? Math.round((v.budgeted / view.allocated) * 1000) / 1000 : null,
+        notes: v.line.notes?.trim() || null,
       })),
       spans: view.spanViews.map((v) => ({
         seriesId: v.line.seriesId,
@@ -508,6 +513,7 @@ export const getFinanceBudget = defineOp({
         spent: r2(v.spent),
         remaining: r2(v.remaining),
         status: v.status === "over" ? ("over" as const) : ("under" as const),
+        notes: v.line.notes?.trim() || null,
       })),
       unbudgeted: view.unassigned.map((u) => ({ category: u.category, spent: r2(u.spent) })),
       issues: view.issues.map((i) => ({ name: i.name, detail: i.detail })),
@@ -519,7 +525,7 @@ export const getFinanceBudget = defineOp({
 
 const LineItemSchema = z.object({
   name: z.string().nullable().optional(),
-  amount: z.number().positive().describe("The item's cost (positive); items are scaled to the charge, so tax and shipping needn't be spread by hand"),
+  amount: z.number().positive().describe("The item's cost (positive). The items must add up to the charge: tax, shipping or a tip is an item of its own"),
   category: z.string().min(1),
   quantity: z.number().nullable().optional(),
   ledger: z.string().nullable().optional().describe('Whose budget this item counts in when not the charge\'s: "household" or a person\'s name or id (groceries for the house on a personal card)'),
@@ -847,7 +853,7 @@ export const saveFinanceBudget = defineOp({
     removeVersionId: z.string().optional().describe("Delete this version; the one before it takes its days back when they're adjacent."),
     endOn: DATE.optional().describe("Last day the budget applies; ends the series."),
     label: z.string().optional().describe("Why it changed, e.g. 'baby arrives'."),
-    notes: z.string().optional(),
+    notes: z.string().nullable().optional().describe("Notes on the line (markdown); null or empty clears them. Leave out to keep them."),
     ledger: z.string().optional().describe('Whose budget the line is in: "household" (default on create) or a person\'s name or id. A personal INCOME line is that person\'s own income (paychecks); household INCOME lines are what each person contributes.'),
   }),
   output: z.object({ action: z.enum(["created", "changed", "corrected", "ended", "removed"]), budget: BudgetOut }),
@@ -981,7 +987,7 @@ export const saveFinanceBudget = defineOp({
       period: input.period ?? base?.period ?? "MONTHLY",
       rollover: base?.rollover ?? false,
       label: input.label ?? (sameRange ? base?.label ?? null : null),
-      notes: input.notes ?? base?.notes ?? null,
+      notes: input.notes === undefined ? base?.notes ?? null : input.notes?.trim() || null,
       ledger: ledger === HOUSEHOLD ? null : ledger,
     };
 
