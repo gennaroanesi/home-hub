@@ -382,3 +382,35 @@ export async function listAttachmentsByParent(parentId: string): Promise<Attachm
   );
   return data.listHomeAttachments.items ?? [];
 }
+
+// ── Bot status (Settings → WhatsApp) and household settings ─────────────────
+
+const BOT_STATUS_ID = "whatsapp";
+const UPDATE_BOT_STATUS = `
+  mutation U($input: UpdateHomeBotStatusInput!) { updateHomeBotStatus(input: $input) { id } }
+`;
+const CREATE_BOT_STATUS = `
+  mutation C($input: CreateHomeBotStatusInput!) { createHomeBotStatus(input: $input) { id } }
+`;
+
+/** Upsert the one homeBotStatus row. */
+export async function saveBotStatus(fields: Record<string, unknown>): Promise<void> {
+  const input = { id: BOT_STATUS_ID, ...fields, groups: JSON.stringify(fields.groups ?? []) };
+  try {
+    await callAppSync(UPDATE_BOT_STATUS, { input });
+  } catch (err) {
+    // No row yet: the update's condition fails. Create it.
+    if (!/ConditionalCheckFailed|conditional request failed/i.test(String((err as Error)?.message))) throw err;
+    await callAppSync(CREATE_BOT_STATUS, { input });
+  }
+}
+
+const LIST_SETTINGS = `
+  query S { listHomeSettings(limit: 10) { items { id whatsappGroupJid } } }
+`;
+
+/** The household group picked on Settings → WhatsApp, if any. */
+export async function getSettingsGroupJid(): Promise<string | null> {
+  const data: { listHomeSettings: { items: { id: string; whatsappGroupJid: string | null }[] } } = await callAppSync(LIST_SETTINGS, {});
+  return data.listHomeSettings?.items?.find((x) => x.whatsappGroupJid)?.whatsappGroupJid ?? null;
+}

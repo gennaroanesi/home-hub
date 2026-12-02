@@ -2443,11 +2443,41 @@ const schema = a
         // as household-local time. Falls back to "America/Chicago" if no
         // settings row exists.
         householdTimezone: a.string().required(),
+        // The household WhatsApp group the bot posts GROUP messages to and
+        // answers @-mentions in (picked on Settings → WhatsApp from the
+        // groups the bot is in; falls back to the WHATSAPP_GROUP_JID env).
+        whatsappGroupJid: a.string(),
       })
       .authorization((allow) => [
         allow.group("home-users"),
         allow.authenticated("identityPool"),
       ]),
+
+    // What the WhatsApp bot reports about itself (one row, id "whatsapp"),
+    // written by the bot on every change and once a minute: Settings →
+    // WhatsApp reads it, and draws the QR from `qr` while it waits for a
+    // scan. heartbeatAt going stale = the bot is down.
+    homeBotStatus: a
+      .model({
+        status: a.string(),
+        waitingForScan: a.boolean(),
+        qr: a.string(),
+        qrUpdatedAt: a.datetime(),
+        loggedOut: a.boolean(),
+        startedAt: a.datetime(),
+        heartbeatAt: a.datetime(),
+        connectedAt: a.datetime(),
+        disconnectedAt: a.datetime(),
+        lastDisconnectReason: a.string(),
+        lastInboundAt: a.datetime(),
+        lastOutboundAt: a.datetime(),
+        // The bot's own number, and the groups it's in ([{ id, subject }]).
+        phoneNumber: a.string(),
+        groups: a.json(),
+        // The group it posts to right now (settings, else env), or null.
+        groupJid: a.string(),
+      })
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
 
     // A reminder: one schedule and one message (lib/reminders.ts). When:
     // scheduledAt once, or rrule (local time) between startDate and endDate,

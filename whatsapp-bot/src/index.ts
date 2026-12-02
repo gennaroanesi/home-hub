@@ -10,6 +10,7 @@ import pino from "pino";
 import { Boom } from "@hapi/boom";
 import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
 import { clearS3AuthState, useS3AuthState } from "./s3-auth-state.js";
+import { setStatus, startHeartbeat } from "./status.js";
 import {
   listPendingOutboundMessages,
   markOutboundMessageSent,
@@ -23,6 +24,7 @@ import {
   type HistoryMessage,
   type HistoryAttachment,
   type ChatContext,
+  getSettingsGroupJid,
 } from "./appsync.js";
 import {
   uploadInboundAttachment,
@@ -33,7 +35,11 @@ import {
 import { noteActivity, noteLoggedOut, startServer, updateQR, updateStatus } from "./qr-server.js";
 
 const logger = pino({ level: "info" });
-const GROUP_JID = process.env.WHATSAPP_GROUP_JID;
+// The household group: picked on Settings → WhatsApp (homeSettings), else
+// the WHATSAPP_GROUP_JID env. Refreshed with the known-phones cache.
+const ENV_GROUP_JID = process.env.WHATSAPP_GROUP_JID?.trim() || null;
+let settingsGroupJid: string | null = null;
+const groupJid = (): string | null => settingsGroupJid ?? ENV_GROUP_JID;
 // Short interval because agent responses arrive via this queue — user is
 // actively waiting for them. 5s is the minimum that keeps cost trivial
 // (~12 AppSync list calls / min against an indexed status filter).
@@ -110,7 +116,7 @@ const TYPING_MAX_MS = 120_000;
 const typing = new Map<string, { jid: string; expiresAt: number }>();
 
 function typingKey(t: { target: "PERSON" | "GROUP" | string; personId?: string | null; groupJid?: string | null }): string {
-  return t.target === "PERSON" ? `p:${t.personId ?? ""}` : `g:${t.groupJid ?? GROUP_JID ?? ""}`;
+  return t.target === "PERSON" ? `p:${t.personId ?? ""}` : `g:${t.groupJid ?? groupJid() ?? ""}`;
 }
 
 async function sendTyping(socket: ReturnType<typeof makeWASocket>, jid: string, state: "composing" | "paused") {
@@ -152,8 +158,8 @@ function refreshTyping(socket: ReturnType<typeof makeWASocket>) {
 const AGENT_LAMBDA_ARN = process.env.AGENT_LAMBDA_ARN;
 const lambda = new LambdaClient({});
 
-if (GROUP_JID) {
-  logger.info({ group: GROUP_JID }, "Bot will only respond to @-mentions in the configured group");
+if (ENV_GROUP_JID) {
+  logger.info({ group: ENV_GROUP_JID }, "Bot will only respond to @-mentions in the configured group (until Settings picks one)");
 } else {
   logger.info("Bot will only respond to @-mentions in any group");
 }
@@ -256,6 +262,12 @@ async function refreshKnownPhones(): Promise<void> {
     }
     knownPhones = next;
     logger.info({ count: next.size }, "Refreshed known household phone cache");
+    try {
+      settingsGroupJid = await getSettingsGroupJid();
+      setStatus({ groupJid: groupJid() });
+    } catch (err) {
+      logger.error({ err }, "Couldn't read the household group from settings");
+    }
   } catch (err) {
     logger.error({ err }, "Failed to refresh known phones");
   }
@@ -303,11 +315,11 @@ async function deliverOutboundMessage(
     toJid = resolvePersonJid(person.phoneNumber);
   } else {
     // GROUP: honor override, else fall back to configured group
-    toJid = msg.groupJid ?? GROUP_JID ?? null;
+    toJid = msg.groupJid ?? groupJid();
     if (!toJid) {
       await markOutboundMessageFailed(
         msg.id,
-        "GROUP target with no groupJid and no WHATSAPP_GROUP_JID env"
+        "No household group: pick it on Settings → WhatsApp"
       );
       return;
     }
@@ -646,6 +658,11 @@ async function startBot() {
         : null;
       updateStatus("open");
       updateQR(null);
+      setStatus({ phoneNumber: botPhoneNumber });
+      socket
+        .groupFetchAllParticipating()
+        .then((all) => setStatus({ groups: Object.values(all).map((g) => ({ id: g.id, subject: g.subject })).sort((a, b) => a.subject.localeCompare(b.subject)) }))
+        .catch((err) => logger.error({ err }, "Couldn't list the bot's groups"));
       logger.info({ botIds: [...botIds], botPhoneNumber }, "Connected to WhatsApp");
 
       // Kick off outbound message polling. Poll once immediately so a queued
@@ -726,7 +743,8 @@ async function startBot() {
         if (!dmSender) continue;
       } else if (isGroup) {
         // Group gate: only respond in the configured group (if set)
-        if (GROUP_JID && chatJid !== GROUP_JID) continue;
+        const gj = groupJid();
+        if (gj && chatJid !== gj) continue;
       } else {
         // Neither group nor DM — broadcast lists, status, etc. Ignore.
         continue;
@@ -1050,6 +1068,7 @@ async function startBot() {
 
 // Start QR server and bot
 startServer();
+startHeartbeat();
 startBot().catch((err) => {
   logger.fatal({ err }, "Bot failed to start");
   process.exit(1);

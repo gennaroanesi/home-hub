@@ -3,7 +3,9 @@
 // Settings → WhatsApp: is Janet's WhatsApp working? The bot (ECS task +
 // Baileys linked device) is checked through /api/whatsapp/status, the
 // outbound queue directly (messages waiting / failed), with buttons to
-// restart the bot, link it again, and the QR when it needs a scan.
+// restart the bot, link it again, and the QR when it needs a scan. The bot
+// reports itself in the homeBotStatus row (heartbeat, QR, its groups), so
+// none of this needs to reach its container; /health is only a fallback.
 // Verdict rules: lib/whatsapp-health.ts.
 
 import React, { useCallback, useEffect, useState } from "react";
@@ -12,10 +14,12 @@ import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Chip } from "@heroui/chip";
 import { addToast } from "@heroui/react";
+import { Select, SelectItem } from "@heroui/select";
 import { FaWhatsapp, FaSync, FaRedo, FaLink } from "react-icons/fa";
+import QRCode from "qrcode";
 
 import type { Schema } from "@/amplify/data/resource";
-import { type WhatsappStatus, whatsappVerdict } from "@/lib/whatsapp-health";
+import { type BotReport, type WhatsappStatus, currentHealth, whatsappVerdict } from "@/lib/whatsapp-health";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -49,6 +53,29 @@ function ago(iso: string | null | undefined): string {
   return `${Math.round(min / 1440)} days ago`;
 }
 
+type Report = BotReport & { groups?: { id: string; subject: string }[]; phoneNumber?: string | null };
+
+function parseGroups(raw: unknown): { id: string; subject: string }[] {
+  let v = raw;
+  while (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(v) ? (v as { id: string; subject: string }[]) : [];
+}
+
+/** The QR the bot is waiting on, drawn here. */
+function QrImage({ value }: { value: string }) {
+  const [svg, setSvg] = useState<string>("");
+  useEffect(() => {
+    QRCode.toString(value, { type: "svg", margin: 1 }).then(setSvg).catch(() => setSvg(""));
+  }, [value]);
+  return <div className="w-64 h-64 bg-white p-2 rounded" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
 const LEVEL_COLOR = { ok: "success", warn: "warning", down: "danger" } as const;
 
 export function WhatsappHealth() {
@@ -57,15 +84,26 @@ export function WhatsappHealth() {
   const [failed, setFailed] = useState<QueueRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [qrKey, setQrKey] = useState(0);
+  const [report, setReport] = useState<Report | null>(null);
+  const [settingsRow, setSettingsRow] = useState<{ id: string; whatsappGroupJid?: string | null } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [s, p, f] = await Promise.all([
+    const [s, p, f, rep, settings] = await Promise.all([
       fetch("/api/whatsapp/status").then((r) => (r.ok ? r.json() : { configured: true, errors: [`status ${r.status}`] })).catch((e) => ({ configured: true, errors: [String(e)] })),
       byStatus("PENDING").catch(() => []),
       byStatus("FAILED").catch(() => []),
+      client.models.homeBotStatus
+        .get({ id: "whatsapp" })
+        .then((r) => (r.data ? ({ ...r.data, groups: parseGroups(r.data.groups) } as Report) : null))
+        .catch(() => null),
+      client.models.homeSettings
+        .list({ limit: 10 })
+        .then((r) => r.data?.[0] ?? null)
+        .catch(() => null),
     ]);
+    setReport(rep);
+    setSettingsRow(settings ? { id: settings.id, whatsappGroupJid: settings.whatsappGroupJid } : null);
     setStatus(s);
     setPending(p);
     setFailed(f.slice(-5).reverse());
@@ -77,7 +115,8 @@ export function WhatsappHealth() {
   }, [load]);
 
   // While it's linking or starting, check again every 15 seconds.
-  const verdict = status ? whatsappVerdict(status, { pending: pending.length, oldestPendingAt: pending[0]?.createdAt ?? null }) : null;
+  const health = status ? currentHealth(report, status.health) : null;
+  const verdict = status ? whatsappVerdict({ ...status, health }, { pending: pending.length, oldestPendingAt: pending[0]?.createdAt ?? null }) : null;
   useEffect(() => {
     if (!verdict || verdict.level === "ok") return;
     const t = setInterval(() => void load(), 15_000);
@@ -98,7 +137,20 @@ export function WhatsappHealth() {
     setTimeout(() => void load(), 5000);
   }
 
-  const h = status?.health;
+  const h = health as Report | null;
+  const groups = report?.groups ?? [];
+
+  async function pickGroup(jid: string) {
+    const res = settingsRow
+      ? await client.models.homeSettings.update({ id: settingsRow.id, whatsappGroupJid: jid || null })
+      : await client.models.homeSettings.create({ householdTimezone: "America/Chicago", whatsappGroupJid: jid || null });
+    if (res.errors?.length) {
+      addToast({ title: "Couldn't save the group", description: res.errors[0].message, color: "danger" });
+      return;
+    }
+    addToast({ title: "Household group saved", description: "The bot picks it up within a few minutes.", color: "success" });
+    void load();
+  }
   return (
     <Card className="mt-4">
       <CardHeader className="px-4 pt-4 pb-0 flex items-center justify-between gap-2">
@@ -138,6 +190,8 @@ export function WhatsappHealth() {
                   <dd className="break-words">{h.lastDisconnectReason}</dd>
                 </>
               )}
+              <dt className="text-default-400">Last check-in</dt>
+              <dd>{ago(report?.heartbeatAt)}</dd>
               <dt className="text-default-400">Last message in / out</dt>
               <dd>
                 {ago(h?.lastInboundAt)} / {ago(h?.lastOutboundAt)}
@@ -147,14 +201,30 @@ export function WhatsappHealth() {
             </dl>
 
             {verdict?.showQr && (
-              <div className="rounded-lg border border-default-200 overflow-hidden">
-                <iframe key={qrKey} src="/api/whatsapp/qr" title="WhatsApp QR" className="w-full h-[460px] bg-white" />
-                <div className="flex justify-end p-1">
-                  <Button size="sm" variant="light" onPress={() => setQrKey((k) => k + 1)}>
-                    Reload QR
-                  </Button>
-                </div>
+              <div className="flex flex-col items-center gap-1 rounded-lg border border-default-200 p-3">
+                {report?.qr ? (
+                  <>
+                    <QrImage value={report.qr} />
+                    <p className="text-xs text-default-400">Refreshes on its own every 15 seconds (WhatsApp rotates the code).</p>
+                  </>
+                ) : (
+                  <iframe src="/api/whatsapp/qr" title="WhatsApp QR" className="w-full h-[460px] bg-white" />
+                )}
               </div>
+            )}
+
+            {(groups.length > 0 || settingsRow?.whatsappGroupJid) && (
+              <Select
+                size="sm"
+                label="Household group"
+                description="Where messages to the household go, and where Janet answers @-mentions."
+                selectedKeys={settingsRow?.whatsappGroupJid ? [settingsRow.whatsappGroupJid] : report?.groupJid ? [report.groupJid] : []}
+                onChange={(e) => e.target.value && void pickGroup(e.target.value)}
+              >
+                {(groups.length ? groups : [{ id: settingsRow!.whatsappGroupJid!, subject: settingsRow!.whatsappGroupJid! }]).map((g) => (
+                  <SelectItem key={g.id}>{g.subject}</SelectItem>
+                ))}
+              </Select>
             )}
 
             {failed.length > 0 && (
