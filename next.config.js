@@ -29,6 +29,10 @@ const nextConfig = {
   // The external API was /api/muse before it moved to /api/v1. Keeps
   // clients configured with the old URL working (a rewrite, not a redirect,
   // so POST bodies and the Authorization header pass through untouched).
+  // Settings lives under /admin; /settings is the short address.
+  async redirects() {
+    return [{ source: "/settings", destination: "/admin/settings", permanent: false }];
+  },
   async rewrites() {
     return [
       { source: "/api/muse/:path*", destination: "/api/v1/:path*" },

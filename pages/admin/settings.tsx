@@ -14,6 +14,7 @@ import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
+import { WhatsappHealth } from "@/components/whatsapp-health";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -214,6 +215,8 @@ export default function SettingsPage() {
             </Button>
           </div>
         )}
+
+        {!loading && <WhatsappHealth />}
       </div>
     </DefaultLayout>
   );

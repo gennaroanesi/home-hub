@@ -40,6 +40,12 @@ backend:
               echo "WHATSAPP_BOT_CLUSTER_ARN=$CLUSTER_ARN" >> .env.production
             fi
 
+            # Settings → WhatsApp restarts the bot's ECS service
+            BOT_SERVICE=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='whatsappBotServiceName'].OutputValue" --output text 2>/dev/null)
+            if [ -n "$BOT_SERVICE" ] && [ "$BOT_SERVICE" != "None" ]; then
+              echo "WHATSAPP_BOT_SERVICE=$BOT_SERVICE" >> .env.production
+            fi
+
             # /api/v1/* invokes the agent Lambda directly by name
             AGENT_FN=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='homeAgentFunctionName'].OutputValue" --output text 2>/dev/null)
             if [ -n "$AGENT_FN" ] && [ "$AGENT_FN" != "None" ]; then
@@ -114,6 +120,8 @@ frontend:
           [ -n "$HOME_HUB_BUCKET" ] && echo "HOME_HUB_BUCKET=$HOME_HUB_BUCKET" >> .env.production
           [ -n "$MUSE_API_KEY" ] && echo "MUSE_API_KEY=$MUSE_API_KEY" >> .env.production
           [ -n "$MUSE_SENDER" ] && echo "MUSE_SENDER=$MUSE_SENDER" >> .env.production
+          # Settings → WhatsApp asks the bot for its QR with this token.
+          [ -n "$QR_ACCESS_TOKEN" ] && echo "QR_ACCESS_TOKEN=$QR_ACCESS_TOKEN" >> .env.production
           true
     build:
       commands:

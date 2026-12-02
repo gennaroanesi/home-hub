@@ -9,7 +9,7 @@ import makeWASocket, {
 import pino from "pino";
 import { Boom } from "@hapi/boom";
 import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
-import { useS3AuthState } from "./s3-auth-state.js";
+import { clearS3AuthState, useS3AuthState } from "./s3-auth-state.js";
 import {
   listPendingOutboundMessages,
   markOutboundMessageSent,
@@ -30,7 +30,7 @@ import {
   normalizeMimetype,
   extFromMimetype,
 } from "./s3-upload.js";
-import { startServer, updateQR, updateStatus } from "./qr-server.js";
+import { noteActivity, noteLoggedOut, startServer, updateQR, updateStatus } from "./qr-server.js";
 
 const logger = pino({ level: "info" });
 const GROUP_JID = process.env.WHATSAPP_GROUP_JID;
@@ -363,6 +363,7 @@ async function deliverOutboundMessage(
   }
 
   await markOutboundMessageSent(msg.id);
+  noteActivity("outbound");
 
   // If this is an agent reply, append the assistant turn to in-memory
   // history so the next user message sees it. See historyKey() for why
@@ -595,7 +596,8 @@ async function startBot() {
     }
 
     if (connection === "close") {
-      updateStatus("disconnected");
+      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
+      updateStatus("disconnected", `${statusCode ?? "?"} ${lastDisconnect?.error?.message ?? ""}`.trim());
       updateQR(null);
       botIds = new Set();
       botPhoneNumber = null;
@@ -614,14 +616,20 @@ async function startBot() {
         phoneCacheHandle = null;
       }
 
-      const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
 
       if (shouldReconnect) {
         logger.info("Connection closed, reconnecting...");
         startBot();
       } else {
-        logger.error("Logged out — delete S3 auth state and re-scan QR");
+        // WhatsApp unlinked this device (logged out from the phone, or the
+        // session expired). Forget the login and start over, so a new QR is
+        // waiting on Settings → WhatsApp instead of the bot sitting dead.
+        logger.error("Logged out — clearing the saved login; scan the new QR to link again");
+        noteLoggedOut();
+        clearS3AuthState()
+          .catch((err) => logger.error({ err }, "Couldn't clear the saved login"))
+          .finally(() => setTimeout(() => startBot().catch((err) => logger.error({ err }, "Restart after logout failed")), 3000));
       }
     }
 
@@ -668,6 +676,7 @@ async function startBot() {
     // Log ALL upsert events to diagnose DM delivery issues. The type
     // filter below may drop DMs that arrive as "append" instead of
     // "notify" — this log line fires before the filter.
+    if (messages.some((m) => !m.key.fromMe)) noteActivity("inbound");
     for (const m of messages) {
       if (!m.key.fromMe) {
         const jid = m.key.remoteJid ?? "?";

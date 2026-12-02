@@ -1113,6 +1113,24 @@ botBuildProject.addToRolePolicy(
 );
 backend.data.resources.tables["homeOutboundMessage"].grantWriteData(botBuildProject);
 
+// Settings → WhatsApp (pages/api/whatsapp/*): the web server finds the bot's
+// task for its health and QR, restarts the service, and on "Link again"
+// deletes the saved login. In the bot's own stack: the compute role is
+// imported by name, so this adds no cross-stack reference.
+if (process.env.HOME_HUB_COMPUTE_ROLE_NAME) {
+  const hostingRole = iam.Role.fromRoleName(botStack, "HostingComputeRoleForBot", process.env.HOME_HUB_COMPUTE_ROLE_NAME);
+  hostingRole.attachInlinePolicy(
+    new Policy(botStack, "hostingComputeWhatsappBotPolicy", {
+      statements: [
+        new PolicyStatement({ actions: ["ecs:ListTasks"], resources: ["*"], conditions: { ArnEquals: { "ecs:cluster": botCluster.clusterArn } } }),
+        new PolicyStatement({ actions: ["ecs:DescribeTasks"], resources: ["*"], conditions: { ArnEquals: { "ecs:cluster": botCluster.clusterArn } } }),
+        new PolicyStatement({ actions: ["ecs:DescribeServices", "ecs:UpdateService"], resources: [botService.serviceArn] }),
+        new PolicyStatement({ actions: ["s3:DeleteObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/whatsapp-bot/auth/creds.json`] }),
+      ],
+    }),
+  );
+}
+
 // Outputs on the root stack for the Amplify build phase to build/push Docker
 new CfnOutput(backend.stack, "whatsappBotEcrRepoUri", {
   value: botRepo.repositoryUri,

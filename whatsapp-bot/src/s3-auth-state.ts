@@ -89,3 +89,12 @@ export async function useS3AuthState(): Promise<{
     },
   };
 }
+
+/**
+ * Forget the linked-device login (WhatsApp logged this device out): without
+ * creds.json the next start is a fresh pairing with a new QR. Leftover key
+ * files are overwritten as the new session writes its own.
+ */
+export async function clearS3AuthState(): Promise<void> {
+  await s3Delete("creds.json");
+}
