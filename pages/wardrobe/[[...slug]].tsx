@@ -574,7 +574,8 @@ function ItemCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void }) 
       onClick={onOpen}
       className="h-full text-left rounded-lg border border-default-200 bg-content1 overflow-hidden hover:border-primary transition-colors flex flex-col"
     >
-      <PhotoCarousel item={item} className="aspect-[4/3]" width={480} />
+      {/* The whole photo, scaled to fit and centered (product shots vary in shape). */}
+      <PhotoCarousel item={item} className="aspect-[4/3] p-2" width={480} fit="contain" />
       {/* Every line reserves its space (brand, two name lines, footer) so all
           cards come out the same height whatever they contain. */}
       <div className="p-3 flex flex-col gap-1 min-w-0">
