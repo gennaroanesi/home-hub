@@ -699,7 +699,7 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
                     onValueChange={(v) => updateRes({ endAt: v })}
                   />
                 </div>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <CityAutocomplete
                     label="City"
                     value={res.city}
