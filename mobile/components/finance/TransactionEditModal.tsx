@@ -4,7 +4,9 @@
 // rememberPattern) and itemizing a charge across categories and budgets.
 // Same op and rules as the web's transaction window
 // (update_finance_transaction): only changed fields are sent, and saving a
-// guessed (LLM) category as is confirms it.
+// guessed (LLM) category as is confirms it. A manual row (entered by hand or
+// imported, not from the SimpleFIN sync: `manual` from the op) can be
+// deleted, like on the web.
 
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, Switch, Text, View } from "react-native";
@@ -19,6 +21,7 @@ import { CategoryField, Field, FormSheet, Input, PersonChips, cleanAmount, ff, f
 import { SpendGroupField } from "./SpendGroupField";
 import { ACCENT, Chip, Money, WARN, fs, type OpResultOf } from "./ui";
 import { NotesField } from "../NotesField";
+import { getClient } from "../../lib/amplify";
 
 export type FinanceTx = OpResultOf<"list_finance_transactions">["transactions"][number];
 
@@ -94,6 +97,26 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
     if (r.result.newCategories.length) forgetFinanceCategories();
     if (r.result.ruleCreated) Alert.alert("Saved", "A rule was added for similar transactions.");
     onSaved();
+  }
+
+  function remove() {
+    if (!tx) return;
+    Alert.alert("Delete this transaction?", `${tx.description || "(no description)"} · ${fmtCurrency(tx.amount ?? 0, { sign: true })}`, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          setBusy(true);
+          const r = await getClient()
+            .models.homeFinanceTransaction.delete({ id: tx.id })
+            .catch((e: unknown) => ({ errors: [{ message: e instanceof Error ? e.message : String(e) }] }));
+          setBusy(false);
+          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          onSaved();
+        },
+      },
+    ]);
   }
 
   const update = (i: number, patch: Partial<ItemDraft>) => setItems(items.map((it, j) => (j === i ? { ...it, ...patch } : it)));
@@ -205,6 +228,12 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
           </Field>
         )}
       </View>
+
+      {tx.manual && (
+        <Pressable style={ff.dangerBtn} onPress={remove} disabled={busy}>
+          <Text style={ff.dangerText}>Delete transaction</Text>
+        </Pressable>
+      )}
     </FormSheet>
   );
 }

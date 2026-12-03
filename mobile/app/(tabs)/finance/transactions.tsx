@@ -1,11 +1,17 @@
 // Transactions — search, filter and sort household transactions
-// (list_finance_transactions) for a month or custom dates. The filter
+// (list_finance_transactions, rules in lib/finance/tx-filter.ts) for a month
+// or custom dates, with In / Out / Net of everything that matches. The filter
 // button opens TransactionFiltersSheet (accounts, categories, contributors,
-// budget, direction, needs-a-category, sort); what's on shows as chips
-// under the search, each removable. Pull to refresh, tap one to edit its category, person,
-// spend group, notes, itemization or add a rule (TransactionEditModal). Opened from the
-// overview (?uncategorized=1), a budget line (?categories=A,B&month=…&title=…)
-// or an account (?accountId=…). Invested accounts' rows only show when that
+// budget, spend group, direction, needs-a-category, sort); what's on shows as
+// chips under the search, each removable. Pull to refresh, tap one to edit its
+// category, person, spend group, notes, itemization or add a rule, or delete a
+// manual one (TransactionEditModal). "Select" turns taps into picks and "Edit N"
+// sets category / spend group / budget on all of them (TransactionBulkModal);
+// + adds one by hand on an account SimpleFIN doesn't sync
+// (TransactionAddModal), like the web. Opened from the overview
+// (?uncategorized=1), a budget line (?categories=A,B&month=…&title=…), an
+// account (?accountId=…) or a schedule's payments (?schedule=<recurringId>:
+// all its payments, all dates). Invested accounts' rows only show when that
 // account is picked, like the web.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -21,18 +27,23 @@ import { financePeople, ledgerPeople } from "../../../../lib/finance/ledger";
 import { TransactionEditModal, type FinanceTx } from "../../../components/finance/TransactionEditModal";
 import { useSpendGroups } from "../../../components/finance/SpendGroupField";
 import { ACCENT, Chip, FinanceHeader, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
-import { addDays, fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
+import { addDays, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { getClient } from "../../../lib/amplify";
+import { TransactionBulkModal } from "../../../components/finance/TransactionBulkModal";
+import { TransactionAddModal } from "../../../components/finance/TransactionAddModal";
+import { NO_SPEND_GROUP } from "../../../../lib/finance/tx-filter";
 import { notePreview } from "../../../../lib/note-search";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Result = OpResultOf<"list_finance_transactions">;
 
 const LIMIT = 500; // 90 days by default: room for a busy quarter (the op's max)
 
 export default function FinanceTransactions() {
-  const params = useLocalSearchParams<{ uncategorized?: string; categories?: string; accountId?: string; month?: string; title?: string; ledger?: string; from?: string; to?: string; exact?: string; except?: string }>();
+  useHideAmounts(); // redraw when the eye hides / shows amounts
+  const params = useLocalSearchParams<{ uncategorized?: string; categories?: string; accountId?: string; month?: string; title?: string; ledger?: string; from?: string; to?: string; exact?: string; except?: string; schedule?: string }>();
   // From a budget row: only its exact category, or without the sub-categories other lines own.
   const [exactCats, setExactCats] = useState(params.exact === "1");
   const [exceptCats, setExceptCats] = useState<string[]>(() => (params.except ? params.except.split(",").filter(Boolean) : []));
@@ -61,6 +72,49 @@ export default function FinanceTransactions() {
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<FinanceTx | null>(null);
   const [groups] = useSpendGroups();
+  const [adding, setAdding] = useState(false);
+  // Select mode: taps pick rows; "Edit N" opens the bulk editor.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkIds, setBulkIds] = useState<string[] | null>(null);
+  const toggleSelected = (id: string) =>
+    setSelected((cur) => {
+      const n = new Set(cur);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const endSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  // Picks follow the list: a row filtered away is no longer picked.
+  useEffect(() => {
+    if (!data) return;
+    setSelected((cur) => {
+      const shown = new Set(data.transactions.map((t) => t.id));
+      const next = new Set([...cur].filter((id) => shown.has(id)));
+      return next.size === cur.size ? cur : next;
+    });
+  }, [data]);
+
+  // ?schedule=… : only the payments linked to that scheduled transaction, all dates.
+  const [schedule, setSchedule] = useState<string | null>(params.schedule || null);
+  const [scheduleName, setScheduleName] = useState<string | null>(null);
+  useEffect(() => {
+    if (params.schedule) setSchedule(params.schedule);
+  }, [params.schedule]);
+  useEffect(() => {
+    if (!schedule) return setScheduleName(null);
+    let live = true;
+    void getClient()
+      .models.homeFinanceRecurring.get({ id: schedule })
+      .then((r) => live && setScheduleName(r.data?.description ?? "a deleted schedule"))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [schedule]);
 
   // Opened from a link (?tx=…, lib/deep-link.ts): show that transaction's
   // month, unfiltered, and open it once the list is in.
@@ -70,6 +124,7 @@ export default function FinanceTransactions() {
       const { data: row } = await getClient().models.homeFinanceTransaction.get({ id }).catch(() => ({ data: null }));
       if (!row?.date) return Alert.alert("That transaction isn't here", "It may have been deleted.");
       setFilters({ ...NO_FILTERS });
+      setSchedule(null);
       setTyped("");
       setQuery("");
       setMonth(row.date.slice(0, 7));
@@ -103,8 +158,8 @@ export default function FinanceTransactions() {
 
   const load = useCallback(async () => {
     const r = await callOp("list_finance_transactions", {
-      from: range.fromIso,
-      to: range.toIso,
+      // A schedule's payments span all dates (the op's default with recurringId), unless custom dates are on.
+      ...(schedule ? { recurringId: schedule, ...(filters.custom ? { from: range.fromIso, to: range.toIso } : {}) } : { from: range.fromIso, to: range.toIso }),
       limit: LIMIT,
       sort: filters.sort,
       ...(query ? { query } : {}),
@@ -114,6 +169,7 @@ export default function FinanceTransactions() {
       ...(filters.uncategorized ? { uncategorized: true } : {}),
       ...(filters.direction ? { direction: filters.direction } : {}),
       ...(filters.ledger ? { ledger: filters.ledger } : {}),
+      ...(filters.spendGroupId ? { spendGroupId: filters.spendGroupId } : {}),
       ...(filters.categories.length && exactCats ? { exactCategories: true } : {}),
       ...(filters.categories.length && exceptCats.length ? { exceptCategories: exceptCats } : {}),
     });
@@ -121,7 +177,7 @@ export default function FinanceTransactions() {
     if ("error" in r) return setError(r.error);
     setError(null);
     setData(r.result);
-  }, [range, query, filters, exactCats, exceptCats]);
+  }, [range, query, filters, exactCats, exceptCats, schedule]);
 
   useEffect(() => {
     setLoading(true);
@@ -145,9 +201,15 @@ export default function FinanceTransactions() {
   const count = activeFilterCount(filters);
   // What's on, each removable.
   const onChips: Array<{ key: string; label: string; remove: () => void; color?: string }> = [
+    ...(schedule ? [{ key: "schedule", label: `Paid “${scheduleName ?? "…"}” · all dates`, remove: () => setSchedule(null) }] : []),
+    ...(exactCats && filters.categories.length ? [{ key: "exact", label: "Only that exact category", remove: () => setExactCats(false) }] : []),
+    ...(exceptCats.length && filters.categories.length ? [{ key: "except", label: `Not in other lines (${exceptCats.length})`, remove: () => setExceptCats([]) }] : []),
     ...(filters.uncategorized ? [{ key: "uncat", label: "Needs category", color: WARN, remove: () => setFilters({ ...filters, uncategorized: false }) }] : []),
     ...(filters.direction ? [{ key: "dir", label: filters.direction === "in" ? "Money in" : filters.direction === "spending" ? "Spending" : "Money out", remove: () => setFilters({ ...filters, direction: "" as const }) }] : []),
     ...(filters.ledger ? [{ key: "ledger", label: `Counts in ${ledgers.find((l) => l.key === filters.ledger)?.name ?? "?"}`, remove: () => setFilters({ ...filters, ledger: "" }) }] : []),
+    ...(filters.spendGroupId
+      ? [{ key: "group", label: filters.spendGroupId === NO_SPEND_GROUP ? "No group" : (groupName.get(filters.spendGroupId) ?? "Group"), remove: () => setFilters({ ...filters, spendGroupId: "" }) }]
+      : []),
     ...filters.accountIds.map((id) => ({ key: `a-${id}`, label: nameOf(accounts, id), remove: () => setFilters({ ...filters, accountIds: filters.accountIds.filter((x) => x !== id) }) })),
     ...filters.categories.map((c) => ({ key: `c-${c}`, label: c, remove: () => setFilters({ ...filters, categories: filters.categories.filter((x) => x !== c) }) })),
     ...filters.personIds.map((id) => ({ key: `p-${id}`, label: `from ${nameOf(people as any[], id)}`, remove: () => setFilters({ ...filters, personIds: filters.personIds.filter((x) => x !== id) }) })), // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -158,19 +220,35 @@ export default function FinanceTransactions() {
       <FinanceHeader
         title={params.title || "Transactions"}
         right={
-          <Pressable onPress={() => setFiltersOpen(true)} hitSlop={10} style={{ padding: 4, flexDirection: "row", alignItems: "center", gap: 4 }}>
-            <Ionicons name={count ? "funnel" : "funnel-outline"} size={22} color={ACCENT} />
-            {count > 0 && (
-              <View style={{ backgroundColor: ACCENT, borderRadius: 9, minWidth: 18, height: 18, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}>
-                <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{count}</Text>
-              </View>
-            )}
-          </Pressable>
+          selecting ? (
+            <Pressable onPress={endSelecting} hitSlop={10} style={{ padding: 4 }}>
+              <Text style={{ color: ACCENT, fontWeight: "600", fontSize: 15 }}>Done</Text>
+            </Pressable>
+          ) : (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Pressable onPress={() => setAdding(true)} hitSlop={8} style={{ padding: 4 }} accessibilityLabel="Add a transaction">
+                <Ionicons name="add" size={24} color={ACCENT} />
+              </Pressable>
+              <Pressable onPress={() => setSelecting(true)} hitSlop={8} style={{ padding: 4 }}>
+                <Text style={{ color: ACCENT, fontWeight: "600", fontSize: 15 }}>Select</Text>
+              </Pressable>
+              <Pressable onPress={() => setFiltersOpen(true)} hitSlop={10} style={{ padding: 4, flexDirection: "row", alignItems: "center", gap: 4 }}>
+                <Ionicons name={count ? "funnel" : "funnel-outline"} size={22} color={ACCENT} />
+                {count > 0 && (
+                  <View style={{ backgroundColor: ACCENT, borderRadius: 9, minWidth: 18, height: 18, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 }}>
+                    <Text style={{ color: "#fff", fontSize: 11, fontWeight: "700" }}>{count}</Text>
+                  </View>
+                )}
+              </Pressable>
+            </View>
+          )
         }
       />
 
       <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
-        {filters.custom ? (
+        {schedule && !filters.custom ? (
+          <Text style={{ fontSize: 16, fontWeight: "600", color: "#333", textAlign: "center", paddingHorizontal: 4 }}>All dates</Text>
+        ) : filters.custom ? (
           <View style={[fs.rowBetween, { paddingHorizontal: 4 }]}>
             <Pressable onPress={() => setFiltersOpen(true)} style={{ flex: 1 }}>
               <Text style={{ fontSize: 16, fontWeight: "600", color: "#333", textAlign: "center" }}>{range.label}</Text>
@@ -228,23 +306,68 @@ export default function FinanceTransactions() {
         <FlatList
           data={data?.transactions ?? []}
           keyExtractor={(t) => t.id}
-          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: selecting ? 100 : 40 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           ListHeaderComponent={
             data ? (
-              <View style={[fs.rowBetween, { paddingVertical: 6, paddingHorizontal: 4 }]}>
-                <Text style={fs.muted}>
-                  {data.count} transaction{data.count === 1 ? "" : "s"}
-                  {data.count > data.transactions.length ? ` · showing ${data.transactions.length}` : ""}
-                  {loading ? " · loading…" : ""}
-                </Text>
-                <Text style={fs.muted}>Net {fmtCurrency(data.total, { sign: true })}</Text>
+              <View style={{ paddingVertical: 6, paddingHorizontal: 4, gap: 2 }}>
+                <View style={fs.rowBetween}>
+                  <Text style={fs.muted}>
+                    {data.count} transaction{data.count === 1 ? "" : "s"}
+                    {data.count > data.transactions.length ? ` · showing ${data.transactions.length}` : ""}
+                    {loading ? " · loading…" : ""}
+                  </Text>
+                  {selecting && data.transactions.length > 0 && (
+                    <Pressable
+                      onPress={() => setSelected(data.transactions.every((t) => selected.has(t.id)) ? new Set() : new Set(data.transactions.map((t) => t.id)))}
+                      hitSlop={8}
+                    >
+                      <Text style={{ color: ACCENT, fontWeight: "600" }}>{data.transactions.every((t) => selected.has(t.id)) ? "Select none" : "Select all"}</Text>
+                    </Pressable>
+                  )}
+                </View>
+                {/* Every match, posted only (txTotals, like the web). */}
+                <View style={{ flexDirection: "row", gap: 14 }}>
+                  <Text style={fs.muted}>
+                    In <Money value={data.inflow} sign style={{ fontSize: 12 }} />
+                  </Text>
+                  <Text style={fs.muted}>
+                    Out <Money value={data.outflow} style={{ fontSize: 12 }} />
+                  </Text>
+                  <Text style={[fs.muted, { fontWeight: "600" }]}>
+                    Net <Money value={data.inflow + data.outflow} sign style={{ fontSize: 12, fontWeight: "600" }} />
+                  </Text>
+                </View>
               </View>
             ) : null
           }
           ListEmptyComponent={<Text style={fs.empty}>No transactions match.</Text>}
-          renderItem={({ item }) => <TxRow tx={item} group={item.spendGroupId ? groupName.get(item.spendGroupId) : undefined} onPress={() => setEditing(item)} />}
+          renderItem={({ item }) => (
+            <TxRow
+              tx={item}
+              group={item.spendGroupId ? groupName.get(item.spendGroupId) : undefined}
+              picked={selecting ? selected.has(item.id) : undefined}
+              onPress={() => (selecting ? toggleSelected(item.id) : setEditing(item))}
+              onLongPress={selecting ? undefined : () => {
+                setSelecting(true);
+                setSelected(new Set([item.id]));
+              }}
+            />
+          )}
         />
+      )}
+
+      {selecting && (
+        <View style={{ position: "absolute", left: 16, right: 16, bottom: 24, flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#fff", borderRadius: 14, padding: 10, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 4 }}>
+          <Text style={[fs.muted, { flex: 1, paddingLeft: 6 }]}>{selected.size ? `${selected.size} selected` : "Tap rows to select"}</Text>
+          <Pressable
+            onPress={() => setBulkIds([...selected])}
+            disabled={!selected.size}
+            style={({ pressed }) => [{ backgroundColor: ACCENT, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10 }, !selected.size && { opacity: 0.4 }, pressed && fs.pressed]}
+          >
+            <Text style={{ color: "#fff", fontWeight: "600" }}>Edit {selected.size || ""}</Text>
+          </Pressable>
+        </View>
       )}
 
       <TransactionFiltersSheet
@@ -253,6 +376,7 @@ export default function FinanceTransactions() {
         accounts={shownAccounts}
         people={financePeople(people, filters.personIds).map((p) => ({ id: p.id, name: p.name }))}
         ledgers={owners.length ? ledgers : []}
+        groups={groups}
         defaultRange={{ from: monthWindow.fromIso, to: monthWindow.toIso > todayIso() ? todayIso() : monthWindow.toIso }}
         onClose={() => setFiltersOpen(false)}
         onApply={(f) => {
@@ -268,11 +392,29 @@ export default function FinanceTransactions() {
           void load();
         }}
       />
+      <TransactionBulkModal
+        ids={bulkIds}
+        onClose={() => setBulkIds(null)}
+        onSaved={(saved) => {
+          setBulkIds(null);
+          if (saved.length) endSelecting();
+          void load();
+        }}
+      />
+      <TransactionAddModal
+        visible={adding}
+        onClose={() => setAdding(false)}
+        onSaved={() => {
+          setAdding(false);
+          void load();
+        }}
+      />
     </SafeAreaView>
   );
 }
 
-function TxRow({ tx, group, onPress }: { tx: FinanceTx; group?: string; onPress: () => void }) {
+/** `picked` is set in select mode: a check circle shows whether the row is picked. */
+function TxRow({ tx, group, picked, onPress, onLongPress }: { tx: FinanceTx; group?: string; picked?: boolean; onPress: () => void; onLongPress?: () => void }) {
   const uncat = tx.category === UNCATEGORIZED;
   const meta = [
     fmtDate(tx.date),
@@ -285,7 +427,8 @@ function TxRow({ tx, group, onPress }: { tx: FinanceTx; group?: string; onPress:
     tx.status === "PENDING" ? "pending" : null,
   ].filter(Boolean);
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#fff", borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, marginVertical: 3 }, pressed && fs.pressed]}>
+    <Pressable onPress={onPress} onLongPress={onLongPress} style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#fff", borderRadius: 10, paddingVertical: 10, paddingHorizontal: 12, marginVertical: 3 }, pressed && fs.pressed]}>
+      {picked !== undefined && <Ionicons name={picked ? "checkmark-circle" : "ellipse-outline"} size={22} color={picked ? ACCENT : "#bbb"} />}
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={fs.text} numberOfLines={1}>
           {tx.description || "(no description)"}

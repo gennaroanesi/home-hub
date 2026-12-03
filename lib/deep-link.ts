@@ -52,10 +52,11 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "finance": {
       if (!b) return "/finance";
       if (b === "transactions") {
-        if (q("schedule") && !q("tx")) return withQuery("/finance/scheduled", { schedule: q("schedule") });
         const period = q("period") ?? q("month");
         return withQuery("/finance/transactions", {
           tx: q("tx"),
+          // One schedule's payments, all dates (the phone shows it as a chip).
+          schedule: q("tx") ? undefined : q("schedule"),
           accountId: q("account")?.split(",")[0],
           categories: q("category"),
           uncategorized: q("uncategorized"),

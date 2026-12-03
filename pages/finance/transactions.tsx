@@ -34,7 +34,7 @@ import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { CategoryInput } from "@/components/finance/category-input";
 import { SpendGroupPicker } from "@/components/finance/spend-group-picker";
 import { callOp } from "@/lib/ops-client";
-import { NO_SPEND_GROUP, TX_SORT_LABELS, filterTransactions, sortTransactions, type TxSort } from "@/lib/finance/tx-filter";
+import { NO_SPEND_GROUP, TX_SORT_LABELS, filterTransactions, sortTransactions, txTotals, type TxSort } from "@/lib/finance/tx-filter";
 import { categoryParts, effectiveCategory, parseLineItems, suggestPattern, UNCATEGORIZED } from "@/lib/finance/categories";
 import { addDays, fmtCurrency, fmtDate, monthRange, normalizeAmountSign, shiftMonth, todayIso, type DateRange } from "@/lib/finance/dates";
 import { listTransactions, scheduleTransactions } from "@/lib/finance/data";
@@ -373,16 +373,7 @@ export default function TransactionsPage() {
     }));
   }, [txs, refs.rules, accLedger, accounts, cats, persons, group, direction, query, ledgerFilter, sort, scheduleFilter, exactCats, exceptCats]);
 
-  const totals = useMemo(() => {
-    let inflow = 0;
-    let outflow = 0;
-    for (const t of rows) {
-      if (t.status === "PENDING") continue;
-      if ((t.amount ?? 0) > 0) inflow += t.amount;
-      else outflow += t.amount ?? 0;
-    }
-    return { inflow, outflow };
-  }, [rows]);
+  const totals = useMemo(() => txTotals(rows), [rows]);
 
   const categoryOptions = useMemo(() => {
     const set = new Set(refs.categories);
@@ -510,7 +501,7 @@ export default function TransactionsPage() {
             Out <Money value={totals.outflow} />
           </span>
           <span className="text-default-500">
-            Net <Money value={totals.inflow + totals.outflow} sign />
+            Net <Money value={totals.net} sign />
           </span>
         </div>
         <div className="flex items-center gap-2">

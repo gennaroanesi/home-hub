@@ -2,7 +2,8 @@
 // Payments, or a /finance/scheduled?schedule= link): every transaction linked
 // to it (list_finance_transactions recurringId), how much and how often it
 // really came, and Unlink for a wrong match. Same summary as the web's
-// window (lib/finance/schedule-history.ts).
+// window (lib/finance/schedule-history.ts). "Open in Transactions" shows
+// them on the Transactions screen (?schedule=, all dates) to filter or edit.
 
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, View } from "react-native";
@@ -128,6 +129,16 @@ export function ScheduleHistorySheet({ schedule, onClose, onChanged }: { schedul
                   </View>
                 ))}
                 <Text style={fs.muted}>Tap a payment to open it; press and hold to unlink a wrong match.</Text>
+                <Pressable
+                  onPress={() => {
+                    if (!schedule) return;
+                    onClose();
+                    router.push({ pathname: "/finance/transactions", params: { schedule: schedule.id, title: "Payments" } });
+                  }}
+                  hitSlop={8}
+                >
+                  <Text style={{ color: ACCENT, fontWeight: "600" }}>Open in Transactions</Text>
+                </Pressable>
               </Card>
             )}
           </ScrollView>

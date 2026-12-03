@@ -20,7 +20,7 @@ import {
   type BudgetLine,
   type SeriesWrite,
 } from "../finance/budget";
-import { filterTransactions, sortTransactions, TX_SORTS } from "../finance/tx-filter";
+import { filterTransactions, sortTransactions, txTotals, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
 import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
@@ -565,6 +565,7 @@ const TxOut = z.object({
   ledger: z.string().describe("Whose budget it counts in: household or a person id (an itemized charge: its own, items may differ)"),
   ledgerName: z.string(),
   ledgerSet: z.boolean().describe("true when set on the transaction; false = the account's default"),
+  manual: z.boolean().describe("Entered by hand or imported (not from the SimpleFIN sync): the app may delete it"),
 });
 
 export const listFinanceTransactions = defineOp({
@@ -572,7 +573,7 @@ export const listFinanceTransactions = defineOp({
   domain: "finance",
   access: "read",
   description:
-    "Search the household account transactions, newest first. Default: the last 30 days, every account except 401k / IRA / brokerage ones (pass that accountId to see theirs). Filter by words in the description or notes, categories, contributors, accounts, budget (ledger), direction or spend group, or only uncategorized ones; sort by date, size or description. With recurringId: the payments linked to that scheduled transaction (list_finance_schedules), all dates unless from / to are given. Returns the matching count and their total. Answers 'what did we spend at Costco this month?', 'show the uncategorized transactions', 'when did the mortgage go out?', 'every payment of the car loan'. Use it to get a transactionId for update_finance_transaction.",
+    "Search the household account transactions, newest first. Default: the last 30 days, every account except 401k / IRA / brokerage ones (pass that accountId to see theirs). Filter by words in the description or notes, categories, contributors, accounts, budget (ledger), direction or spend group, or only uncategorized ones; sort by date, size or description. With recurringId: the payments linked to that scheduled transaction (list_finance_schedules), all dates unless from / to are given. Returns the matching count, their total and money in / out (posted only). Answers 'what did we spend at Costco this month?', 'show the uncategorized transactions', 'when did the mortgage go out?', 'every payment of the car loan'. Use it to get a transactionId for update_finance_transaction.",
   input: z.object({
     from: DATE.optional(),
     to: DATE.optional(),
@@ -597,7 +598,13 @@ export const listFinanceTransactions = defineOp({
       .describe("Default newest. largest / smallest go by size, money in or out; description is A–Z."),
     limit: z.number().int().min(1).max(500).optional().describe("Default 50."),
   }),
-  output: z.object({ count: z.number(), total: z.number(), transactions: z.array(TxOut) }),
+  output: z.object({
+    count: z.number(),
+    total: z.number(),
+    inflow: z.number().describe("Money in across every match, posted only"),
+    outflow: z.number().describe("Money out across every match (negative), posted only"),
+    transactions: z.array(TxOut),
+  }),
   async run(ctx, input) {
     const today = todayIso();
     // A schedule's history spans all dates unless a range is asked for.
@@ -638,9 +645,12 @@ export const listFinanceTransactions = defineOp({
       ),
       input.sort,
     );
+    const totals = txTotals(matched);
     return {
       count: matched.length,
       total: r2(matched.reduce((s, t) => s + (t.amount ?? 0), 0)),
+      inflow: totals.inflow,
+      outflow: totals.outflow,
       transactions: matched.slice(0, input.limit ?? 50).map((t) => ({
         id: t.id,
         date: t.date,
@@ -661,6 +671,7 @@ export const listFinanceTransactions = defineOp({
         ledger: ledgerOf(t, accLedger.get(t.accountId) ?? HOUSEHOLD),
         ledgerName: ledgerLabel(ledgerOf(t, accLedger.get(t.accountId) ?? HOUSEHOLD), folks),
         ledgerSet: !!t.ledger,
+        manual: !t.sfTransactionId,
       })),
     };
   },

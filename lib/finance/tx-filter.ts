@@ -1,6 +1,7 @@
 // Which transactions a list shows, and in what order: one set of rules for
 // the web Transactions page (filters the loaded period in the browser) and
-// list_finance_transactions (the phone, Janet, hh). Pure.
+// list_finance_transactions (the phone, Janet, hh), and the In / Out / Net
+// a filtered list shows (txTotals). Pure.
 
 import { CATEGORY_RULES, categoryOwnedBy, categoryParts, effectiveCategory, parseLineItems, UNCATEGORIZED, type CategoryRule } from "./categories";
 import { HOUSEHOLD, ledgerParts } from "./ledger";
@@ -88,4 +89,18 @@ const ORDER: Record<TxSort, (a: Row, b: Row) => number> = {
 /** A sorted copy. */
 export function sortTransactions<T extends Row>(txs: T[], sort: TxSort = "newest"): T[] {
   return [...txs].sort(ORDER[sort]);
+}
+
+/** A list's In / Out / Net: posted rows only (pending ones may still change), out as a negative sum. */
+export function txTotals(txs: Array<{ amount?: number | null; status?: string | null }>): { inflow: number; outflow: number; net: number } {
+  let inflow = 0;
+  let outflow = 0;
+  for (const t of txs) {
+    if (t.status === "PENDING") continue;
+    const a = t.amount ?? 0;
+    if (a > 0) inflow += a;
+    else outflow += a;
+  }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { inflow: r2(inflow), outflow: r2(outflow), net: r2(inflow + outflow) };
 }

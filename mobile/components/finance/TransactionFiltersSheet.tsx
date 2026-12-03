@@ -1,6 +1,7 @@
 // The Transactions screen's filters and sort, in one sheet: custom dates,
-// sort, direction, needs-a-category, whose budget, and any number of
-// accounts, categories and contributors (list_finance_transactions).
+// sort, direction, needs-a-category, whose budget, spend group (or none),
+// and any number of accounts, categories and contributors
+// (list_finance_transactions, rules in lib/finance/tx-filter.ts).
 // Edits a draft; Done applies it, Reset clears it.
 
 import { useEffect, useState } from "react";
@@ -10,7 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { CategorySheet, DateField, ff } from "./form";
 import { ACCENT, Chip, WARN, fs } from "./ui";
 
-import { TX_SORTS, TX_SORT_LABELS, type TxSort } from "../../../lib/finance/tx-filter";
+import { NO_SPEND_GROUP, TX_SORTS, TX_SORT_LABELS, type TxSort } from "../../../lib/finance/tx-filter";
 import { useChipSearch } from "../ChipSearch";
 
 export type { TxSort };
@@ -26,15 +27,17 @@ export type TxFilters = {
   accountIds: string[];
   categories: string[];
   personIds: string[];
+  /** "" = any; a spend group id, or NO_SPEND_GROUP for rows outside every group. */
+  spendGroupId: string;
 };
 
-export const NO_FILTERS: TxFilters = { custom: null, sort: "newest", direction: "", uncategorized: false, ledger: "", accountIds: [], categories: [], personIds: [] };
+export const NO_FILTERS: TxFilters = { custom: null, sort: "newest", direction: "", uncategorized: false, ledger: "", accountIds: [], categories: [], personIds: [], spendGroupId: "" };
 
 export const SORT_LABELS = TX_SORT_LABELS;
 
 /** How many filters differ from none (sort and dates not counted). */
 export function activeFilterCount(f: TxFilters): number {
-  return f.accountIds.length + f.categories.length + f.personIds.length + (f.direction ? 1 : 0) + (f.uncategorized ? 1 : 0) + (f.ledger ? 1 : 0);
+  return f.accountIds.length + f.categories.length + f.personIds.length + (f.direction ? 1 : 0) + (f.uncategorized ? 1 : 0) + (f.ledger ? 1 : 0) + (f.spendGroupId ? 1 : 0);
 }
 
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -45,6 +48,7 @@ export function TransactionFiltersSheet({
   accounts,
   people,
   ledgers,
+  groups,
   defaultRange,
   onApply,
   onClose,
@@ -56,6 +60,8 @@ export function TransactionFiltersSheet({
   people: Array<{ id: string; name: string }>;
   /** Budgets to pick from: household and each person with one. */
   ledgers: Array<{ key: string; name: string }>;
+  /** Spend groups to pick from (newest first). */
+  groups: Array<{ id: string; name: string }>;
   /** Where custom dates start when first switched on. */
   defaultRange: { from: string; to: string };
   onApply: (f: TxFilters) => void;
@@ -64,6 +70,7 @@ export function TransactionFiltersSheet({
   const [d, setD] = useState<TxFilters>(value);
   const [picking, setPicking] = useState(false);
   const accountSearch = useChipSearch(accounts, (a) => a.name, (a) => d.accountIds.includes(a.id));
+  const groupSearch = useChipSearch(groups, (g) => g.name, (g) => d.spendGroupId === g.id);
   useEffect(() => {
     if (visible) setD(value);
   }, [visible, value]);
@@ -114,6 +121,17 @@ export function TransactionFiltersSheet({
               <Chip label="Any budget" on={!d.ledger} onPress={() => set({ ledger: "" })} />
               {ledgers.map((l) => (
                 <Chip key={l.key} label={l.name} on={d.ledger === l.key} onPress={() => set({ ledger: d.ledger === l.key ? "" : l.key })} />
+              ))}
+            </Section>
+          )}
+
+          {groups.length > 0 && (
+            <Section label="Spend group">
+              {groupSearch.box}
+              <Chip label="Any" on={!d.spendGroupId} onPress={() => set({ spendGroupId: "" })} />
+              <Chip label="No group" on={d.spendGroupId === NO_SPEND_GROUP} onPress={() => set({ spendGroupId: d.spendGroupId === NO_SPEND_GROUP ? "" : NO_SPEND_GROUP })} />
+              {groupSearch.shown.map((g) => (
+                <Chip key={g.id} label={g.name} on={d.spendGroupId === g.id} onPress={() => set({ spendGroupId: d.spendGroupId === g.id ? "" : g.id })} />
               ))}
             </Section>
           )}
