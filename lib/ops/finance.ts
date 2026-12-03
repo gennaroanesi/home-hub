@@ -361,6 +361,11 @@ const PlanLineOut = z.object({
   budgeted: z.number(),
   spent: z.number().describe("Contributions: what came in; savings: what landed in the account"),
   notes: z.string().nullable().describe("The line's notes (markdown)"),
+  kind: z.enum(["INCOME", "SAVINGS", "EXPENSE"]),
+  ledger: z.string().describe("household or a person id"),
+  categories: z.array(z.string()).describe("Income lines: the income categories it counts only (empty = the rest)"),
+  effectiveFrom: z.string().nullable().describe("The shown version's first day"),
+  effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
 });
 
 export const getFinanceBudget = defineOp({
@@ -414,6 +419,8 @@ export const getFinanceBudget = defineOp({
         pace: z.number().nullable().describe("Spent ÷ what the budget expects by today; 1 = on pace"),
         share: z.number().nullable().describe("This line's budget as a fraction of all spending lines"),
         notes: z.string().nullable().describe("The line's notes (markdown)"),
+        effectiveFrom: z.string().nullable().describe("The shown version's first day"),
+        effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
       }),
     ),
     spans: z
@@ -459,6 +466,11 @@ export const getFinanceBudget = defineOp({
       budgeted: r2(v.budgeted),
       spent: r2(v.spent),
       notes: v.line.notes?.trim() || null,
+      kind: budgetKind(v.line),
+      ledger: v.line.ledger?.trim() || HOUSEHOLD,
+      categories: bucketCategories(v.line),
+      effectiveFrom: v.line.effectiveFrom ?? null,
+      effectiveTo: v.line.effectiveTo ?? null,
     });
     const elapsed = view.expenseViews[0]?.elapsed ?? view.incomeViews[0]?.elapsed ?? view.savingsViews[0]?.elapsed ?? 0;
     return {
@@ -500,6 +512,8 @@ export const getFinanceBudget = defineOp({
         pace: v.pace == null ? null : Math.round(v.pace * 100) / 100,
         share: view.allocated > 0 ? Math.round((v.budgeted / view.allocated) * 1000) / 1000 : null,
         notes: v.line.notes?.trim() || null,
+        effectiveFrom: v.line.effectiveFrom ?? null,
+        effectiveTo: v.line.effectiveTo ?? null,
       })),
       spans: view.spanViews.map((v) => ({
         seriesId: v.line.seriesId,

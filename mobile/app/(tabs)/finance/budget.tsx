@@ -4,9 +4,10 @@
 // line's spent / remaining / pace, what isn't budgeted, and problems in the
 // budget's history. The cadence chips pick which lines show (monthly,
 // quarterly, yearly, one-time), defaulting per period like the web. Tap a
-// line to see its transactions; the pencil changes its name or amount from
-// this month on, or ends it (BudgetLineModal). New lines and version
-// history stay on the web.
+// line to see its transactions; the pencil edits it like the web's line
+// editor (kind, categories / account / contributor, amount, period, correct
+// the version or change it from a date) or ends it (BudgetLineModal).
+// Version history stays on the web.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
