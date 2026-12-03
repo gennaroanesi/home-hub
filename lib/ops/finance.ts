@@ -40,6 +40,7 @@ import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 import { saveScheduleLinks } from "../finance/schedule-links";
 import { cashForecast } from "../finance/cash-forecast";
+import { explainPositionChanges, positionChanges } from "../finance/holding-history";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1797,6 +1798,90 @@ export const listFinanceHoldings = defineOp({
   },
 });
 
+// ── list_finance_position_changes ─────────────────────────────────────────────
+
+export const listFinancePositionChanges = defineOp({
+  name: "list_finance_position_changes",
+  domain: "finance",
+  access: "read",
+  description:
+    "Changes in shares held in an investment account, found by comparing its daily position history, each with a guess from the account's cash rows: BUY / SELL (cash that matches shares × that day's price), SHARES_IN / SHARES_OUT (shares arrived or left with no cash: an RSU vest, or shares moved between accounts; for the person to say which). Answers 'did my RSUs vest?', 'what happened to my META shares?'.",
+  input: z.object({
+    accountId: z.string().optional(),
+    accountName: z.string().optional(),
+    from: z.string().optional().describe("YYYY-MM-DD; default 90 days ago"),
+    to: z.string().optional().describe("YYYY-MM-DD; default today"),
+    onlyUnexplained: z.boolean().optional().describe("Only SHARES_IN / SHARES_OUT"),
+  }),
+  output: z.object({
+    days: z.number().describe("Days of position history in the range, across the accounts"),
+    firstDay: z.string().nullable(),
+    lastDay: z.string().nullable(),
+    changes: z.array(
+      z.object({
+        account: z.string(),
+        accountId: z.string(),
+        ticker: z.string().nullable(),
+        holdingKey: z.string(),
+        fromDate: z.string(),
+        toDate: z.string(),
+        before: z.number(),
+        after: z.number(),
+        delta: z.number(),
+        price: z.number().nullable(),
+        value: z.number().nullable(),
+        guess: z.enum(["BUY", "SELL", "SHARES_IN", "SHARES_OUT"]),
+        cash: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number(), description: z.string().nullable() })),
+        noCashRows: z.array(z.object({ id: z.string(), date: z.string(), description: z.string().nullable() })),
+      }),
+    ),
+  }),
+  async run(ctx, input) {
+    const accounts = await listAccounts(ctx.client);
+    const want = input.accountName?.trim().toLowerCase();
+    const invested = accounts.filter((a) => a.active !== false && isInvested(a.type) && (!input.accountId || a.id === input.accountId) && (!want || a.name.toLowerCase() === want));
+    if ((input.accountId || want) && !invested.length) {
+      throw new OpError(`No investment account ${input.accountId ?? input.accountName}. Investment accounts: ${accounts.filter((a) => isInvested(a.type)).map((a) => a.name).join(", ") || "none"}`);
+    }
+    const to = input.to ?? todayIso();
+    const from = input.from ?? addDays(to, -90);
+    const out = [];
+    const days = new Set<string>();
+    for (const a of invested) {
+      const snaps = (await listAllPages<any>({ list: (opts: any) => ctx.client.models.homeFinanceHoldingSnapshot.list({ ...opts, accountId: a.id }) })).filter(
+        (s) => s.date >= addDays(from, -7) && s.date <= to,
+      );
+      if (!snaps.length) continue;
+      for (const s of snaps) if (s.date >= from) days.add(`${a.id}|${s.date}`);
+      const [txs, holdings] = await Promise.all([listAccountTransactions(ctx.client, a.id, { fromIso: addDays(from, -7), toIso: addDays(to, 5) }), listHoldings(ctx.client, a.id)]);
+      const descriptions = new Map<string, string | null>([...snaps, ...holdings].map((h) => [`${a.id}|${h.holdingKey}`, h.description ?? null]));
+      const explained = explainPositionChanges(positionChanges(snaps), txs.map((t) => ({ id: t.id, date: t.date, amount: t.amount ?? 0, description: t.description ?? null, category: t.category ?? null, status: t.status ?? null })), descriptions);
+      for (const c of explained) {
+        if (c.toDate < from) continue;
+        if (input.onlyUnexplained && (c.guess === "BUY" || c.guess === "SELL")) continue;
+        out.push({
+          account: a.name,
+          accountId: a.id,
+          ticker: c.ticker,
+          holdingKey: c.holdingKey,
+          fromDate: c.fromDate,
+          toDate: c.toDate,
+          before: c.before,
+          after: c.after,
+          delta: c.delta,
+          price: c.price,
+          value: c.value,
+          guess: c.guess,
+          cash: c.cash.map((r) => ({ id: r.id, date: r.date, amount: r2(r.amount), description: r.description ?? null })),
+          noCashRows: c.noCashRows.map((r) => ({ id: r.id, date: r.date, description: r.description ?? null })),
+        });
+      }
+    }
+    const dates = [...days].map((k) => k.split("|")[1]).sort();
+    return { days: dates.length, firstDay: dates[0] ?? null, lastDay: dates.at(-1) ?? null, changes: out.sort((x, y) => x.toDate.localeCompare(y.toDate) || x.account.localeCompare(y.account)) };
+  },
+});
+
 export const importFinanceTransactions = defineOp({
   name: "import_finance_transactions",
   domain: "finance",
@@ -1957,6 +2042,7 @@ export const financeOps = [
   getFinanceBudget,
   listFinanceGoals,
   listFinanceHoldings,
+  listFinancePositionChanges,
   listFinanceTransactions,
   updateFinanceTransaction,
   saveFinanceBudget,

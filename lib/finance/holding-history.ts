@@ -109,3 +109,80 @@ export function positionChanges(rows: Array<Pick<HoldingSnapshotRow, "accountId"
   }
   return out.sort((a, b) => a.toDate.localeCompare(b.toDate) || a.holdingKey.localeCompare(b.holdingKey));
 }
+
+// ── What a change was ─────────────────────────────────────────────────────────
+
+/** A cash row in the same account (homeFinanceTransaction). */
+export type CashRow = { id: string; date: string; amount: number; description?: string | null; category?: string | null; status?: string | null };
+
+/**
+ * BUY / SELL: cash in the account explains it (money out ≈ shares × price,
+ * or money in). SHARES_IN / SHARES_OUT: shares arrived or left with no cash
+ * to match (an RSU vest, shares moved between accounts), for the person to
+ * say what it was.
+ */
+export type PositionGuess = "BUY" | "SELL" | "SHARES_IN" | "SHARES_OUT";
+
+export type ExplainedChange = PositionChange & {
+  guess: PositionGuess;
+  /** |shares| × price that day, when the price is known. */
+  value: number | null;
+  /** The cash rows that explain a BUY / SELL. */
+  cash: CashRow[];
+  /** $0 rows naming the security in the window (how Schwab shows shares deposited). */
+  noCashRows: CashRow[];
+};
+
+/** How far off the day's price the cash may be (trades fill at another price than the close). */
+const PRICE_TOLERANCE = 0.15;
+/** Cash posts up to a few days after the position moves (settlement); days before the change count too. */
+const DAYS_AFTER = 4;
+
+const MOVE = /\b(transfer|overdraft to|journal|ach|wire)\b/i;
+
+function addDaysIso(iso: string, n: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Words that name the security in a row ("META" for "META PLATFORMS INC CLASS A"). */
+function names(row: CashRow, change: Pick<PositionChange, "ticker" | "holdingKey">, description?: string | null): boolean {
+  const text = (row.description ?? "").toUpperCase();
+  if (change.ticker && new RegExp(`\\b${change.ticker.replace(/[^A-Z0-9]/g, "")}\\b`).test(text)) return true;
+  const first = (description ?? change.holdingKey.replace(/^FUND:/, "")).toUpperCase().split(/\s+/).find((w) => w.length >= 4);
+  return !!first && text.includes(first);
+}
+
+/**
+ * Explain each change from the account's cash rows: for a rise, money out
+ * naming the security (or, failing that, any money out) that adds up to
+ * about the shares' value; for a fall, money in the same way. Rows used for
+ * one change aren't used again. Transfers never explain a trade.
+ */
+export function explainPositionChanges(changes: PositionChange[], rows: CashRow[], descriptions: Map<string, string | null> = new Map()): ExplainedChange[] {
+  const used = new Set<string>();
+  const posted = rows.filter((r) => r.status !== "PENDING");
+  return changes.map((ch) => {
+    const value = ch.price != null ? Math.round(Math.abs(ch.delta) * ch.price * 100) / 100 : null;
+    const inWindow = posted.filter((r) => r.date > ch.fromDate && r.date <= addDaysIso(ch.toDate, DAYS_AFTER));
+    const desc = descriptions.get(`${ch.accountId}|${ch.holdingKey}`) ?? null;
+    const noCashRows = inWindow.filter((r) => Math.abs(r.amount) < 0.005 && names(r, ch, desc));
+    const rising = ch.delta > 0;
+    const side = inWindow.filter((r) => !used.has(r.id) && (rising ? r.amount < 0 : r.amount > 0) && !MOVE.test(r.description ?? "") && !/^Transfers?\b/i.test(r.category ?? ""));
+    let cash: CashRow[] = [];
+    if (value != null && value > 0) {
+      const fits = (sum: number) => Math.abs(Math.abs(sum) - value) <= value * PRICE_TOLERANCE;
+      const named = side.filter((r) => names(r, ch, desc));
+      const namedSum = named.reduce((s, r) => s + r.amount, 0);
+      if (named.length && fits(namedSum)) cash = named;
+      else {
+        const one = [...named, ...side.filter((r) => !named.includes(r))].filter((r) => fits(r.amount)).sort((a, b) => Math.abs(Math.abs(a.amount) - value) - Math.abs(Math.abs(b.amount) - value))[0];
+        if (one) cash = [one];
+      }
+    }
+    for (const r of cash) used.add(r.id);
+    const guess: PositionGuess = cash.length ? (rising ? "BUY" : "SELL") : rising ? "SHARES_IN" : "SHARES_OUT";
+    return { ...ch, guess, value, cash, noCashRows };
+  });
+}
