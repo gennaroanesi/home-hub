@@ -2,7 +2,8 @@
 // homeFinanceAccount with simplefinAccountId set, classifies new rows
 // (rules, then a Haiku fallback), reconciles pending → posted in place,
 // links posted rows to their scheduled transaction, upserts today's
-// balance snapshot for every active account, and writes a
+// balance snapshot for every active account (and each invested account's
+// positions, homeFinanceHoldingSnapshot), and writes a
 // homeFinanceSyncLog row. Invested accounts (401k, IRA, brokerage) also
 // get their positions (homeFinanceHolding); their transactions are stored
 // and rule-classified, but skip the Haiku fallback and schedule matching
@@ -56,6 +57,7 @@ import { saveScheduleLinks } from "../../../lib/finance/schedule-links.js";
 import { planLoanCapture } from "../../../lib/finance/loan-capture.js";
 import { refreshAssetValues } from "../../../lib/finance/asset-values.js";
 import { addDays, round2, todayIso } from "../../../lib/finance/dates.js";
+import { holdingSnapshotRows } from "../../../lib/finance/holding-history.js";
 import type { RecurringLike } from "../../../lib/finance/types.js";
 import { classifyTransactionsLLM } from "./classify-llm";
 import { findRefundPurchase, mayBeRefund, refundFields, refundLookbackFrom, refundNote } from "../../../lib/finance/refunds.js";
@@ -664,6 +666,24 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
       const { errors: e } = await c.models.homeFinanceHolding.delete({ accountId, holdingKey });
       if (e?.length) errors.push(`holding ${holdingKey} delete: ${e[0].message}`);
       else holdingsChanged++;
+    }
+  }
+
+  // Today's positions for every invested account this run synced: read back
+  // what's stored now (manual positions included), plus a 0 row for each
+  // one that sold out. Upserted on (accountId, date, holdingKey).
+  const capturedAt = new Date().toISOString();
+  for (const [accountId, d] of holdingDiffs) {
+    try {
+      const rows = holdingSnapshotRows({ accountId, date: today, holdings: await holdingsForAccount(c, accountId), soldOut: d.deletes, capturedAt });
+      for (const row of rows) {
+        const key = { accountId, date: today, holdingKey: row.holdingKey };
+        const { data: existing } = await c.models.homeFinanceHoldingSnapshot.get(key);
+        const { errors: e } = existing ? await c.models.homeFinanceHoldingSnapshot.update(row) : await c.models.homeFinanceHoldingSnapshot.create(row);
+        if (e?.length) errors.push(`position history ${row.holdingKey}: ${e[0].message}`);
+      }
+    } catch (e) {
+      errors.push(`position history ${accountId}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 

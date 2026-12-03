@@ -1440,6 +1440,28 @@ const schema = a
       .identifier(["accountId", "holdingKey"])
       .authorization((allow) => [allow.group("home-users")]),
 
+    // Each position as it stood on a day: upserted by every finance-sync run
+    // for the invested accounts it synced (the last run of the day wins), so
+    // a change in shares between two days can be found (a vest, a buy, a
+    // sale). A position that sold out gets a quantity 0 row that day. Copied
+    // from gennaroanesi.com's financeHoldingSnapshot for the days before
+    // (scripts/import-gennaroanesi-snapshots.ts). Derived, never edited.
+    homeFinanceHoldingSnapshot: a
+      .model({
+        accountId: a.id().required(),
+        date: a.date().required(), // America/Chicago local date
+        holdingKey: a.string().required(),
+        ticker: a.string(),
+        description: a.string(),
+        quantity: a.float().required(),
+        price: a.float(), // marketValue / quantity that day
+        marketValue: a.float(),
+        costBasisTotal: a.float(),
+        capturedAt: a.datetime().required(),
+      })
+      .identifier(["accountId", "date", "holdingKey"])
+      .authorization((allow) => [allow.group("home-users")]),
+
     // ── Paychecks ───────────────────────────────────────────────────────
     // One row per paystub per household member, moved here from
     // gennaroanesi.com (its financePaycheck, with person ME/SPOUSE → personId).
