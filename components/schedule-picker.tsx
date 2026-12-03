@@ -8,8 +8,11 @@ import { Button } from "@heroui/button";
 import { FaPlus, FaTrash } from "react-icons/fa";
 
 import {
+  buildScheduleRrule,
   parseRRULE,
+  scheduleModeOf,
   formatScheduleLabel as sharedFormatScheduleLabel,
+  type ScheduleMode,
 } from "@/lib/reminder-schedule";
 
 // Re-export so existing import sites (pages/reminders.tsx) that grab
@@ -20,17 +23,10 @@ export const formatScheduleLabel = sharedFormatScheduleLabel;
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-/**
- * Schedule modes supported by the picker. These cover the common cases —
- * anything exotic falls to "custom" with a raw RRULE text box.
- */
-export type ScheduleMode =
-  | "once"
-  | "daily"
-  | "multiple" // multiple times per day (e.g. supplements 9am + 9pm)
-  | "weekly"
-  | "monthly"
-  | "custom";
+// Schedule modes (once / daily / multiple / weekly / monthly / custom) and
+// the RRULE each one builds live in lib/reminder-schedule.ts, shared with
+// the phone's ReminderFormModal.
+export type { ScheduleMode };
 
 /**
  * Stored form of the schedule — exactly one of { firesAt, rrule } is set
@@ -59,27 +55,11 @@ const DAYS_OF_WEEK: { key: string; label: string }[] = [
 ];
 
 // ── Mode detection + local time helpers ────────────────────────────────────
-// parseRRULE lives in lib/reminder-schedule and handles the wire parse.
-// detectMode is UI-specific (deciding which picker to show) so it stays
-// here. Same for the HH:MM <-> hour/minute conversions — used only by
-// the picker's time inputs.
+// parseRRULE, the mode a stored rule shows in (scheduleModeOf) and the rule
+// each mode builds (buildScheduleRrule) live in lib/reminder-schedule.
 
 function detectMode(value: ScheduleValue): ScheduleMode {
-  if (value.firesAt) return "once";
-  if (!value.rrule) return "once"; // empty state defaults to once
-  const p = parseRRULE(value.rrule);
-  if (p.freq === "DAILY") {
-    const times = p.byhour?.length ?? 0;
-    return times > 1 ? "multiple" : "daily";
-  }
-  if (p.freq === "WEEKLY") return "weekly";
-  if (p.freq === "MONTHLY") return "monthly";
-  return "custom";
-}
-
-function timeStringToHourMinute(t: string): { hour: number; minute: number } {
-  const [h, m] = t.split(":").map((x) => parseInt(x, 10));
-  return { hour: h || 0, minute: m || 0 };
+  return scheduleModeOf(value);
 }
 
 function hourMinuteToTimeString(hour: number, minute: number): string {
@@ -185,45 +165,14 @@ export function SchedulePicker({ value, onChange }: SchedulePickerProps) {
         if (!onceDatetime) return { firesAt: null, rrule: null };
         return { firesAt: new Date(onceDatetime).toISOString(), rrule: null };
       }
-      case "daily": {
-        const { hour, minute } = timeStringToHourMinute(dailyTime);
-        return {
-          firesAt: null,
-          rrule: `RRULE:FREQ=DAILY;BYHOUR=${hour};BYMINUTE=${minute}`,
-        };
-      }
-      case "multiple": {
-        const times = multipleTimes.filter((t) => t);
-        if (times.length === 0) return { firesAt: null, rrule: null };
-        // Group by minute so we can emit one rule when all times share the
-        // same minute (the common case — 9:00am + 9:00pm). If minutes
-        // differ, fall back to Daily-with-multi-BYHOUR using minute 0.
-        const byhour = times.map((t) => timeStringToHourMinute(t).hour);
-        const minutes = Array.from(
-          new Set(times.map((t) => timeStringToHourMinute(t).minute))
-        );
-        const minute = minutes.length === 1 ? minutes[0] : 0;
-        return {
-          firesAt: null,
-          rrule: `RRULE:FREQ=DAILY;BYHOUR=${byhour.join(",")};BYMINUTE=${minute}`,
-        };
-      }
-      case "weekly": {
-        const days = Array.from(weeklyDays);
-        if (days.length === 0) return { firesAt: null, rrule: null };
-        const { hour, minute } = timeStringToHourMinute(weeklyTime);
-        return {
-          firesAt: null,
-          rrule: `RRULE:FREQ=WEEKLY;BYDAY=${days.join(",")};BYHOUR=${hour};BYMINUTE=${minute}`,
-        };
-      }
-      case "monthly": {
-        const { hour, minute } = timeStringToHourMinute(monthTime);
-        return {
-          firesAt: null,
-          rrule: `RRULE:FREQ=MONTHLY;BYMONTHDAY=${monthDay};BYHOUR=${hour};BYMINUTE=${minute}`,
-        };
-      }
+      case "daily":
+        return { firesAt: null, rrule: buildScheduleRrule("daily", { times: [dailyTime], days: [], monthDay: 1 }) };
+      case "multiple":
+        return { firesAt: null, rrule: buildScheduleRrule("multiple", { times: multipleTimes, days: [], monthDay: 1 }) };
+      case "weekly":
+        return { firesAt: null, rrule: buildScheduleRrule("weekly", { times: [weeklyTime], days: Array.from(weeklyDays), monthDay: 1 }) };
+      case "monthly":
+        return { firesAt: null, rrule: buildScheduleRrule("monthly", { times: [monthTime], days: [], monthDay }) };
       case "custom":
         return { firesAt: null, rrule: customRrule.trim() || null };
     }

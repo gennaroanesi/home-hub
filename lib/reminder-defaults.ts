@@ -11,8 +11,25 @@
 // These are first-pass defaults chosen with the user; they're meant
 // to be good enough that a typical reminder can be saved in one
 // click, and the user can still edit anything before saving.
+//
+// No imports, so the phone (mobile/components/RemindersSection.tsx,
+// ReminderFormModal.tsx) uses the same factories and types as the web's
+// components/reminder-modal.tsx.
 
-import type { ReminderModalInitialValues } from "@/components/reminder-modal";
+export type ReminderParentType = "TASK" | "EVENT" | "TRIP";
+
+/** What a new reminder's form starts with (web ReminderModal, phone ReminderFormModal). */
+export interface ReminderModalInitialValues {
+  name?: string;
+  message?: string;
+  kind?: string;
+  targetKind?: "PERSON" | "GROUP";
+  personId?: string;
+  /** One-time: ISO datetime (or local "YYYY-MM-DDTHH:mm"). */
+  firesAt?: string | null;
+  parentType?: ReminderParentType | null;
+  parentId?: string | null;
+}
 
 /**
  * Pick a target (group or a single person) from an array of assignee

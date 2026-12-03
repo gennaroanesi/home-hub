@@ -329,3 +329,73 @@ export function formatScheduleLabel(schedule: {
   }
   return schedule.rrule.replace(/^RRULE:/i, "");
 }
+
+// ── Picker modes ────────────────────────────────────────────────────────────
+// The schedule pickers (web components/schedule-picker.tsx, phone
+// mobile/components/ReminderFormModal.tsx) offer a few shapes of rule; these
+// read a stored rule into one and write it back, so both build the same
+// RRULE strings. A rule the shapes can't reproduce exactly is "custom" and
+// is kept as typed.
+
+export type ScheduleMode = "once" | "daily" | "multiple" | "weekly" | "monthly" | "custom";
+
+/** The picker's fields: times of day ("HH:MM"), weekdays (MO…SU), day of month. */
+export interface ScheduleParts {
+  times: string[];
+  days: string[];
+  monthDay: number;
+}
+
+const hhmm = (h: number, m: number) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+const hourMinute = (t: string) => {
+  const [h, m] = t.split(":").map((x) => parseInt(x, 10));
+  return { hour: h || 0, minute: m || 0 };
+};
+const canonRule = (r: string) => r.replace(/^RRULE:/i, "").trim().toUpperCase();
+
+/** The fields a stored rule fills in (defaults where it says nothing: 08:00, Monday, the 1st). */
+export function schedulePartsOf(rrule: string | null | undefined): ScheduleParts {
+  const p = rrule ? parseRRULE(rrule) : {};
+  const minute = p.byminute?.[0] ?? 0;
+  const hours = p.byhour?.length ? p.byhour : [8];
+  return {
+    times: hours.map((h) => hhmm(h, minute)),
+    days: p.byday?.length ? p.byday : ["MO"],
+    monthDay: p.bymonthday?.[0] ?? 1,
+  };
+}
+
+/** The RRULE a picker mode + its fields make; null when something's missing (or for "once" / "custom"). */
+export function buildScheduleRrule(mode: ScheduleMode, parts: ScheduleParts): string | null {
+  const times = parts.times.filter(Boolean);
+  const first = hourMinute(times[0] ?? "08:00");
+  switch (mode) {
+    case "daily":
+      return `RRULE:FREQ=DAILY;BYHOUR=${first.hour};BYMINUTE=${first.minute}`;
+    case "multiple": {
+      if (!times.length) return null;
+      // One BYMINUTE for all the hours: shared when they agree, else :00.
+      const minutes = Array.from(new Set(times.map((t) => hourMinute(t).minute)));
+      const minute = minutes.length === 1 ? minutes[0] : 0;
+      return `RRULE:FREQ=DAILY;BYHOUR=${times.map((t) => hourMinute(t).hour).join(",")};BYMINUTE=${minute}`;
+    }
+    case "weekly":
+      if (!parts.days.length) return null;
+      return `RRULE:FREQ=WEEKLY;BYDAY=${parts.days.join(",")};BYHOUR=${first.hour};BYMINUTE=${first.minute}`;
+    case "monthly":
+      return `RRULE:FREQ=MONTHLY;BYMONTHDAY=${parts.monthDay};BYHOUR=${first.hour};BYMINUTE=${first.minute}`;
+    default:
+      return null;
+  }
+}
+
+/** Which picker mode shows a stored schedule: "custom" unless a mode rebuilds the rule exactly. */
+export function scheduleModeOf(value: { firesAt?: string | null; rrule?: string | null }): ScheduleMode {
+  if (value.firesAt || !value.rrule?.trim()) return "once";
+  const p = parseRRULE(value.rrule);
+  const mode: ScheduleMode =
+    p.freq === "DAILY" ? ((p.byhour?.length ?? 0) > 1 ? "multiple" : "daily") : p.freq === "WEEKLY" ? "weekly" : p.freq === "MONTHLY" ? "monthly" : "custom";
+  if (mode === "custom") return mode;
+  const rebuilt = buildScheduleRrule(mode, schedulePartsOf(value.rrule));
+  return rebuilt && canonRule(rebuilt) === canonRule(value.rrule) ? mode : "custom";
+}

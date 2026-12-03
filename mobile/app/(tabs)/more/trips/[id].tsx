@@ -49,6 +49,9 @@ import { NotesText } from "../../../../components/NotesField";
 import { TripChecklists } from "../../../../components/checklists/TripChecklists";
 import { TripPhotos } from "../../../../components/TripPhotos";
 import { AttachmentSection } from "../../../../components/AttachmentSection";
+import { RemindersSection } from "../../../../components/RemindersSection";
+import { LinkedNotesSection } from "../../../../components/LinkedNotesSection";
+import { buildReminderDefaultsForTrip } from "../../../../../lib/reminder-defaults";
 
 interface TripData {
   trip: Trip;
@@ -230,7 +233,16 @@ export default function TripDetail() {
 
           <TripChecklists entityType="TRIP" entityId={data.trip.id} entityName={data.trip.name} />
 
-          {/* TRIP_EXTRAS: reminders + notes */}
+          <RemindersSection
+            parentType="TRIP"
+            parentId={data.trip.id}
+            defaults={buildReminderDefaultsForTrip({
+              name: data.trip.name,
+              startDate: data.trip.startDate,
+              participantIds: (data.trip.participantIds ?? []).filter((x): x is string => !!x),
+            })}
+          />
+          <LinkedNotesSection parentType="TRIP" parentId={data.trip.id} />
 
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionLabel}>Files</Text>

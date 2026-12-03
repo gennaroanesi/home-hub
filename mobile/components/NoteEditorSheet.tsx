@@ -1,6 +1,8 @@
 // The phone's note editor: title, whose (household or people), markdown
 // body. Saves through save_note (lib/ops/notes.ts), like the web's
 // NoteEditor, so the duplicate-title check and owner rules are the same.
+// A new note with parentType + parentId is attached to that record (a task,
+// event, trip…: LinkedNotesSection).
 
 import { useState } from "react";
 import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
@@ -9,7 +11,19 @@ import { callOp } from "../lib/ops";
 import { Chip, fs } from "./finance/ui";
 import { Field, FormSheet, Input } from "./finance/form";
 
-export type EditableNote = { id?: string; title?: string | null; content?: string; ownerPersonIds?: string[]; format?: string | null };
+const NOTE_PARENT_TYPES = ["TASK", "EVENT", "TRIP", "VISIT", "PROVIDER"] as const;
+export type NoteParentType = (typeof NOTE_PARENT_TYPES)[number];
+const isParentType = (t: string | null | undefined): t is NoteParentType => (NOTE_PARENT_TYPES as readonly string[]).includes(t ?? "");
+export type EditableNote = {
+  id?: string;
+  title?: string | null;
+  content?: string;
+  ownerPersonIds?: string[];
+  format?: string | null;
+  /** New notes only: the record it's attached to (a note's parent can't change). */
+  parentType?: NoteParentType | string | null;
+  parentId?: string | null;
+};
 
 export function NoteEditorSheet({
   note,
@@ -33,7 +47,12 @@ export function NoteEditorSheet({
     setBusy(true);
     const r = note.id
       ? await callOp("save_note", { noteId: note.id, title: title.trim() || null, ...(isPage ? {} : { content }), ownerPersonIds: owners })
-      : await callOp("save_note", { title: title.trim() || null, content, ownerPersonIds: owners });
+      : await callOp("save_note", {
+          title: title.trim() || null,
+          content,
+          ownerPersonIds: owners,
+          ...(isParentType(note.parentType) && note.parentId ? { parentType: note.parentType, parentId: note.parentId } : {}),
+        });
     setBusy(false);
     if ("error" in r) return Alert.alert("Couldn't save", r.error);
     onSaved(r.result.note.id);

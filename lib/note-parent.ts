@@ -2,6 +2,10 @@
 // lib/reminder-parent.ts — when a task / event / trip is deleted from
 // the UI, its linked notes are removed too. Accepts `any` for the
 // client to stay compatible with both userPool and IAM auth modes.
+// Shared with the phone (task / event delete). The parentId filter is a
+// scan, so it pages through the whole table (listAllPages).
+
+import { listAllPages } from "./list-all";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DataClient = any;
@@ -20,10 +24,10 @@ export async function cascadeDeleteNotesFor(
   client: DataClient,
   parentId: string
 ): Promise<void> {
-  const { data } = await client.models.homeNote.list({
+  const notes = await listAllPages<NoteRow>(client.models.homeNote, {
     filter: { parentId: { eq: parentId } },
   });
-  for (const n of (data ?? []) as NoteRow[]) {
+  for (const n of notes) {
     await client.models.homeNote.delete({ id: n.id });
   }
 }

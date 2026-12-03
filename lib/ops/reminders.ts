@@ -1,6 +1,8 @@
 // Reminders (lib/reminders.ts): one schedule and one message each, sent by
 // the reminder sweep on the channels picked. These ops are how Janet, the
-// API, `hh` and the apps list and change them.
+// API, `hh` and the apps list and change them (the phone's reminders screen
+// and its RemindersSection on a task / event / trip read list_reminders,
+// filtered by parentId, and write through save_reminder).
 
 import { z } from "zod/v4";
 import { householdMembers } from "../household";
@@ -46,6 +48,8 @@ const ReminderOut = z.object({
   kind: z.string().nullable(),
   lastFiredAt: z.string().nullable(),
   legacyItems: z.boolean().describe("An old-style reminder with items: it no longer fires; recreate it with save_reminder"),
+  parentType: z.string().nullable().describe("TASK / EVENT / TRIP it belongs to, if any"),
+  parentId: z.string().nullable(),
 });
 
 const people = async (ctx: OpContext) => listAllPages<Person>(ctx.client.models.homePerson);
@@ -100,6 +104,8 @@ function out(r: any, folks: Person[], householdTz: string, targets: ((k: Relativ
     kind: r.kind ?? null,
     lastFiredAt: r.lastFiredAt ?? null,
     legacyItems,
+    parentType: r.parentType ?? null,
+    parentId: r.parentId ?? null,
   };
 }
 
@@ -129,6 +135,8 @@ export const listReminders = defineOp({
     includeHousehold: z.boolean().optional().describe("With personName: also the household's reminders."),
     status: z.enum(["PENDING", "PAUSED", "EXPIRED", "CANCELLED", "ALL"]).optional().describe("Default: PENDING and PAUSED."),
     query: z.string().optional().describe("Words in the name."),
+    parentType: z.enum(["TASK", "EVENT", "TRIP"]).optional().describe("Only reminders belonging to this kind of record."),
+    parentId: z.string().optional().describe("Only reminders belonging to this task / event / trip (its page's Reminders)."),
   }),
   output: z.object({ reminders: z.array(ReminderOut) }),
   async run(ctx, input) {
@@ -143,6 +151,8 @@ export const listReminders = defineOp({
         if (st !== input.status) return false;
       } else if (st !== "PENDING" && st !== "PAUSED") return false;
       if (person && !(r.personId === person.id || (input.includeHousehold && r.targetKind !== "PERSON"))) return false;
+      if (input.parentType && r.parentType !== input.parentType) return false;
+      if (input.parentId && r.parentId !== input.parentId) return false;
       return words.every((w) => r.name.toLowerCase().includes(w));
     });
     const targets = picked.some((r) => r.relativeTo && r.status === "PENDING") ? await loadTargets(ctx, tz) : null;

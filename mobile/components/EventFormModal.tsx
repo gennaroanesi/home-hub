@@ -1,5 +1,11 @@
 // Create / edit / delete a homeCalendarEvent.
 //
+// An existing event also shows its attachments, reminders (RemindersSection,
+// new ones pre-filled by buildReminderDefaultsForEvent: an hour before, like
+// the web) and linked notes (LinkedNotesSection); deleting it deletes its
+// reminders and notes too (lib/reminder-parent.ts, lib/note-parent.ts, as the
+// web's event modal does).
+//
 // Imported events (event.feedId set, see homeCalendarFeed) are
 // read-only — any edits would be overwritten on the next ICS sync —
 // so we surface a banner and disable the save flow when feedId is
@@ -39,6 +45,11 @@ import { PeoplePicker } from "./PeoplePicker";
 import { callOp } from "../lib/ops";
 import type { Schema } from "../../amplify/data/resource";
 import { AttachmentSection } from "./AttachmentSection";
+import { RemindersSection } from "./RemindersSection";
+import { LinkedNotesSection } from "./LinkedNotesSection";
+import { buildReminderDefaultsForEvent } from "../../lib/reminder-defaults";
+import { cascadeDeleteRemindersFor } from "../../lib/reminder-parent";
+import { cascadeDeleteNotesFor } from "../../lib/note-parent";
 
 type Event = Schema["homeCalendarEvent"]["type"];
 type Feed = Schema["homeCalendarFeed"]["type"];
@@ -239,6 +250,8 @@ export function EventFormModal({
           setBusy(true);
           try {
             const client = getClient();
+            await cascadeDeleteRemindersFor(client, event.id);
+            await cascadeDeleteNotesFor(client, event.id);
             const { errors } = await client.models.homeCalendarEvent.delete({
               id: event.id,
             });
@@ -435,6 +448,16 @@ export function EventFormModal({
             <>
               <Text style={styles.label}>Attachments</Text>
               <AttachmentSection parentType="EVENT" parentId={event.id} />
+              <RemindersSection
+                parentType="EVENT"
+                parentId={event.id}
+                defaults={buildReminderDefaultsForEvent({
+                  title: title.trim() || event.title,
+                  startAt: startAt.toISOString(),
+                  assignedPersonIds: assignedIds,
+                })}
+              />
+              <LinkedNotesSection parentType="EVENT" parentId={event.id} />
             </>
           )}
 

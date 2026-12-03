@@ -5,6 +5,9 @@ import {
   nextOccurrence,
   earliestNextOccurrence,
   formatScheduleLabel,
+  buildScheduleRrule,
+  scheduleModeOf,
+  schedulePartsOf,
   type ReminderItem,
 } from "./reminder-schedule";
 
@@ -370,5 +373,37 @@ describe("formatScheduleLabel", () => {
     expect(
       formatScheduleLabel({ rrule: "RRULE:FREQ=HOURLY;INTERVAL=6" })
     ).toBe("FREQ=HOURLY;INTERVAL=6");
+  });
+});
+
+// ── Picker modes (web SchedulePicker, phone ReminderFormModal) ──────────────
+
+describe("schedule picker modes", () => {
+  it("reads simple rules into a mode and rebuilds them exactly", () => {
+    for (const [rule, mode] of [
+      ["RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=30", "daily"],
+      ["RRULE:FREQ=DAILY;BYHOUR=9,21;BYMINUTE=0", "multiple"],
+      ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;BYHOUR=7;BYMINUTE=15", "weekly"],
+      ["RRULE:FREQ=MONTHLY;BYMONTHDAY=15;BYHOUR=10;BYMINUTE=0", "monthly"],
+    ] as const) {
+      expect(scheduleModeOf({ rrule: rule })).toBe(mode);
+      expect(buildScheduleRrule(mode, schedulePartsOf(rule))).toBe(rule);
+    }
+  });
+
+  it("keeps rules no mode reproduces as custom", () => {
+    expect(scheduleModeOf({ rrule: "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;BYHOUR=8;BYMINUTE=0" })).toBe("custom");
+    expect(scheduleModeOf({ rrule: "RRULE:FREQ=DAILY" })).toBe("custom");
+    expect(scheduleModeOf({ rrule: "RRULE:FREQ=YEARLY" })).toBe("custom");
+  });
+
+  it("is once without a rule", () => {
+    expect(scheduleModeOf({ firesAt: "2026-01-01T08:00:00Z" })).toBe("once");
+    expect(scheduleModeOf({})).toBe("once");
+  });
+
+  it("uses :00 when several times disagree on the minute", () => {
+    expect(buildScheduleRrule("multiple", { times: ["09:15", "21:30"], days: [], monthDay: 1 })).toBe("RRULE:FREQ=DAILY;BYHOUR=9,21;BYMINUTE=0");
+    expect(buildScheduleRrule("weekly", { times: ["08:00"], days: [], monthDay: 1 })).toBeNull();
   });
 });

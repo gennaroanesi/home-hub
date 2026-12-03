@@ -8,7 +8,13 @@
 // The client parameter is `any` so this module stays compatible with
 // both userPool-auth (UI) and IAM-auth (Lambda) generated clients —
 // same workaround as lib/household-settings.ts. See the feedback
-// memory on the variance conflict.
+// memory on the variance conflict. Shared with the phone (task / event
+// delete in mobile/components/TaskFormModal.tsx, EventFormModal.tsx).
+//
+// The parentId filter is a scan, so it pages through the whole table
+// (listAllPages): one 100-row page would miss reminders further on.
+
+import { listAllPages } from "./list-all";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DataClient = any;
@@ -22,11 +28,9 @@ async function listByParent(
   client: DataClient,
   parentId: string
 ): Promise<ReminderRow[]> {
-  const { data } = await client.models.homeReminder.list({
+  return listAllPages<ReminderRow>(client.models.homeReminder, {
     filter: { parentId: { eq: parentId } },
-    limit: 100,
   });
-  return (data ?? []) as ReminderRow[];
 }
 
 /**

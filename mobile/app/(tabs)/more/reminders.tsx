@@ -1,7 +1,9 @@
-// Reminders (lib/reminders.ts) — browse + pause/resume/delete, and change
-// who a PERSON reminder goes to (PeoplePickerSheet). Creating one is a
-// Janet flow ("remind me a day before each flight to check in"); the web
-// /reminders page has the full editor.
+// Reminders (lib/reminders.ts): the phone's twin of the web /reminders.
+// Lists them through list_reminders (Active / All filter), "+" creates one
+// and a tap edits it in ReminderFormModal (when, what, who, channels; pause /
+// resume and delete there too); a long press offers pause / resume and
+// delete straight away. Every write goes through the ops (save_reminder,
+// set_reminder_status, delete_reminder).
 //
 // Lives outside the (tabs) group so it stacks on top of the tabbar
 // when the user navigates from More.
@@ -21,16 +23,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { getClient } from "../../../lib/amplify";
-import { useAllPeople } from "../../../lib/use-people";
-import { PeoplePickerSheet } from "../../../components/PeoplePicker";
 import { callOp } from "../../../lib/ops";
-import { CHANNEL_LABELS, describeWhen, reminderSummary, type ReminderChannel } from "../../../../lib/reminders";
-import type { Schema } from "../../../../amplify/data/resource";
+import { ReminderFormModal, type PhoneReminder } from "../../../components/ReminderFormModal";
+import { CHANNEL_LABELS, reminderSummary, type ReminderChannel } from "../../../../lib/reminders";
 
-const viewerTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-
-type Reminder = Schema["homeReminder"]["type"];
+type Reminder = PhoneReminder;
 type StatusFilter = "active" | "all";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -41,23 +38,22 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function Reminders() {
-  // Everyone, not just the household: a reminder can go to a contact
-  // (the web's Person picker offers all active people).
-  const { people } = useAllPeople();
-  const [personFor, setPersonFor] = useState<Reminder | null>(null);
+  // The reminder open in the editor: null = closed, "new" = creating.
+  const [editing, setEditing] = useState<Reminder | "new" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
 
   const load = useCallback(async () => {
-    const client = getClient();
-    const { data } = await client.models.homeReminder.list();
-    const sorted = [...(data ?? [])].sort(
-      (a, b) =>
-        new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
-    );
-    setReminders(sorted);
+    // Every status; the Active filter is applied here. Sorted by next fire.
+    const res = await callOp("list_reminders", { status: "ALL" });
+    if ("error" in res) setError(res.error);
+    else {
+      setError(null);
+      setReminders(res.result.reminders);
+    }
     setLoading(false);
   }, []);
 
@@ -84,14 +80,12 @@ export default function Reminders() {
   function openActions(r: Reminder) {
     const isActive = r.status === "PENDING" || r.status === "PAUSED";
     const buttons: { text: string; onPress?: () => void; style?: "destructive" | "cancel" }[] = [];
+    buttons.push({ text: "Edit", onPress: () => setEditing(r) });
     if (isActive) {
       buttons.push({
         text: r.status === "PAUSED" ? "Resume" : "Pause",
         onPress: () => toggleStatus(r),
       });
-    }
-    if (r.targetKind === "PERSON") {
-      buttons.push({ text: "Change person", onPress: () => setPersonFor(r) });
     }
     buttons.push({
       text: "Delete",
@@ -107,26 +101,9 @@ export default function Reminders() {
     setReminders((prev) =>
       prev.map((x) => (x.id === r.id ? { ...x, status: next } : x))
     );
-    try {
-      const res = await callOp("set_reminder_status", { reminderId: r.id, status: next });
-      if ("error" in res) throw new Error(res.error);
-      void load();
-    } catch (err: any) {
-      Alert.alert("Update failed", err?.message ?? String(err));
-      void load();
-    }
-  }
-
-  async function changePerson(r: Reminder, personId: string) {
-    if (personId === r.personId) return;
-    setReminders((prev) => prev.map((x) => (x.id === r.id ? { ...x, personId } : x)));
-    try {
-      const res = await callOp("save_reminder", { reminderId: r.id, personId });
-      if ("error" in res) throw new Error(res.error);
-    } catch (err: any) {
-      Alert.alert("Update failed", err?.message ?? String(err));
-      void load();
-    }
+    const res = await callOp("set_reminder_status", { reminderId: r.id, status: next });
+    if ("error" in res) Alert.alert("Update failed", res.error);
+    void load();
   }
 
   function confirmDelete(r: Reminder) {
@@ -136,24 +113,12 @@ export default function Reminders() {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          try {
-            const client = getClient();
-            const { errors } = await client.models.homeReminder.delete({
-              id: r.id,
-            });
-            if (errors?.length) throw new Error(errors[0].message);
-            setReminders((prev) => prev.filter((x) => x.id !== r.id));
-          } catch (err: any) {
-            Alert.alert("Delete failed", err?.message ?? String(err));
-          }
+          const res = await callOp("delete_reminder", { reminderId: r.id });
+          if ("error" in res) return Alert.alert("Delete failed", res.error);
+          setReminders((prev) => prev.filter((x) => x.id !== r.id));
         },
       },
     ]);
-  }
-
-  function personLabel(r: Reminder): string {
-    if (!r.personId) return "Household";
-    return people.find((p) => p.id === r.personId)?.name ?? "?";
   }
 
   return (
@@ -163,6 +128,9 @@ export default function Reminders() {
           <Ionicons name="chevron-back" size={28} color="#735f55" />
         </Pressable>
         <Text style={styles.heading}>Reminders</Text>
+        <Pressable onPress={() => setEditing("new")} hitSlop={12} style={styles.addBtn} accessibilityLabel="New reminder">
+          <Ionicons name="add" size={28} color="#735f55" />
+        </Pressable>
       </View>
 
       <View style={styles.filters}>
@@ -199,32 +167,28 @@ export default function Reminders() {
           }
           ListEmptyComponent={
             <Text style={styles.empty}>
-              {statusFilter === "active"
-                ? 'No active reminders. Ask Janet: "remind me every morning at 8am to take my vitamins" or "a day before each flight, remind me to check in".'
-                : "No reminders yet."}
+              {error
+                ? error
+                : statusFilter === "active"
+                  ? 'No active reminders. Tap + to add one, or ask Janet: "remind me every morning at 8am to take my vitamins" or "a day before each flight, remind me to check in".'
+                  : "No reminders yet."}
             </Text>
           }
           renderItem={({ item }) => (
             <ReminderRow
               reminder={item}
-              targetLabel={personLabel(item)}
-              onPress={() => openActions(item)}
+              onPress={() => setEditing(item)}
+              onLongPress={() => openActions(item)}
             />
           )}
         />
       )}
 
-      <PeoplePickerSheet
-        visible={!!personFor}
-        single
-        required
-        title="Person"
-        people={people}
-        selectedIds={personFor?.personId ? [personFor.personId] : []}
-        onChange={(ids) => {
-          if (personFor && ids[0]) void changePerson(personFor, ids[0]);
-        }}
-        onClose={() => setPersonFor(null)}
+      <ReminderFormModal
+        visible={editing !== null}
+        reminder={editing === "new" ? null : editing}
+        onClose={() => setEditing(null)}
+        onSaved={() => void load()}
       />
     </SafeAreaView>
   );
@@ -234,24 +198,25 @@ export default function Reminders() {
 
 function ReminderRow({
   reminder,
-  targetLabel,
   onPress,
+  onLongPress,
 }: {
   reminder: Reminder;
-  targetLabel: string;
   onPress: () => void;
+  onLongPress: () => void;
 }) {
   const status = reminder.status ?? "PENDING";
-  const next = new Date(reminder.scheduledAt);
+  const next = reminder.next ? new Date(reminder.next) : null;
+  const targetLabel = reminder.to === "household" ? "Household" : reminder.to;
 
   return (
-    <Pressable onPress={onPress} style={styles.row}>
+    <Pressable onPress={onPress} onLongPress={onLongPress} style={styles.row}>
       <View style={styles.rowMain}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           {reminder.name}
         </Text>
         <Text style={styles.rowMeta}>
-          {describeWhen(reminder, viewerTz)} · {targetLabel}
+          {reminder.when} · {targetLabel}
         </Text>
         {!!reminderSummary(reminder) && (
           <Text style={styles.rowWhat} numberOfLines={3}>
@@ -270,10 +235,11 @@ function ReminderRow({
   );
 }
 
-function formatNext(next: Date, status: string): string {
+function formatNext(next: Date | null, status: string): string {
   if (status === "PAUSED") return "paused";
   if (status === "EXPIRED") return "—";
   if (status === "CANCELLED") return "—";
+  if (!next) return "nothing coming";
   const now = new Date();
   const diffMin = Math.round((next.getTime() - now.getTime()) / 60_000);
   if (diffMin < -60) return next.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -303,7 +269,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   backBtn: { padding: 4 },
-  heading: { fontSize: 28, fontWeight: "600" },
+  heading: { fontSize: 28, fontWeight: "600", flex: 1 },
+  addBtn: { padding: 4 },
 
   filters: {
     flexDirection: "row",

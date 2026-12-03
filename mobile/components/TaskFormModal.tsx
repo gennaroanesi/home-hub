@@ -2,6 +2,13 @@
 // null => create mode. `onSaved` fires after a successful write so
 // the parent list can refresh.
 //
+// An existing task also shows its attachments, reminders (RemindersSection,
+// new ones pre-filled by buildReminderDefaultsForTask like the web) and
+// linked notes (LinkedNotesSection). Deleting a task deletes its reminders
+// and notes too (lib/reminder-parent.ts, lib/note-parent.ts, as the web's
+// Tasks page does); completing a one-off task pauses its reminders, like the
+// web's lib/task-actions.ts.
+//
 // Due date now uses the native iOS datetime picker (date+time) to
 // match the web's <input type="datetime-local">. Tap the date row
 // to expand the picker; the "x" pill clears the value.
@@ -31,6 +38,11 @@ import { choresAssignable } from "../../lib/person-features";
 import { PeoplePicker } from "./PeoplePicker";
 import type { Schema } from "../../amplify/data/resource";
 import { AttachmentSection } from "./AttachmentSection";
+import { RemindersSection } from "./RemindersSection";
+import { LinkedNotesSection } from "./LinkedNotesSection";
+import { buildReminderDefaultsForTask } from "../../lib/reminder-defaults";
+import { cascadeDeleteRemindersFor, pauseRemindersFor } from "../../lib/reminder-parent";
+import { cascadeDeleteNotesFor } from "../../lib/note-parent";
 
 const RESCHEDULE = /* GraphQL */ `
   mutation Reschedule($taskId: ID!, $scheduledFor: AWSDateTime) {
@@ -175,6 +187,7 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
           completedAt: new Date().toISOString(),
         });
         if (errors?.length) throw new Error(errors[0].message);
+        await pauseRemindersFor(client, task.id);
         onSaved({ toast: "Task completed" });
       }
       onClose();
@@ -233,6 +246,9 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
           setBusy(true);
           try {
             const client = getClient();
+            // Its reminders and notes go with it (web parity: pages/tasks.tsx).
+            await cascadeDeleteRemindersFor(client, task.id);
+            await cascadeDeleteNotesFor(client, task.id);
             const { errors } = await client.models.homeTask.delete({ id: task.id });
             if (errors?.length) throw new Error(errors[0].message);
             onSaved({ toast: "Task deleted" });
@@ -405,6 +421,16 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
             <>
               <Text style={styles.label}>Attachments</Text>
               <AttachmentSection parentType="TASK" parentId={task.id} />
+              <RemindersSection
+                parentType="TASK"
+                parentId={task.id}
+                defaults={buildReminderDefaultsForTask({
+                  title: title.trim() || task.title,
+                  dueDate: dueDate ? dueDate.toISOString() : task.dueDate,
+                  assignedPersonIds: assignedIds,
+                })}
+              />
+              <LinkedNotesSection parentType="TASK" parentId={task.id} />
             </>
           )}
 

@@ -31,6 +31,7 @@ import {
   type ReminderChannel,
 } from "@/lib/reminders";
 import { callOp } from "@/lib/ops-client";
+import type { ReminderModalInitialValues, ReminderParentType } from "@/lib/reminder-defaults";
 import type { Schema } from "@/amplify/data/resource";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -38,19 +39,8 @@ const client = generateClient<Schema>({ authMode: "userPool" });
 type Reminder = Schema["homeReminder"]["type"];
 type Person = Schema["homePerson"]["type"];
 
-export type ReminderParentType = "TASK" | "EVENT" | "TRIP";
-
-export interface ReminderModalInitialValues {
-  name?: string;
-  message?: string;
-  kind?: string;
-  targetKind?: "PERSON" | "GROUP";
-  personId?: string;
-  /** One-time: ISO datetime (or local "YYYY-MM-DDTHH:mm"). */
-  firesAt?: string | null;
-  parentType?: ReminderParentType | null;
-  parentId?: string | null;
-}
+// The initial-values shape lives in lib/reminder-defaults.ts, shared with the phone's ReminderFormModal.
+export type { ReminderModalInitialValues, ReminderParentType } from "@/lib/reminder-defaults";
 
 interface ReminderModalProps {
   isOpen: boolean;
