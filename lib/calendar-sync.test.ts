@@ -1,7 +1,7 @@
 // The push/pull loop against an in-memory CalDAV server and table: an edit
 // on either side lands on the other exactly once, and nothing echoes.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const server = new Map<string, { ics: string; etag: string }>();
 let etagSeq = 0;
@@ -103,6 +103,14 @@ beforeEach(() => {
   table.clear();
   stream = [];
 });
+
+// The fixtures are dated early December 2026; only events from today on are
+// written to the calendar, so the clock is pinned there (only Date is faked).
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+});
+afterAll(() => vi.useRealTimers());
 
 describe("two-way calendar sync", () => {
   it("imports a phone event without echoing it back", async () => {
