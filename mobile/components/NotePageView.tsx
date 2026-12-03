@@ -1,6 +1,7 @@
 // A page note (lib/note-page.ts) on the phone: the page runs in a WebView
 // with the same bridge as the web (its localStorage / hh.save() come back as
 // messages and are saved on the note, debounced), links open in the browser.
+// `readOnly` (the notes list's previews) runs the page without saving.
 //
 // react-native-webview is a native module: builds made before it was added
 // don't have it, so until the next build the page opens on the web instead
@@ -27,7 +28,7 @@ function loadWebView(): any | null {
   }
 }
 
-export function NotePageView({ noteId, html, pageState }: { noteId: string; html: string; pageState: unknown }) {
+export function NotePageView({ noteId, html, pageState, readOnly = false }: { noteId: string; html: string; pageState: unknown; /** A preview (the notes list): runs the page but never saves its state. */ readOnly?: boolean }) {
   const WebView = useMemo(loadWebView, []);
   // Built from the state as loaded; later saves don't reload the page.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,6 +74,7 @@ export function NotePageView({ noteId, html, pageState }: { noteId: string; html
       setSupportMultipleWindows={false}
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       onMessage={(e: any) => {
+        if (readOnly) return;
         const state = stateFromMessage(e.nativeEvent.data);
         if (!state) return;
         pending.current = state;

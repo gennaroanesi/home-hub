@@ -100,13 +100,14 @@ export const listNotes = defineOp({
     personId: z.string().optional().describe("Only this member's notes and the household's."),
     personName: z.string().optional().describe("Same as personId, by name."),
     limit: z.number().int().min(1).max(200).optional().describe("Max notes returned, default 50."),
+    withPageState: z.boolean().optional().describe("Include each page note's saved widget state (the phone's list previews)."),
   }),
   output: z.object({
     count: z.number().describe("Matches before the limit"),
     notes: z.array(
       NoteOut.extend({
         snippet: z.string().nullable().optional().describe("With a query: the content around the first match"),
-        pageState: z.record(z.string(), z.unknown()).nullable().optional().describe("With noteId, for a page note: its saved widget state"),
+        pageState: z.record(z.string(), z.unknown()).nullable().optional().describe("With noteId or withPageState, for a page note: its saved widget state"),
       }),
     ),
   }),
@@ -127,7 +128,7 @@ export const listNotes = defineOp({
       notes: found.slice(0, input.limit ?? 50).map((n) => ({
         ...noteForApi(n, folks),
         ...(q ? { snippet: noteSnippet(n, q) } : {}),
-        ...(input.noteId && isPageNote(n) ? { pageState: parsePageState(n.pageState) } : {}),
+        ...((input.noteId || input.withPageState) && isPageNote(n) ? { pageState: parsePageState(n.pageState) } : {}),
       })),
     };
   },
