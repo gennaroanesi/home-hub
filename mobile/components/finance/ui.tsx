@@ -14,6 +14,7 @@ import type { OpName } from "../../../lib/ops/registry";
 import { fmtCurrency } from "../../../lib/finance/dates";
 import { describeSyncResult, syncLogsSince, waitForSync } from "../../../lib/finance/sync-result";
 import { listAccounts } from "../../../lib/finance/data";
+import { HideAmountsButton } from "./hide-amounts";
 import { isInvested } from "../../../lib/finance/accounts";
 
 export const ACCENT = "#735f55";
@@ -36,6 +37,7 @@ export function FinanceHeader({ title, right, back = true }: { title: string; ri
       <Text style={fs.heading} numberOfLines={1}>
         {title}
       </Text>
+      <HideAmountsButton color={ACCENT} />
       {right}
     </View>
   );

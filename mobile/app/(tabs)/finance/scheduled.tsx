@@ -17,10 +17,12 @@ import { Card, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceA
 import { addDays, occurrencesBetween, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
 import { isScheduleLive, nextDueAfterPaid } from "../../../../lib/finance/recurring";
 import { scheduleMatches } from "../../../../lib/finance/schedule-search";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Result = OpResultOf<"list_finance_schedules">;
 
 export default function FinanceScheduled() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const accounts = useFinanceAccounts();
   const [data, setData] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);

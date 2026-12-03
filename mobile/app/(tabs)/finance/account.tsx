@@ -41,6 +41,7 @@ import {
   type AccountSyncRun,
   type SyncEntry,
 } from "../../../../lib/finance/account-detail";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -49,6 +50,7 @@ type TxResult = OpResultOf<"list_finance_transactions">;
 const MAX_BARS = 40;
 
 export default function FinanceAccount() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { id = "" } = useLocalSearchParams<{ id?: string }>();
   const today = todayIso();
   const [rows, setRows] = useState<any[] | null>(null);

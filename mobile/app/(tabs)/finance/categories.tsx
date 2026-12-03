@@ -29,6 +29,7 @@ type Draft = { id: string | null; name: string; parentId: string };
 /** moveTo: "" = its parent (the op's default), UNCATEGORIZE, or a category id. */
 type Removing = { node: Node; moveTo: string };
 const UNCATEGORIZE = "__none";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 function showMenu(title: string, actions: Array<{ label: string; run: () => void; destructive?: boolean }>) {
   if (Platform.OS === "ios") {
@@ -42,6 +43,7 @@ function showMenu(title: string, actions: Array<{ label: string; run: () => void
 }
 
 export default function FinanceCategories() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const [nodes, setNodes] = useState<Node[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);

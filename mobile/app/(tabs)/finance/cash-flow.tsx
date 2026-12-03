@@ -36,10 +36,12 @@ const HORIZONS = [30, 90, 180, 365] as const;
 const HORIZON_LABELS: Record<number, string> = { 30: "30 days", 90: "3 months", 180: "6 months", 365: "1 year" };
 const DRAFTS_KEY = "hh:cash-flow:what-ifs";
 const PREFS_KEY = "hh:cash-flow:prefs";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Account = { id: string; name: string; type: string | null; active: boolean; currentBalance: number; minBalance: number | null };
 
 export default function CashFlow() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const today = todayIso();
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [schedules, setSchedules] = useState<any[]>([]);

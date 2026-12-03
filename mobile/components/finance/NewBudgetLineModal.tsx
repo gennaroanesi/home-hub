@@ -1,17 +1,27 @@
-// A new spending line from the phone: categories (typing a new one, or a
-// sub-category "Baby: Furniture", is allowed), an amount, and how it repeats.
-// "For these dates" is a one-off line with an end date: one amount for that
-// stretch, no monthly pacing (lib/finance/budget.ts isSpanLine). Saves
-// through save_finance_budget into the ledger being looked at. Contribution
-// and savings lines stay on the web.
+// A new budget line from the phone, any kind the web makes: spending
+// (categories; a new one or a sub-category "Baby: Furniture" is allowed),
+// a contribution (household: who puts in) / income (a personal budget),
+// optionally counting only some income categories, or savings into an
+// account (or Keep: what's left). Then an amount and how it repeats. "For
+// these dates" is a one-off spending line with an end date: one amount for
+// that stretch, no monthly pacing (lib/finance/budget.ts isSpanLine). Saves
+// through save_finance_budget into the ledger being looked at.
 
 import { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { callOp } from "../../lib/ops";
-import { DateField, Field, FormSheet, Input, CategorySheet, cleanAmount, forgetFinanceCategories } from "./form";
-import { ACCENT, Chip, fs } from "./ui";
+import { usePeople } from "../../lib/use-people";
+import { useChipSearch } from "../ChipSearch";
+import { isIncomeCategory } from "../../../lib/finance/categories";
+import { financePeople } from "../../../lib/finance/ledger";
+import { DateField, Field, FormSheet, Input, CategorySheet, PersonChips, cleanAmount, forgetFinanceCategories } from "./form";
+import { ACCENT, Chip, fs, useFinanceAccounts } from "./ui";
+
+type Kind = "EXPENSE" | "INCOME" | "SAVINGS";
+/** A savings line with no account: what's kept (RSUs held, cash left over). */
+const KEEP = "__keep__";
 
 type How = "MONTHLY" | "QUARTERLY" | "ANNUALLY" | "ONCE" | "SPAN";
 const HOWS: Array<{ key: How; label: string }> = [
@@ -41,6 +51,11 @@ export function NewBudgetLineModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { people } = usePeople();
+  const accounts = useFinanceAccounts();
+  const [kind, setKind] = useState<Kind>("EXPENSE");
+  const [personId, setPersonId] = useState("");
+  const [accountId, setAccountId] = useState("");
   const [name, setName] = useState("");
   const [cats, setCats] = useState<string[]>([]);
   const [amount, setAmount] = useState("");
@@ -52,6 +67,9 @@ export function NewBudgetLineModal({
 
   useEffect(() => {
     if (!visible) return;
+    setKind("EXPENSE");
+    setPersonId("");
+    setAccountId("");
     setName("");
     setCats([]);
     setAmount("");
@@ -60,10 +78,21 @@ export function NewBudgetLineModal({
     setEnd("");
   }, [visible, today]);
 
-  const span = how === "SPAN";
+  const personal = ledger !== "all" && ledger !== "household";
+  const span = kind === "EXPENSE" && how === "SPAN";
   const n = Number(amount);
-  // No categories = "everything else" (needs a name): what no other line covers.
-  const canSave = (cats.length === 1 || !!name.trim()) && n > 0 && !!start && (!span || (!!end && end >= start));
+  const cashAccounts = accounts.filter((a) => a.active && !a.invested);
+  const accountSearch = useChipSearch(cashAccounts, (a) => a.name, (a) => a.id === accountId);
+  // Spending with no categories = "everything else" (needs a name): what no other line covers.
+  const named = kind === "EXPENSE" ? cats.length === 1 || !!name.trim() : kind === "SAVINGS" ? !!accountId : personal || !!personId || !!name.trim();
+  const canSave = named && n > 0 && !!start && (!span || (!!end && end >= start));
+
+  function pickKind(k: Kind) {
+    setKind(k);
+    setCats([]);
+    // Spending starts as a stretch of dates; contributions and savings repeat monthly.
+    pickHow(k === "EXPENSE" ? "SPAN" : "MONTHLY");
+  }
 
   function pickHow(h: How) {
     setHow(h);
@@ -75,11 +104,15 @@ export function NewBudgetLineModal({
     if (!canSave) return;
     setBusy(true);
     const r = await callOp("save_finance_budget", {
-      kind: "EXPENSE",
-      name: name.trim() || (cats.length === 1 ? cats[0] : undefined),
-      categories: cats,
+      kind,
+      name: name.trim() || (kind === "EXPENSE" && cats.length === 1 ? cats[0] : undefined),
+      ...(kind === "EXPENSE"
+        ? { categories: cats }
+        : kind === "SAVINGS"
+          ? { accountId: accountId === KEEP ? null : accountId }
+          : { categories: cats.filter(isIncomeCategory), ...(personal ? {} : { personId: personId || undefined }) }),
       amount: n,
-      period: span ? "ONCE" : how,
+      period: how === "SPAN" ? "ONCE" : how,
       effectiveFrom: start,
       ...(end ? { effectiveTo: end } : {}),
       ledger: ledger === "all" ? "household" : ledger,
@@ -91,21 +124,60 @@ export function NewBudgetLineModal({
   }
 
   return (
-    <FormSheet visible={visible} title="New spending line" onClose={onClose} onSave={save} busy={busy} canSave={canSave}>
+    <FormSheet visible={visible} title="New budget line" onClose={onClose} onSave={save} busy={busy} canSave={canSave}>
       <Text style={fs.muted}>In the {ledger === "all" ? "household" : ledgerName === "Household" ? "household" : `${ledgerName}'s`} budget.</Text>
-      <Field label="Categories" hint='A sub-category is "Parent: Child" (Baby: Furniture); a line on the parent covers them all. None = everything no other line covers (an allowance).'>
+      <Field label="Kind">
+        <View style={fs.chipRow}>
+          <Chip label="Spending" on={kind === "EXPENSE"} onPress={() => pickKind("EXPENSE")} />
+          <Chip label={personal ? "Income" : "Contribution"} on={kind === "INCOME"} onPress={() => pickKind("INCOME")} />
+          <Chip label="Savings" on={kind === "SAVINGS"} onPress={() => pickKind("SAVINGS")} />
+        </View>
+      </Field>
+      {kind === "SAVINGS" && (
+        <Field
+          label="Saved where"
+          hint={accountId === KEEP ? `Counts what's left: income − spending − account savings${personal ? " − what goes to the household" : ""}. RSUs held count here.` : "Counts what lands in this account (minus withdrawals, not interest)."}
+        >
+          {accountSearch.box}
+          <View style={fs.chipRow}>
+            <Chip label="Keep (no account)" on={accountId === KEEP} onPress={() => setAccountId(KEEP)} />
+            {accountSearch.shown.map((a) => (
+              <Chip key={a.id} label={a.name} on={accountId === a.id} onPress={() => setAccountId(a.id)} />
+            ))}
+          </View>
+        </Field>
+      )}
+      {kind === "INCOME" && !personal && (
+        <Field label="Contributor">
+          <PersonChips people={financePeople(people, [personId])} value={personId} onChange={setPersonId} noneLabel="No one" />
+        </Field>
+      )}
+      {kind !== "SAVINGS" && (
+      <Field
+        label={kind === "INCOME" ? "Counts only (optional)" : "Categories"}
+        hint={
+          kind === "INCOME"
+            ? 'Income categories this line measures, e.g. "Income: RSU". Empty: everything else.'
+            : 'A sub-category is "Parent: Child" (Baby: Furniture); a line on the parent covers them all. None = everything no other line covers (an allowance).'
+        }
+      >
         <View style={fs.chipRow}>
           {cats.map((c) => (
             <Chip key={c} label={`${c} ✕`} on onPress={() => setCats(cats.filter((x) => x !== c))} />
           ))}
           <Pressable onPress={() => setPicking(true)} style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingVertical: 6 }} hitSlop={6}>
             <Ionicons name="add" size={16} color={ACCENT} />
-            <Text style={{ color: ACCENT }}>Add category</Text>
+            <Text style={{ color: ACCENT }}>{kind === "INCOME" ? "Add income category" : "Add category"}</Text>
           </Pressable>
         </View>
       </Field>
+      )}
       <Field label="Name">
-        <Input value={name} onChangeText={setName} placeholder={cats.length === 1 ? cats[0] : "Baby furniture"} />
+        <Input
+          value={name}
+          onChangeText={setName}
+          placeholder={kind === "INCOME" ? (personal ? "My pay" : "Their contribution") : kind === "SAVINGS" ? "Joint savings" : cats.length === 1 ? cats[0] : "Baby furniture"}
+        />
       </Field>
       <Field label={span ? "Amount for the whole stretch" : "Amount"}>
         <Input value={amount} onChangeText={(v) => setAmount(cleanAmount(v))} placeholder="0" keyboardType="decimal-pad" />
@@ -121,7 +193,7 @@ export function NewBudgetLineModal({
         }
       >
         <View style={fs.chipRow}>
-          {HOWS.map((h) => (
+          {HOWS.filter((h) => kind === "EXPENSE" || h.key !== "SPAN").map((h) => (
             <Chip key={h.key} label={h.label} on={how === h.key} onPress={() => pickHow(h.key)} />
           ))}
         </View>
@@ -138,6 +210,10 @@ export function NewBudgetLineModal({
         allowClear={false}
         onClose={() => setPicking(false)}
         onPick={(c) => {
+          if (kind === "INCOME" && c && !isIncomeCategory(c)) {
+            setPicking(false);
+            return Alert.alert("Not an income category", "Pick one under Income (e.g. “Income: RSU”).");
+          }
           if (c && !cats.includes(c)) setCats([...cats, c]);
           setPicking(false);
         }}

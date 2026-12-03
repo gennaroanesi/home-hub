@@ -5,6 +5,8 @@
 // mobile/app/+native-intent.tsx asks this where to go. null = the app has
 // no screen for it (opens Home). Pure, shared by web (tests) and phone.
 
+import { parseWardrobeRoute } from "./wardrobe-route";
+
 export const WEB_HOST = "home.cristinegennaro.com";
 
 const FINANCE_SCREENS = new Set([
@@ -80,17 +82,21 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "checklists":
       return q("open") ? `/more/checklists/${enc(q("open")!)}` : withQuery("/more/checklists", { tab: q("tab") });
     case "trips":
-      return b ? `/more/trips/${enc(b)}` : "/more/trips";
-    case "wardrobe":
-      return withQuery("/more/wardrobe", { item: q("item") });
+      // "new" is the web's create form, not a trip.
+      return b && b !== "new" ? `/more/trips/${enc(b)}` : "/more/trips";
+    case "wardrobe": {
+      const r = parseWardrobeRoute(parts.slice(1), Object.fromEntries(url.searchParams));
+      if (r.view === "TRIPS" && r.tripId) return withQuery(`/more/wardrobe/trip/${enc(r.tripId)}`, { personId: r.personId || undefined });
+      return withQuery("/more/wardrobe", { item: q("item"), person: r.personId || undefined, tab: r.view === "CLOSET" ? undefined : r.view.toLowerCase() });
+    }
     case "calendar":
       return withQuery("/calendar", { event: q("event") });
     case "tasks":
       return withQuery("/more/tasks", { task: q("task") });
     case "week":
-      return "/week";
+      return withQuery("/week", { week: q("week") });
     case "agent":
-      return "/agent";
+      return withQuery("/agent", { c: q("c") });
     case "health":
       return "/more/health";
     case "shopping":

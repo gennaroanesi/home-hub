@@ -44,7 +44,8 @@ export default function Wardrobe() {
   const [toastNode, toast] = useToast();
   const [personId, setPersonId] = useState("");
   // ?tab=looks|suggest|trips opens that tab (the More menu links straight to it).
-  const params = useLocalSearchParams<{ tab?: string }>();
+  // ?person=<id> (a shared /wardrobe/<person>/… link) opens that person's closet.
+  const params = useLocalSearchParams<{ tab?: string; person?: string }>();
   const paramTab = (["CLOSET", "LOOKS", "SUGGEST", "TRIPS"] as const).find((t) => t === params.tab?.toUpperCase());
   const [tab, setTab] = useState<Tab>(paramTab ?? "CLOSET");
   useEffect(() => {
@@ -65,6 +66,10 @@ export default function Wardrobe() {
     setTab("CLOSET");
     setItemModal({ editing: it });
   });
+
+  useEffect(() => {
+    if (params.person) setPersonId(params.person);
+  }, [params.person]);
 
   // Start on the signed-in person, else the first member.
   useEffect(() => {

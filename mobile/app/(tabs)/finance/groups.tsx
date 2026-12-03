@@ -29,6 +29,7 @@ import { SPEND_GROUP_KINDS, SPEND_GROUP_KIND_LABELS, spendGroupFields, type Spen
 import { groupAutoAssignCandidates, groupNetSpend, listGroupTransactions } from "../../../../lib/finance/group-spend";
 import { NotesField } from "../../../components/NotesField";
 import { NotesText } from "../../../components/NotesField";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Group = OpResultOf<"list_finance_spend_groups">["groups"][number];
 type Trip = { id: string; name: string; startDate: string | null; endDate: string | null };
@@ -59,6 +60,7 @@ function showMenu(title: string, actions: Array<{ label: string; run: () => void
 }
 
 export default function FinanceGroups() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { id } = useLocalSearchParams<{ id?: string }>();
   return id ? <GroupDetail id={id} /> : <GroupList />;
 }

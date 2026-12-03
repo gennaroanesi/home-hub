@@ -32,6 +32,7 @@ import {
 import { REFUND_LOOKBACK_DAYS } from "../../../../lib/finance/refunds";
 import { NotesField } from "../../../components/NotesField";
 import { notePreview } from "../../../../lib/note-search";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -46,6 +47,7 @@ function check(r: any) {
 }
 
 export default function FinanceRules() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const db: any = getClient();
   const [rows, setRows] = useState<any[] | null>(null);
   const [people, setPeople] = useState<HouseholdPerson[]>([]);

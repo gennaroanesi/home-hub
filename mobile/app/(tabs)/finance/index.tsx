@@ -14,6 +14,7 @@ import { ACCENT, BudgetBar, Chip, openFinance, Card, FinanceHeader, HeaderButton
 import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { groupAccountsByType } from "../../../../lib/finance/accounts";
 import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "../../../../lib/finance/ledger";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Summary = OpResultOf<"get_finance_summary">;
 
@@ -61,6 +62,7 @@ const GROUPS = [
 ] as const;
 
 export default function FinanceOverview() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const [s, setS] = useState<Summary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);

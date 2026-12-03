@@ -1,11 +1,10 @@
-// Trip detail — read-only.
-//
-// Shows the trip header (name, type, dates, destination), then two
-// sections: Legs (transport, sorted by sortOrder then departAt) and
-// Reservations (hotels / tickets / etc, sorted by sortOrder then
-// startAt). Each row links to its `url` if one is set so the user can
-// jump to airline / hotel / Ticketmaster confirmation pages from the
-// row.
+// Trip detail, like the web trip page: the header (name, type, dates,
+// destination; the pencil edits the trip), Legs (transport, sorted by
+// sortOrder then departAt) and Reservations (hotels / tickets / etc, sorted
+// by sortOrder then startAt), each with + and tap-to-edit and a link to its
+// confirmation `url`; then the trip's checklists, ticked in place
+// (TripChecklists), its reminders and notes, files (AttachmentSection) and
+// photos from albums linked to it (TripPhotos).
 //
 // Times are wall-clock — see lib/trip.ts for the parse / format
 // helpers and why we don't route through `new Date()`.
@@ -47,6 +46,9 @@ import {
   shortLocation,
 } from "../../../../lib/trip";
 import { NotesText } from "../../../../components/NotesField";
+import { TripChecklists } from "../../../../components/checklists/TripChecklists";
+import { TripPhotos } from "../../../../components/TripPhotos";
+import { AttachmentSection } from "../../../../components/AttachmentSection";
 
 interface TripData {
   trip: Trip;
@@ -225,6 +227,19 @@ export default function TripDetail() {
               ))}
             </View>
           )}
+
+          <TripChecklists entityType="TRIP" entityId={data.trip.id} entityName={data.trip.name} />
+
+          {/* TRIP_EXTRAS: reminders + notes */}
+
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionLabel}>Files</Text>
+          </View>
+          <View style={[styles.card, { padding: 12 }]}>
+            <AttachmentSection parentType="TRIP" parentId={data.trip.id} />
+          </View>
+
+          <TripPhotos tripId={data.trip.id} />
         </ScrollView>
       )}
 

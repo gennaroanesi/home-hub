@@ -20,8 +20,13 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/finance/groups?group=g1")).toBe("/finance/groups?id=g1");
     expect(appRouteForWebPath("/finance/accounts/a1")).toBe("/finance/account?id=a1");
     expect(appRouteForWebPath("/trips/t9")).toBe("/more/trips/t9");
+    expect(appRouteForWebPath("/trips/new")).toBe("/more/trips");
+    expect(appRouteForWebPath("/week?week=2026-11-30")).toBe("/week?week=2026-11-30");
+    expect(appRouteForWebPath("/agent?c=c1")).toBe("/agent?c=c1");
+    expect(appRouteForWebPath("/wardrobe/p1/looks")).toBe("/more/wardrobe?person=p1&tab=looks");
+    expect(appRouteForWebPath("/wardrobe/p1/trips?trip=t2")).toBe("/more/wardrobe/trip/t2?personId=p1");
     expect(appRouteForWebPath("/checklists?open=c1")).toBe("/more/checklists/c1");
-    expect(appRouteForWebPath("/wardrobe/gennaro?item=w1")).toBe("/more/wardrobe?item=w1");
+    expect(appRouteForWebPath("/wardrobe/gennaro?item=w1")).toBe("/more/wardrobe?item=w1&person=gennaro");
     expect(appRouteForWebPath("/finance/budget?period=2026-10")).toBe("/finance/budget");
     expect(appRouteForWebPath("/notes?q=wifi")).toBe("/more/notes");
     expect(appRouteForWebPath("/")).toBe("/");

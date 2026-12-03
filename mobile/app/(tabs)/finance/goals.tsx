@@ -13,11 +13,13 @@ import { GoalFormModal, type FinanceGoal } from "../../../components/finance/Goa
 import { BudgetBar, Chip, DANGER, FinanceHeader, GOOD, HeaderButton, fs, useFinanceAccounts } from "../../../components/finance/ui";
 import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { NotesText } from "../../../components/NotesField";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 const STATUS_ICON = { HIT: "checkmark-circle", MISSED: "close-circle", PENDING: "ellipse-outline" } as const;
 const STATUS_COLOR = { HIT: GOOD, MISSED: DANGER, PENDING: "#999" } as const;
 
 export default function FinanceGoals() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const accounts = useFinanceAccounts();
   const [goals, setGoals] = useState<FinanceGoal[] | null>(null);
   const [archived, setArchived] = useState(false);

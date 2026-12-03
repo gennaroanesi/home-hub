@@ -27,6 +27,7 @@ import { REVIEW_TREND_MONTHS, REVIEW_USUAL_MONTHS, buildReview, defaultReviewPer
 // Same categorical palette as the web chart.
 const PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1", "#9c755f"];
 const OTHER_COLOR = "#9ca3af";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 const CHART_HEIGHT = 140;
 
 type Refs = { accounts: any[]; people: HouseholdPerson[]; groups: any[] };
@@ -37,6 +38,7 @@ function errorText(e: any): string {
 }
 
 export default function FinanceReview() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const today = todayIso();
   const [period, setPeriod] = useState<Period>(() => defaultReviewPeriod(today));
   const [ledger, setLedger] = useState(HOUSEHOLD);

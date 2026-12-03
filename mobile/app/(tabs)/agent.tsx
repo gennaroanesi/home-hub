@@ -37,6 +37,7 @@ import { useMessageActions } from "../../components/MessageActions";
 import type { Schema } from "../../../amplify/data/resource";
 import { awaitingReply, waitForAgentReply } from "../../../lib/agent-chat";
 import { listAllPages } from "../../../lib/list-all";
+import { useLinkParam } from "../../components/useLinkParam";
 
 type StoredMsg = Schema["homeAgentMessage"]["type"];
 
@@ -160,6 +161,10 @@ export default function Agent() {
   useEffect(() => {
     void loadLatest();
   }, [loadLatest]);
+
+  // Opened from an /agent?c=<id> link (lib/deep-link.ts): that conversation,
+  // once the latest one has loaded (so it doesn't replace it).
+  useLinkParam("c", !loading, (id) => void loadConversation(id, true));
 
   // Auto-scroll to bottom when messages change.
   useEffect(() => {

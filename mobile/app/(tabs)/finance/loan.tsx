@@ -31,6 +31,7 @@ import { listAccounts, listAssets, listLoanPayments, listLoans, listSchedules } 
 import { LOAN_TYPE_LABELS, fmtDuration, loanOutlook, type LoanType } from "../../../../lib/finance/loans";
 import { loanTermsOf, longDate, monthYear, owedOnAccount, payoffSeries, payoffWhatIf, paymentsByYear, planByPayment, ratePct, yearEndBalances } from "../../../../lib/finance/loan-detail";
 import { NotesText } from "../../../components/NotesField";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -39,6 +40,7 @@ type Loaded = { loans: any[]; payments: any[]; assets: any[]; schedules: any[]; 
 const QUICK_EXTRA = [100, 250, 500, 1000];
 
 export default function FinanceLoan() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { id = "" } = useLocalSearchParams<{ id?: string }>();
   const today = todayIso();
   const [d, setD] = useState<Loaded | null>(null);

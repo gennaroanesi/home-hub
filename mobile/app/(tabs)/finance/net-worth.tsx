@@ -12,6 +12,7 @@ import { callOp } from "../../../lib/ops";
 import { BudgetBar, Card, FinanceHeader, GOOD, Money, WARN, fs, openFinance, type OpResultOf } from "../../../components/finance/ui";
 import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { fmtDuration } from "../../../../lib/finance/loans";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Worth = OpResultOf<"get_net_worth">;
 type Loans = OpResultOf<"list_finance_loans">["loans"];
@@ -24,6 +25,7 @@ const GROUPS = [
 ] as const;
 
 export default function NetWorth() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const [w, setW] = useState<Worth | null>(null);
   const [loans, setLoans] = useState<Loans>([]);
   const [error, setError] = useState<string | null>(null);

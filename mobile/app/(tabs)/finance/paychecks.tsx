@@ -31,6 +31,7 @@ import { PERIOD_KINDS, periodContaining, periodRange, shiftPeriod, switchKind, t
 import { contributionShare, latestByPerson, payTotals } from "../../../../lib/finance/paychecks";
 import { inboxDraftValues, inboxToReview, parseJsonLayers, sharePct, supplementalOf } from "../../../../lib/finance/paycheck-screen";
 import { paycheckYears } from "../../../../lib/finance/tax-screen";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -48,6 +49,7 @@ function showMenu(title: string, actions: Array<{ label: string; run: () => void
 }
 
 export default function FinancePaychecks() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { people: household } = usePeople();
   const accounts = useFinanceAccounts();
   const today = todayIso();

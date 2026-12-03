@@ -35,6 +35,7 @@ import {
   type InvoicePaidFilter,
   type InvoiceStatusFilter,
 } from "../../../../lib/finance/invoice-screen";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -52,6 +53,7 @@ const PAID: Array<[InvoicePaidFilter, string]> = [
 ];
 
 export default function FinanceInvoices() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const [invoices, setInvoices] = useState<any[] | null>(null);
   const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);

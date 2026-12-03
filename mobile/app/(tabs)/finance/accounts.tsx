@@ -22,6 +22,7 @@ import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { listAccounts } from "../../../../lib/finance/data";
 import { accountTypeLabel } from "../../../../lib/finance/accounts";
 import { simplefinConnectionLabel } from "../../../../lib/finance/simplefin-connections";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -51,6 +52,7 @@ function SectionHeader({ label, total }: { label: string; total: number }) {
 }
 
 export default function FinanceAccounts() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { people } = usePeople();
   const [summary, setSummary] = useState<Summary | null>(null);
   const [holdings, setHoldings] = useState<Holdings | null>(null);

@@ -31,6 +31,7 @@ import {
   type TaxPaycheck,
 } from "../../../../lib/finance/tax";
 import { DEFAULT_TAX_SETTINGS, normalizeTaxSettings, parseTaxAmount, paycheckYears, taxOutlook, taxSettingsKey, type TaxSettings } from "../../../../lib/finance/tax-screen";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -81,6 +82,7 @@ function AmountSetting({ label, value, onChange }: { label: string; value: numbe
 }
 
 export default function FinanceTaxOutlook() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const { people: household } = usePeople();
   const today = todayIso();
   const thisYear = Number(today.slice(0, 4));

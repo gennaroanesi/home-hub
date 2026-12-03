@@ -21,6 +21,7 @@ import { TaskFormModal } from "../../components/TaskFormModal";
 import { Markdown } from "../../components/Markdown";
 import type { OpName } from "../../../lib/ops/registry";
 import { DAY_STATUS_COLORS } from "../../../lib/calendar-colors";
+import { useLinkParam } from "../../components/useLinkParam";
 
 type Plan = Extract<OpCallResult<"get_week_plan">, { result: unknown }>["result"];
 type WeekEvent = Plan["events"][number];
@@ -58,6 +59,8 @@ export default function WeekPlanner() {
   const personState = usePerson();
   const me = personState.status === "found" ? personState.person.name : undefined;
   const [weekStart, setWeekStart] = useState<string | undefined>(undefined);
+  // Opened from a /week?week=<date> link (lib/deep-link.ts): that week.
+  useLinkParam("week", true, (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && setWeekStart(d));
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);

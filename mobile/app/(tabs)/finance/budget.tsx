@@ -7,7 +7,8 @@
 // line to see its transactions; the pencil edits it like the web's line
 // editor (kind, categories / account / contributor, amount, period, correct
 // the version or change it from a date) or ends it (BudgetLineModal).
-// Version history stays on the web.
+// The + adds a line of any kind (NewBudgetLineModal). Version history stays
+// on the web.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
@@ -22,6 +23,7 @@ import { ACCENT, BudgetBar, Card, Chip, DANGER, FinanceHeader, HeaderButton, WAR
 import { BUDGET_PERIODS, type BudgetPeriod } from "../../../../lib/finance/budget";
 import { fmtCurrency, fmtDate, monthStart, todayIso } from "../../../../lib/finance/dates";
 import { periodContaining, periodRange, periodToParam, shiftPeriod, switchKind, type Period, type PeriodKind } from "../../../../lib/finance/periods";
+import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Budget = OpResultOf<"get_finance_budget">;
 
@@ -33,6 +35,7 @@ const KINDS: Array<{ kind: PeriodKind; label: string }> = [
 const CADENCE_LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", ANNUALLY: "Yearly", ONCE: "One-time" };
 
 export default function FinanceBudget() {
+  useHideAmounts(); // redraw when the eye hides / shows amounts
   const today = todayIso();
   const [period, setPeriod] = useState<Period>(() => periodContaining("month", today));
   // null = the period kind's default lines (the op decides, like the web).
