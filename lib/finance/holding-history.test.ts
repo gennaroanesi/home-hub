@@ -6,13 +6,13 @@ describe("holdingSnapshotRows", () => {
     const rows = holdingSnapshotRows({
       accountId: "a",
       date: "2026-12-03",
-      holdings: [{ holdingKey: "META", ticker: "META", quantity: 10, marketValue: 6463, costBasisTotal: 6416.9 }],
-      soldOut: ["FCX", "META"],
+      holdings: [{ holdingKey: "ACME", ticker: "ACME", quantity: 10, marketValue: 4012, costBasisTotal: 3950 }],
+      soldOut: ["XYZ", "ACME"],
       capturedAt: "t",
     });
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ holdingKey: "META", quantity: 10, price: 646.3, costBasisTotal: 6416.9 });
-    expect(rows[1]).toMatchObject({ holdingKey: "FCX", ticker: "FCX", quantity: 0, marketValue: 0 });
+    expect(rows[0]).toMatchObject({ holdingKey: "ACME", quantity: 10, price: 401.2, costBasisTotal: 3950 });
+    expect(rows[1]).toMatchObject({ holdingKey: "XYZ", ticker: "XYZ", quantity: 0, marketValue: 0 });
   });
 
   it("has no price without a value or shares", () => {
@@ -22,14 +22,19 @@ describe("holdingSnapshotRows", () => {
 });
 
 describe("positionChanges", () => {
-  const row = (date: string, quantity: number, price: number | null = 600, holdingKey = "META") => ({ accountId: "a", date, holdingKey, ticker: holdingKey, quantity, price });
+  const row = (date: string, quantity: number, price: number | null = 600, holdingKey = "ACME") => ({ accountId: "a", date, holdingKey, ticker: holdingKey, quantity, price });
 
-  it("finds a vest and a sale between days, skipping days without a row", () => {
-    const changes = positionChanges([row("2026-11-14", 10), row("2026-11-15", 110, 650), row("2026-11-18", 110), row("2026-11-20", 80, 640), row("2026-11-14", 5, 40, "FCX")]);
+  it("finds a vest and a sale between days, skipping days the account has no rows", () => {
+    const changes = positionChanges([row("2026-11-14", 10), row("2026-11-15", 110, 650), row("2026-11-18", 110), row("2026-11-20", 80, 640), { ...row("2026-11-14", 5, 40, "FCX"), accountId: "b" }]);
     expect(changes).toEqual([
-      { accountId: "a", holdingKey: "META", ticker: "META", fromDate: "2026-11-14", toDate: "2026-11-15", before: 10, after: 110, delta: 100, price: 650 },
-      { accountId: "a", holdingKey: "META", ticker: "META", fromDate: "2026-11-18", toDate: "2026-11-20", before: 110, after: 80, delta: -30, price: 640 },
+      { accountId: "a", holdingKey: "ACME", ticker: "ACME", fromDate: "2026-11-14", toDate: "2026-11-15", before: 10, after: 110, delta: 100, price: 650 },
+      { accountId: "a", holdingKey: "ACME", ticker: "ACME", fromDate: "2026-11-18", toDate: "2026-11-20", before: 110, after: 80, delta: -30, price: 640 },
     ]);
+  });
+
+  it("reads a position missing on a day the account has rows as none held", () => {
+    const changes = positionChanges([row("2026-11-14", 3, 50, "FCX"), row("2026-11-15", 3, 50, "FCX"), row("2026-11-15", 61, 400), row("2026-11-16", 61, 402), row("2026-11-16", 3, 50, "FCX")]);
+    expect(changes).toEqual([{ accountId: "a", holdingKey: "ACME", ticker: "ACME", fromDate: "2026-11-14", toDate: "2026-11-15", before: 0, after: 61, delta: 61, price: 400 }]);
   });
 
   it("uses the day before's price for a sale to zero", () => {
@@ -38,64 +43,77 @@ describe("positionChanges", () => {
   });
 });
 
-describe("explainPositionChanges (Schwab, November 2026 rows)", () => {
-  // The account's real cash rows. Positions are reconstructed: 10 META
-  // held, a 68-share vest on Nov 16 (Schwab's $0 rows), then sold down to
-  // the 10 held today; closes a few % off the fill prices.
+describe("explainPositionChanges (a month shaped like a brokerage statement)", () => {
+  // Made-up numbers in the shape of a real month: cash rows as SimpleFIN
+  // delivers them (settlement dates), positions on each trade date. No ACME
+  // before a vest of four lots (5 + 12 + 14 + 30 = 61 shares at $400,
+  // $24,400) shown by the bank as four $0 rows a day early; five sales
+  // traded a day or two before their cash settles (one across a holiday),
+  // each followed by sweeps to checking; a reinvested XYZ dividend.
+  const acme = "ACME CORP CLASS A";
+  const sweep = "OVERDRAFT TO INVESTOR CHECKING";
   const rows = [
-    { id: "z1", date: "2026-11-16", amount: 0, description: "META PLATFORMS INC CLASS A", category: "Income" },
-    { id: "z2", date: "2026-11-16", amount: 0, description: "META PLATFORMS INC CLASS A", category: "Income" },
-    { id: "s19", date: "2026-11-19", amount: 6199.87, description: "META PLATFORMS INC CLASS A", category: "Income: RSUs" },
-    { id: "t19", date: "2026-11-19", amount: -6000, description: "OVERDRAFT TO INVESTOR CHECKING 1079", category: "Uncategorized" },
-    { id: "s20", date: "2026-11-20", amount: 12599.74, description: "META PLATFORMS INC CLASS A", category: "Income: RSUs" },
-    { id: "t20", date: "2026-11-20", amount: -13000, description: "OVERDRAFT TO INVESTOR CHECKING 1079", category: "Uncategorized" },
-    { id: "s24", date: "2026-11-24", amount: 6544.87, description: "META PLATFORMS INC CLASS A", category: "Income: RSUs" },
-    { id: "t25", date: "2026-11-25", amount: -5000, description: "OVERDRAFT TO INVESTOR CHECKING 1079", category: "Uncategorized" },
-    { id: "s27", date: "2026-11-27", amount: 11899.75, description: "META PLATFORMS INC CLASS A", category: "Income: RSUs" },
-    { id: "t27", date: "2026-11-27", amount: -1388.5, description: "OVERDRAFT TO INVESTOR CHECKING 1079", category: "Uncategorized" },
-    { id: "s30", date: "2026-11-30", amount: 6305.77, description: "META PLATFORMS INC CLASS A", category: "Income: RSUs" },
-    { id: "t30", date: "2026-11-30", amount: -10000, description: "OVERDRAFT TO INVESTOR CHECKING 1079", category: "Uncategorized" },
-    { id: "d1", date: "2026-11-02", amount: 11.28, description: "FREEPORT-MCMORAN INC", category: "Income" },
-    { id: "b1", date: "2026-11-02", amount: -11.28, description: "FREEPORT-MCMORAN INC", category: "Uncategorized" },
+    { id: "b1", date: "2026-11-02", amount: -9, description: "XYZ MINING INC", category: "Uncategorized" },
+    { id: "d1", date: "2026-11-02", amount: 9, description: "XYZ MINING INC", category: "Income" },
+    ...[1, 2, 3, 4].map((n) => ({ id: `z${n}`, date: "2026-11-16", amount: 0, description: acme, category: "Income" })),
+    { id: "s19", date: "2026-11-19", amount: 3279.9, description: acme, category: "Income: RSUs" },
+    { id: "t19", date: "2026-11-19", amount: -3000, description: sweep, category: "Uncategorized" },
+    { id: "s20", date: "2026-11-20", amount: 6074.8, description: acme, category: "Income: RSUs" },
+    { id: "t20", date: "2026-11-20", amount: -6500, description: sweep, category: "Uncategorized" },
+    { id: "s24", date: "2026-11-24", amount: 3509.87, description: acme, category: "Income: RSUs" },
+    { id: "t25", date: "2026-11-25", amount: -3500, description: sweep, category: "Uncategorized" },
+    { id: "s27", date: "2026-11-27", amount: 5879.75, description: acme, category: "Income: RSUs" },
+    { id: "t27a", date: "2026-11-27", amount: -900, description: sweep, category: "Uncategorized" },
+    { id: "t27b", date: "2026-11-27", amount: -650, description: sweep, category: "Uncategorized" },
+    { id: "s30", date: "2026-11-30", amount: 3207.87, description: acme, category: "Income: RSUs" },
+    { id: "t30", date: "2026-11-30", amount: -6000, description: sweep, category: "Uncategorized" },
   ];
-  const snap = (date: string, quantity: number, price: number, holdingKey = "META") => ({ accountId: "schwab", date, holdingKey, ticker: holdingKey, quantity, price });
+  const day = (date: string, acmeShares: number | null, acmePrice: number, xyz = 50.2) => [
+    { accountId: "brk", date, holdingKey: "XYZ", ticker: "XYZ", quantity: xyz, price: 45 },
+    ...(acmeShares == null ? [] : [{ accountId: "brk", date, holdingKey: "ACME", ticker: "ACME", quantity: acmeShares, price: acmePrice }]),
+  ];
   const snaps = [
-    snap("2026-11-14", 10, 600),
-    snap("2026-11-17", 78, 610),
-    snap("2026-11-19", 68, 612),
-    snap("2026-11-20", 48, 641),
-    snap("2026-11-21", 48, 645),
-    snap("2026-11-24", 38, 640),
-    snap("2026-11-27", 20, 675),
-    snap("2026-11-30", 10, 646.3),
-    snap("2026-12-01", 10, 650),
-    snap("2026-11-01", 75.1433, 53, "FCX"),
-    snap("2026-11-03", 75.3557, 53.1, "FCX"),
+    ...day("2026-11-01", null, 0, 50),
+    ...day("2026-11-03", null, 0),
+    ...day("2026-11-16", null, 0),
+    ...day("2026-11-17", 61, 400),
+    ...day("2026-11-18", 53, 408),
+    ...day("2026-11-19", 38, 402),
+    ...day("2026-11-21", 38, 399),
+    ...day("2026-11-23", 29, 386),
+    ...day("2026-11-25", 14, 395),
+    ...day("2026-11-27", 6, 404),
+    ...day("2026-11-30", 6, 401),
   ];
-  const out = explainPositionChanges(positionChanges(snaps), rows, new Map([["schwab|META", "Meta Platforms Inc"]]));
-  const view = out.map((c) => ({ key: c.holdingKey, to: c.toDate, delta: c.delta, guess: c.guess, cash: c.cash.map((r) => r.id), noCash: c.noCashRows.map((r) => r.id) }));
+  const out = explainPositionChanges(positionChanges(snaps), rows, new Map([["brk|ACME", "Acme Corp"]]));
+  const view = out.map((c) => [c.holdingKey, c.toDate, c.delta, c.guess, c.cash.map((r) => r.id)]);
 
-  it("calls the vest shares in (no cash), pointing at Schwab's $0 rows", () => {
-    expect(view.find((v) => v.to === "2026-11-17")).toEqual({ key: "META", to: "2026-11-17", delta: 68, guess: "SHARES_IN", cash: [], noCash: ["z1", "z2"] });
-    expect(out.find((c) => c.toDate === "2026-11-17")!.value).toBe(41480);
+  it("finds the vest as 61 shares in, with the four $0 rows, at about its value", () => {
+    const vest = out.find((c) => c.guess === "SHARES_IN")!;
+    expect(vest).toMatchObject({ holdingKey: "ACME", toDate: "2026-11-17", before: 0, after: 61, delta: 61, value: 24400 });
+    expect(vest.noCashRows.map((r) => r.id)).toEqual(["z1", "z2", "z3", "z4"]);
   });
 
-  it("matches each day's drop to that day's sale, never to a transfer out", () => {
-    expect(view.filter((v) => v.key === "META" && v.delta < 0).map((v) => [v.to, v.delta, v.guess, v.cash])).toEqual([
-      ["2026-11-19", -10, "SELL", ["s19"]],
-      ["2026-11-20", -20, "SELL", ["s20"]],
-      ["2026-11-24", -10, "SELL", ["s24"]],
-      ["2026-11-27", -18, "SELL", ["s27"]],
-      ["2026-11-30", -10, "SELL", ["s30"]],
+  it("matches every sale to its settlement row, never to a sweep to checking", () => {
+    expect(view.filter((v) => v[0] === "ACME" && v[3] !== "SHARES_IN")).toEqual([
+      ["ACME", "2026-11-18", -8, "SELL", ["s19"]],
+      ["ACME", "2026-11-19", -15, "SELL", ["s20"]],
+      ["ACME", "2026-11-23", -9, "SELL", ["s24"]],
+      ["ACME", "2026-11-25", -15, "SELL", ["s27"]],
+      ["ACME", "2026-11-27", -8, "SELL", ["s30"]],
     ]);
   });
 
-  it("sees a reinvested dividend as a small buy", () => {
-    expect(view.find((v) => v.key === "FCX")).toMatchObject({ guess: "BUY", cash: ["b1"] });
+  it("sees the reinvested dividend as a buy", () => {
+    expect(view.filter((v) => v[0] === "XYZ")).toEqual([["XYZ", "2026-11-03", 0.2, "BUY", ["b1"]]]);
+  });
+
+  it("leaves nothing else for review", () => {
+    expect(out.filter((c) => c.guess === "SHARES_IN" || c.guess === "SHARES_OUT")).toHaveLength(1);
   });
 
   it("leaves shares out with no cash for review", () => {
-    const [c] = explainPositionChanges(positionChanges([snap("2026-12-01", 10, 650), snap("2026-12-02", 0, 650)]), rows);
+    const [c] = explainPositionChanges(positionChanges([...day("2026-12-01", 10, 650), ...day("2026-12-02", 0, 650)]), rows);
     expect(c).toMatchObject({ guess: "SHARES_OUT", value: 6500, cash: [] });
   });
 });

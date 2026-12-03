@@ -75,36 +75,46 @@ export type PositionChange = {
 };
 
 /**
- * Changes in shares between consecutive snapshots of each position. A day
- * with no row for a position the account had (and no 0 row) is skipped, not
- * read as zero: the account may just not have synced that day.
+ * Changes in shares between consecutive days of each account's history. A
+ * day is a day the account has rows; on such a day, a position with no row
+ * held none (a vest that opens a new position is 0 → 81, and history copied
+ * from gennaroanesi.com has no 0 rows for sold-out positions). Days the
+ * account has no rows at all are skipped (it didn't sync).
  */
 export function positionChanges(rows: Array<Pick<HoldingSnapshotRow, "accountId" | "date" | "holdingKey" | "ticker" | "quantity" | "price">>, epsilon = 1e-6): PositionChange[] {
-  const series = new Map<string, typeof rows>();
+  type Row = (typeof rows)[number];
+  const byAccount = new Map<string, Map<string, Map<string, Row>>>();
   for (const r of rows) {
-    const k = `${r.accountId}|${r.holdingKey}`;
-    if (!series.has(k)) series.set(k, []);
-    series.get(k)!.push(r);
+    if (!byAccount.has(r.accountId)) byAccount.set(r.accountId, new Map());
+    const days = byAccount.get(r.accountId)!;
+    if (!days.has(r.date)) days.set(r.date, new Map());
+    days.get(r.date)!.set(r.holdingKey, r);
   }
   const out: PositionChange[] = [];
-  for (const list of series.values()) {
-    list.sort((a, b) => a.date.localeCompare(b.date));
-    for (let i = 1; i < list.length; i++) {
-      const prev = list[i - 1];
-      const cur = list[i];
-      const delta = cur.quantity - prev.quantity;
-      if (Math.abs(delta) <= epsilon) continue;
-      out.push({
-        accountId: cur.accountId,
-        holdingKey: cur.holdingKey,
-        ticker: cur.ticker ?? prev.ticker ?? null,
-        fromDate: prev.date,
-        toDate: cur.date,
-        before: prev.quantity,
-        after: cur.quantity,
-        delta: Math.round(delta * 1e6) / 1e6,
-        price: cur.price ?? prev.price ?? null,
-      });
+  for (const [accountId, days] of byAccount) {
+    const dates = [...days.keys()].sort();
+    for (let i = 1; i < dates.length; i++) {
+      const prev = days.get(dates[i - 1])!;
+      const cur = days.get(dates[i])!;
+      for (const key of new Set([...prev.keys(), ...cur.keys()])) {
+        const a = prev.get(key);
+        const b = cur.get(key);
+        const before = a?.quantity ?? 0;
+        const after = b?.quantity ?? 0;
+        const delta = after - before;
+        if (Math.abs(delta) <= epsilon) continue;
+        out.push({
+          accountId,
+          holdingKey: key,
+          ticker: b?.ticker ?? a?.ticker ?? null,
+          fromDate: dates[i - 1],
+          toDate: dates[i],
+          before,
+          after,
+          delta: Math.round(delta * 1e6) / 1e6,
+          price: (after ? b?.price : null) ?? a?.price ?? b?.price ?? null,
+        });
+      }
     }
   }
   return out.sort((a, b) => a.toDate.localeCompare(b.toDate) || a.holdingKey.localeCompare(b.holdingKey));
@@ -135,8 +145,10 @@ export type ExplainedChange = PositionChange & {
 
 /** How far off the day's price the cash may be (trades fill at another price than the close). */
 const PRICE_TOLERANCE = 0.15;
-/** Cash posts up to a few days after the position moves (settlement); days before the change count too. */
+/** Cash posts on the settlement date, a business day or two after the trade (more over a holiday). */
 const DAYS_AFTER = 4;
+/** Schwab's $0 "shares deposited" rows can be dated a day or two before the position shows. */
+const NO_CASH_DAYS_BEFORE = 2;
 
 const MOVE = /\b(transfer|overdraft to|journal|ach|wire)\b/i;
 
@@ -146,7 +158,7 @@ function addDaysIso(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Words that name the security in a row ("META" for "META PLATFORMS INC CLASS A"). */
+/** Words that name the security in a row ("ACME" for "ACME CORP CLASS A"). */
 function names(row: CashRow, change: Pick<PositionChange, "ticker" | "holdingKey">, description?: string | null): boolean {
   const text = (row.description ?? "").toUpperCase();
   if (change.ticker && new RegExp(`\\b${change.ticker.replace(/[^A-Z0-9]/g, "")}\\b`).test(text)) return true;
@@ -167,7 +179,8 @@ export function explainPositionChanges(changes: PositionChange[], rows: CashRow[
     const value = ch.price != null ? Math.round(Math.abs(ch.delta) * ch.price * 100) / 100 : null;
     const inWindow = posted.filter((r) => r.date > ch.fromDate && r.date <= addDaysIso(ch.toDate, DAYS_AFTER));
     const desc = descriptions.get(`${ch.accountId}|${ch.holdingKey}`) ?? null;
-    const noCashRows = inWindow.filter((r) => Math.abs(r.amount) < 0.005 && names(r, ch, desc));
+    const noCashFrom = addDaysIso(ch.fromDate, -NO_CASH_DAYS_BEFORE);
+    const noCashRows = posted.filter((r) => r.date >= noCashFrom && r.date <= addDaysIso(ch.toDate, DAYS_AFTER) && Math.abs(r.amount) < 0.005 && names(r, ch, desc));
     const rising = ch.delta > 0;
     const side = inWindow.filter((r) => !used.has(r.id) && (rising ? r.amount < 0 : r.amount > 0) && !MOVE.test(r.description ?? "") && !/^Transfers?\b/i.test(r.category ?? ""));
     let cash: CashRow[] = [];
