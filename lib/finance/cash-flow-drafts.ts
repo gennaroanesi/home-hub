@@ -82,7 +82,7 @@ export function draftToScheduleInput(d: CashFlowDraft) {
     endDate: d.endDate || null,
     accountId: d.accountId,
     toAccountId: d.kind === "transfer" ? (d.toAccountId ?? null) : null,
-    autopay: true,
+    autopay: false,
     active: true,
   };
 }

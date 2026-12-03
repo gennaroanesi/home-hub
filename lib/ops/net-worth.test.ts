@@ -205,7 +205,7 @@ describe("the lender's schedule and the scheduled transaction", () => {
     const r = await run("save_finance_loan", { newAccountName: "BMW", owed: 36409.33, ...bmwTerms, newSchedule: { matchPattern: "BMW FINANCIAL" } });
     expect(tables.homeFinanceRecurring).toHaveLength(1);
     const s = tables.homeFinanceRecurring[0];
-    expect(s).toMatchObject({ accountId: "chk", description: "BMW", amount: -1745.48, type: "EXPENSE", cadence: "MONTHLY", matchPattern: "BMW FINANCIAL", autopay: true, nextDate: r.loan.nextPaymentDate, endDate: r.loan.contractEnd });
+    expect(s).toMatchObject({ accountId: "chk", description: "BMW", amount: -1745.48, type: "EXPENSE", cadence: "MONTHLY", matchPattern: "BMW FINANCIAL", autopay: false, nextDate: r.loan.nextPaymentDate, endDate: r.loan.contractEnd });
     expect(r.loan.schedule).toMatchObject({ id: s.id, description: "BMW", account: "Joint checking" });
     expect(tables.homeFinanceLoan[0].recurringId).toBe(s.id);
 

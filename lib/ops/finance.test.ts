@@ -444,7 +444,7 @@ describe("save_finance_schedule", () => {
   it("puts a new bill on the household checking account with a negative amount", async () => {
     const { ctx, tables } = setup({ homeFinanceAccount: [{ ...joint, id: "personal", ownerPersonIds: ["gen"] }, joint] });
     const out: any = await runOp(ctx, "save_finance_schedule", { description: "Car payment", amount: 650, nextDate: "2026-12-05", category: "Car Payment", matchPattern: "TOYOTA" });
-    expect(out.result).toMatchObject({ action: "created", schedule: { account: "Joint checking", amount: -650, cadence: "MONTHLY", autopay: true } });
+    expect(out.result).toMatchObject({ action: "created", schedule: { account: "Joint checking", amount: -650, cadence: "MONTHLY", autopay: false } });
     expect(tables.homeFinanceRecurring[0]).toMatchObject({ accountId: "joint", startDate: "2026-12-05" });
 
     const upd: any = await runOp(ctx, "save_finance_schedule", { recurringId: tables.homeFinanceRecurring[0].id, amount: 700 });

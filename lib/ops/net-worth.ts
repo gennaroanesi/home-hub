@@ -710,7 +710,7 @@ export const saveFinanceLoan = defineOp({
         lastDayOfMonth: ns.lastDayOfMonth ?? false,
         endDate: o.contractEnd,
         matchPattern: ns.matchPattern === undefined ? (saved.lender ?? name) : ns.matchPattern,
-        autopay: ns.autopay ?? true,
+        autopay: ns.autopay ?? false,
         active: true,
         notes: `Pays the ${name} loan`,
       });

@@ -1,15 +1,17 @@
 // The web Transactions page's filters and sort in one side pane, like the
 // phone's TransactionFiltersSheet: sort, money in / out, needs a category,
 // whose budget, spend group, and any number of accounts, categories and
-// contributors. Changes apply as you pick (the list stays visible behind
-// it); Reset clears them. The rules themselves are lib/finance/tx-filter.ts.
+// contributors. It sits beside the list and pushes it aside
+// (FilterSidePane; a drawer on a phone-width screen), so changes show as you
+// pick; Reset clears them. The rules themselves are lib/finance/tx-filter.ts.
 
 import React, { useState } from "react";
-import { Autocomplete, AutocompleteItem, Button, Drawer, DrawerBody, DrawerContent, DrawerFooter, DrawerHeader } from "@heroui/react";
+import { Autocomplete, AutocompleteItem, Button } from "@heroui/react";
 import { FaTimes } from "react-icons/fa";
 
 import { TX_SORTS, TX_SORT_LABELS, type TxSort } from "@/lib/finance/tx-filter";
 import { UNCATEGORIZED } from "@/lib/finance/categories";
+import { FilterSidePane } from "@/components/filter-side-pane";
 
 export type WebTxFilters = {
   sort: TxSort;
@@ -42,6 +44,7 @@ export function TransactionFiltersPane({
   ledgers,
   groups,
   matching,
+  children,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -56,6 +59,8 @@ export function TransactionFiltersPane({
   groups: Array<{ id: string; name: string }>;
   /** How many rows the filters leave, for the footer. */
   matching: number;
+  /** The list it sits beside. */
+  children: React.ReactNode;
 }) {
   const [catText, setCatText] = useState("");
   const f = value;
@@ -64,21 +69,28 @@ export function TransactionFiltersPane({
   const catOptions = categories.filter((c) => c !== UNCATEGORIZED && !picked.includes(c));
 
   return (
-    <Drawer isOpen={isOpen} onOpenChange={(open) => !open && onClose()} placement="right" size="sm" scrollBehavior="inside">
-      <DrawerContent>
-        <DrawerHeader className="flex items-center justify-between gap-2">
-          <span>Filters</span>
-        </DrawerHeader>
-        <DrawerBody className="gap-6">
-          <Section label="Sort">
+    <FilterSidePane
+      isOpen={isOpen}
+      onClose={onClose}
+      footer={
+        <>
+          <span className="text-sm text-default-500 mr-auto">{matching} shown</span>
+          <Button size="sm" variant="light" onPress={() => onChange({ ...NO_WEB_TX_FILTERS, sort: "newest" })}>
+            Reset
+          </Button>
+        </>
+      }
+      pane={
+        <>
+          <FilterSection label="Sort">
             {TX_SORTS.map((k) => (
               <Toggle key={k} on={f.sort === k} onClick={() => onChange({ sort: k })}>
                 {TX_SORT_LABELS[k]}
               </Toggle>
             ))}
-          </Section>
+          </FilterSection>
 
-          <Section label="Show">
+          <FilterSection label="Show">
             <Toggle on={!f.direction} onClick={() => onChange({ direction: "" })}>
               In and out
             </Toggle>
@@ -94,10 +106,10 @@ export function TransactionFiltersPane({
             <Toggle on={uncategorized} warn onClick={() => onChange({ cats: uncategorized ? picked : [...picked, UNCATEGORIZED] })}>
               Needs category
             </Toggle>
-          </Section>
+          </FilterSection>
 
           {ledgers.length > 1 && (
-            <Section label="Counts in">
+            <FilterSection label="Counts in">
               <Toggle on={!f.ledger} onClick={() => onChange({ ledger: "" })}>
                 Any budget
               </Toggle>
@@ -106,16 +118,16 @@ export function TransactionFiltersPane({
                   {l.name}
                 </Toggle>
               ))}
-            </Section>
+            </FilterSection>
           )}
 
-          <Section label={`Accounts${f.accounts.length ? ` · ${f.accounts.length}` : ""}`}>
+          <FilterSection label={`Accounts${f.accounts.length ? ` · ${f.accounts.length}` : ""}`}>
             {accounts.map((a) => (
               <Toggle key={a.id} on={f.accounts.includes(a.id)} onClick={() => onChange({ accounts: toggle(f.accounts, a.id) })}>
                 {a.name}
               </Toggle>
             ))}
-          </Section>
+          </FilterSection>
 
           <div className="space-y-2">
             <Label>Categories{picked.length ? ` · ${picked.length}` : ""}</Label>
@@ -148,17 +160,17 @@ export function TransactionFiltersPane({
           </div>
 
           {people.length > 0 && (
-            <Section label={`Contributors (money in)${f.persons.length ? ` · ${f.persons.length}` : ""}`}>
+            <FilterSection label={`Contributors (money in)${f.persons.length ? ` · ${f.persons.length}` : ""}`}>
               {people.map((p) => (
                 <Toggle key={p.id} on={f.persons.includes(p.id)} onClick={() => onChange({ persons: toggle(f.persons, p.id) })}>
                   {p.name}
                 </Toggle>
               ))}
-            </Section>
+            </FilterSection>
           )}
 
           {groups.length > 1 && (
-            <Section label="Spend group">
+            <FilterSection label="Spend group">
               <Toggle on={!f.group} onClick={() => onChange({ group: "" })}>
                 Any
               </Toggle>
@@ -167,28 +179,21 @@ export function TransactionFiltersPane({
                   {g.name}
                 </Toggle>
               ))}
-            </Section>
+            </FilterSection>
           )}
-        </DrawerBody>
-        <DrawerFooter className="items-center">
-          <span className="text-sm text-default-500 mr-auto">{matching} shown</span>
-          <Button variant="light" onPress={() => onChange({ ...NO_WEB_TX_FILTERS, sort: "newest" })}>
-            Reset
-          </Button>
-          <Button color="primary" onPress={onClose}>
-            Done
-          </Button>
-        </DrawerFooter>
-      </DrawerContent>
-    </Drawer>
+        </>
+      }
+    >
+      {children}
+    </FilterSidePane>
   );
 }
 
-function Label({ children }: { children: React.ReactNode }) {
+export function Label({ children }: { children: React.ReactNode }) {
   return <p className="text-xs font-medium uppercase tracking-wider text-default-400">{children}</p>;
 }
 
-function Section({ label, children }: { label: string; children: React.ReactNode }) {
+export function FilterSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-2">
       <Label>{label}</Label>

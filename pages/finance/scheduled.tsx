@@ -18,7 +18,7 @@ import { Select, SelectItem } from "@heroui/select";
 import { Switch } from "@heroui/switch";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 import { addToast, Spinner } from "@heroui/react";
-import { FaCheck, FaExternalLinkAlt, FaHistory, FaLink, FaPen, FaPlus, FaSearch } from "react-icons/fa";
+import { FaCheck, FaExternalLinkAlt, FaFilter, FaHistory, FaLink, FaPen, FaPlus, FaSearch } from "react-icons/fa";
 
 import { FinanceShell } from "@/components/finance/finance-shell";
 import { financeClient } from "@/components/finance/client";
@@ -27,13 +27,16 @@ import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { FreeCombobox } from "@/components/free-combobox";
 import { callOp } from "@/lib/ops-client";
 import NextLink from "next/link";
+import { scheduleFilterCount, scheduleFilterMatches, scheduleMatches, type ScheduleFilters } from "@/lib/finance/schedule-search";
+import { SCHEDULE_TYPE_LABELS, ScheduleFiltersPane } from "@/components/finance/schedule-filters-pane";
+import { scheduleLedger } from "@/lib/finance/ledger";
 import { listLoans, listSchedules, listTransactions, txIndexQuery } from "@/lib/finance/data";
 import { addDays, occurrencesBetween, CADENCE_LABELS, CADENCE_MONTHLY_FACTOR, CADENCES, fmtCurrency, fmtDate, todayIso, type Cadence } from "@/lib/finance/dates";
 import { findScheduleMatches, isScheduleLive, nextDateAfter, nextDueAfterPaid } from "@/lib/finance/recurring";
 import { HOUSEHOLD as HOUSEHOLD_LEDGER, accountLedger, canTakeScheduleLedger, ledgerLabel, ledgerPeople } from "@/lib/finance/ledger";
 import { SearchSelect } from "@/components/search-select";
 import { ScheduleHistoryModal } from "@/components/finance/schedule-history-modal";
-import { useUrlState } from "@/components/use-url-state";
+import { useUrlList, useUrlState } from "@/components/use-url-state";
 import { NotesField } from "@/components/notes-field";
 
 type Schedule = any;
@@ -83,7 +86,7 @@ function emptyForm(accountId: string): Form {
     personId: "",
     matchPattern: "",
     ledger: "",
-    autopay: true,
+    autopay: false,
     active: true,
     url: "",
     notes: "",
@@ -125,6 +128,23 @@ export default function ScheduledPage() {
   const [matchFor, setMatchFor] = useState<Schedule | null>(null);
   // The schedule whose payment history is open (?schedule=…: shareable, and the Transactions row link lands here).
   const [historyId, setHistoryId] = useUrlState("schedule");
+  // Search box (?q=): words across description, category, account, person, amount.
+  const [query, setQuery] = useUrlState("q");
+  // The filter pane (components/finance/schedule-filters-pane.tsx), all in the URL.
+  const [paneOpen, setPaneOpen] = useState(false);
+  const [fTypes, setFTypes] = useUrlList("type");
+  const [fLedger, setFLedger] = useUrlState("ledger");
+  const [fCats, setFCats] = useUrlList("cat");
+  const [fAccounts, setFAccounts] = useUrlList("account");
+  const [fPays, setFPays] = useUrlState("pays");
+  const filters: ScheduleFilters = { types: fTypes, ledger: fLedger, cats: fCats, accounts: fAccounts, pays: fPays };
+  function setFilters(p: Partial<ScheduleFilters>) {
+    if (p.types !== undefined) setFTypes(p.types);
+    if (p.ledger !== undefined) setFLedger(p.ledger || null);
+    if (p.cats !== undefined) setFCats(p.cats);
+    if (p.accounts !== undefined) setFAccounts(p.accounts);
+    if (p.pays !== undefined) setFPays(p.pays || null);
+  }
   const historyFor = useMemo(() => schedules.find((s) => s.id === historyId) ?? null, [schedules, historyId]);
 
   const today = todayIso();
@@ -157,21 +177,36 @@ export default function ScheduledPage() {
 
   const accountName = useCallback((id: string | null | undefined) => refs.accounts.find((a) => a.id === id)?.name ?? "—", [refs.accounts]);
 
+  // What the search box and the filters leave; the totals and lists use it.
+  const visible = useMemo(() => {
+    const people = refs.people as Array<{ id: string; name?: string | null }>;
+    const ledgerOfAccount = (id: string) => accountLedger(refs.accounts.find((a) => a.id === id));
+    return schedules.filter(
+      (s) =>
+        scheduleFilterMatches(s, filters, scheduleLedger(s, ledgerOfAccount)) &&
+        scheduleMatches(s, query, [
+          refs.accounts.find((a) => a.id === s.accountId)?.name,
+          refs.accounts.find((a) => a.id === s.toAccountId)?.name,
+          people.find((p) => p.id === s.personId)?.name,
+        ]),
+    );
+  }, [schedules, query, refs.accounts, refs.people, fTypes.join(), fLedger, fCats.join(), fAccounts.join(), fPays]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const totals = useMemo(() => {
     let inflow = 0;
     let outflow = 0;
-    for (const s of schedules) {
+    for (const s of visible) {
       if (!isScheduleLive(s, today) || s.type === "TRANSFER") continue;
       const monthly = Math.abs(s.amount ?? 0) * (CADENCE_MONTHLY_FACTOR[(s.cadence ?? "MONTHLY") as Cadence] ?? 1);
       if ((s.amount ?? 0) >= 0) inflow += monthly;
       else outflow += monthly;
     }
     return { inflow, outflow };
-  }, [schedules, today]);
+  }, [visible, today]);
 
   const groups = useMemo(() => {
     const horizon = addDays(today, 30);
-    const sorted = [...schedules].sort((a, b) => (a.nextDate ?? "9999").localeCompare(b.nextDate ?? "9999"));
+    const sorted = [...visible].sort((a, b) => (a.nextDate ?? "9999").localeCompare(b.nextDate ?? "9999"));
     const live = sorted.filter((s) => isScheduleLive(s, today) || (s.active !== false && s.nextDate && s.nextDate < today));
     const liveIds = new Set(live.map((s) => s.id));
     return {
@@ -187,7 +222,7 @@ export default function ScheduledPage() {
       later: live.filter((s) => !s.nextDate || s.nextDate > horizon).map((s) => ({ s, date: s.nextDate ?? null, repeat: false })),
       inactive: sorted.filter((s) => !liveIds.has(s.id)).map((s) => ({ s, date: s.nextDate ?? null, repeat: false })),
     };
-  }, [schedules, today]);
+  }, [visible, today]);
 
   /** Overdue: due date passed and no posted transaction on or after it. */
   const isOverdue = useCallback(
@@ -331,6 +366,23 @@ export default function ScheduledPage() {
     );
   }
 
+  const filterCount = scheduleFilterCount(filters);
+  const categoryOptions = useMemo(
+    () => [...new Set([...refs.categories, ...schedules.map((s) => s.category).filter((c): c is string => !!c)])].sort((a, b) => a.localeCompare(b)),
+    [refs.categories, schedules],
+  );
+  const ledgerOptions = useMemo(() => {
+    const owners = ledgerPeople(refs.people as any[]); // eslint-disable-line @typescript-eslint/no-explicit-any
+    return owners.length ? [HOUSEHOLD_LEDGER, ...owners.map((p) => p.id)].map((k) => ({ key: k, name: ledgerLabel(k, refs.people) })) : [];
+  }, [refs.people]);
+  const filterChips: Array<{ key: string; label: string; warn?: boolean; remove: () => void }> = [
+    ...(fLedger ? [{ key: "ledger", label: `Counts in ${ledgerLabel(fLedger, refs.people)}`, remove: () => setFLedger(null) }] : []),
+    ...fTypes.map((t) => ({ key: `t-${t}`, label: SCHEDULE_TYPE_LABELS[t] ?? t, remove: () => setFTypes(fTypes.filter((x) => x !== t)) })),
+    ...(fPays ? [{ key: "pays", label: fPays === "auto" ? "Autopay" : "Paid by hand", warn: fPays === "manual", remove: () => setFPays(null) }] : []),
+    ...fAccounts.map((id) => ({ key: `a-${id}`, label: accountName(id), remove: () => setFAccounts(fAccounts.filter((x) => x !== id)) })),
+    ...fCats.map((c) => ({ key: `c-${c}`, label: c, remove: () => setFCats(fCats.filter((x) => x !== c)) })),
+  ];
+
   function Section({ title, rows, hint }: { title: string; rows: Array<{ s: Schedule; date: string | null; repeat: boolean }>; hint?: string }) {
     if (!rows.length) return null;
     return (
@@ -359,6 +411,43 @@ export default function ScheduledPage() {
         </Button>
       }
     >
+      <ScheduleFiltersPane
+        isOpen={paneOpen}
+        onClose={() => setPaneOpen(false)}
+        value={filters}
+        onChange={setFilters}
+        accounts={refs.accounts.filter((a) => a.active !== false || fAccounts.includes(a.id)).map((a) => ({ id: a.id, name: a.name }))}
+        categories={categoryOptions}
+        ledgers={ledgerOptions}
+        matching={visible.length}
+      >
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <Input
+          size="sm"
+          isClearable
+          className="max-w-md"
+          placeholder="Search description, category, account, person, amount"
+          startContent={<FaSearch className="text-default-400" size={12} />}
+          value={query}
+          onValueChange={(v) => setQuery(v || null)}
+          onClear={() => setQuery(null)}
+        />
+        <Button size="sm" variant={paneOpen ? "solid" : "flat"} startContent={<FaFilter size={11} />} onPress={() => setPaneOpen((o) => !o)}>
+          Filters{filterCount ? ` · ${filterCount}` : ""}
+        </Button>
+      </div>
+      {filterChips.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          {filterChips.map((c) => (
+            <Chip key={c.key} size="sm" variant="flat" color={c.warn ? "warning" : "default"} onClose={c.remove}>
+              {c.label}
+            </Chip>
+          ))}
+          <Button size="sm" variant="light" className="h-6 min-w-0 px-2" onPress={() => setFilters({ types: [], ledger: "", cats: [], accounts: [], pays: "" })}>
+            Clear
+          </Button>
+        </div>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
         <Card>
           <CardBody>
@@ -388,11 +477,15 @@ export default function ScheduledPage() {
         <EmptyState title="Nothing scheduled yet">Add the mortgage, the car payment and each person&apos;s monthly contribution.</EmptyState>
       ) : (
         <>
+          {(query.trim() !== "" || filterCount > 0) && !groups.upcoming.length && !groups.later.length && !groups.inactive.length && (
+            <p className="text-sm text-default-500 mb-4">Nothing scheduled matches{query.trim() ? ` “${query.trim()}”` : " these filters"}.</p>
+          )}
           <Section title="Upcoming" rows={groups.upcoming} hint="next 30 days" />
           <Section title="Later" rows={groups.later} />
           <Section title="Inactive" rows={groups.inactive} hint="paused, ended or one-time and done" />
         </>
       )}
+      </ScheduleFiltersPane>
 
       <Modal isOpen={!!form} onClose={() => setForm(null)} size="2xl" scrollBehavior="inside">
         <ModalContent>

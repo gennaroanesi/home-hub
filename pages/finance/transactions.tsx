@@ -467,7 +467,7 @@ export default function TransactionsPage() {
         ledgers={owners.length ? [HOUSEHOLD_LEDGER, ...owners.map((p) => p.id)].map((k) => ({ key: k, name: ledgerLabel(k, refs.people) })) : []}
         groups={[{ id: NONE, name: "No group" }, ...refs.groups]}
         matching={rows.length}
-      />
+      >
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-3">
         <Select {...FILTER_SELECT} size="sm" label="Period" isDisabled={!!scheduleFilter} description={scheduleFilter ? "All dates: showing one schedule's payments" : undefined} selectedKeys={[period]} onChange={(e) => e.target.value && setPeriod(e.target.value)}>
           {periodOptions.map((o) => (
@@ -481,7 +481,7 @@ export default function TransactionsPage() {
           </>
         )}
         <Input size="sm" label="Search" value={query} onValueChange={setQuery} startContent={<FaSearch className="text-default-400" />} isClearable onClear={() => setQuery("")} className="lg:col-span-2" />
-        <Button size="lg" variant="flat" className="h-12" startContent={<FaFilter />} onPress={() => setPaneOpen(true)}>
+        <Button size="lg" variant="flat" className="h-12" startContent={<FaFilter />} onPress={() => setPaneOpen((o) => !o)}>
           Filters{filterCount ? ` · ${filterCount}` : ""}
           {sort !== "newest" ? ` · ↕ ${TX_SORT_LABELS[sort]}` : ""}
         </Button>
@@ -667,6 +667,7 @@ export default function TransactionsPage() {
           await quietReload();
         }}
       />
+      </TransactionFiltersPane>
     </FinanceShell>
   );
 }

@@ -1080,7 +1080,7 @@ export const saveFinanceSchedule = defineOp({
   domain: "finance",
   access: "write",
   description:
-    "Create or change a scheduled transaction on a household account: the mortgage, car payment, a utility, insurance, or a person's regular contribution into the joint account. Amount is the usual amount (sign is set from type: EXPENSE out, INCOME in). nextDate is the next time it's due; cadence how often; monthly-ish ones recur on nextDate's day of the month, or on each month's last day with lastDayOfMonth (nextDate is moved to that month's end). matchPattern (a word from the bank description, e.g. 'ROCKET MORTGAGE') lets the sync link posted transactions and roll nextDate forward. autopay false means someone has to pay it by hand. Set active false to stop one. Without accountId it goes on the household's checking account. With recurringId, only the fields given change; markPaid with recurringId records it as paid by hand: nextDate moves one step on (a one-time one is switched off).",
+    "Create or change a scheduled transaction on a household account: the mortgage, car payment, a utility, insurance, or a person's regular contribution into the joint account. Amount is the usual amount (sign is set from type: EXPENSE out, INCOME in). nextDate is the next time it's due; cadence how often; monthly-ish ones recur on nextDate's day of the month, or on each month's last day with lastDayOfMonth (nextDate is moved to that month's end). matchPattern (a word from the bank description, e.g. 'ROCKET MORTGAGE') lets the sync link posted transactions and roll nextDate forward. autopay true means it pays itself (default false: someone pays it by hand). Set active false to stop one. Without accountId it goes on the household's checking account. With recurringId, only the fields given change; markPaid with recurringId records it as paid by hand: nextDate moves one step on (a one-time one is switched off).",
   input: z.object({
     recurringId: z.string().optional(),
     description: z.string().optional(),
@@ -1163,7 +1163,7 @@ export const saveFinanceSchedule = defineOp({
       lastDayOfMonth: input.lastDayOfMonth ?? false,
       personId: personId ?? null,
       ledger: ledger ?? null,
-      autopay: input.autopay ?? true,
+      autopay: input.autopay ?? false,
       active: input.active ?? true,
     });
     if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Save failed");

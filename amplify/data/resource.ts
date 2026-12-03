@@ -1250,7 +1250,7 @@ const schema = a
         // of startDate's day (lib/finance/dates.ts monthlyAnchor).
         lastDayOfMonth: a.boolean(),
         active: a.boolean().default(true),
-        autopay: a.boolean().default(true), // false = someone has to pay it by hand
+        autopay: a.boolean().default(false), // false (the default for new ones) = someone pays it by hand
         personId: a.id(), // contributor for INCOME rules
         goalId: a.id(),
         spendGroupId: a.id(),

@@ -2,9 +2,11 @@
 // list_finance_schedules: due in the next 30 days, later, and stopped ones.
 // Tap one to edit it or mark it paid by hand (save_finance_schedule
 // markPaid rolls the due date one step); + adds one (ScheduleFormModal).
+// The search box filters by description, category, account, person or
+// amount (scheduleMatches, shared with the web page).
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp } from "../../../lib/ops";
@@ -14,6 +16,7 @@ import { useLinkParam } from "../../../components/useLinkParam";
 import { Card, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
 import { addDays, occurrencesBetween, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
 import { isScheduleLive, nextDueAfterPaid } from "../../../../lib/finance/recurring";
+import { scheduleMatches } from "../../../../lib/finance/schedule-search";
 
 type Result = OpResultOf<"list_finance_schedules">;
 
@@ -25,6 +28,7 @@ export default function FinanceScheduled() {
   const [form, setForm] = useState<{ schedule: FinanceSchedule | null } | null>(null);
   // The schedule whose payments are open (also from a /finance/scheduled?schedule= link).
   const [historyFor, setHistoryFor] = useState<FinanceSchedule | null>(null);
+  const [query, setQuery] = useState("");
   const today = todayIso();
 
   const load = useCallback(async () => {
@@ -53,7 +57,8 @@ export default function FinanceScheduled() {
   }
 
   const groups = useMemo(() => {
-    const rows = data?.schedules ?? [];
+    const toName = (id: string | null) => (id ? accounts.find((a) => a.id === id)?.name : null);
+    const rows = (data?.schedules ?? []).filter((s) => scheduleMatches(s, query, [s.account, s.person, toName(s.toAccountId)]));
     const horizon = addDays(today, 30);
     // Same split as the web page: a past-due active one stays "live" until paid.
     const live = rows.filter((s) => isScheduleLive(s as any, today) || (s.active && s.nextDate && s.nextDate < today));
@@ -71,7 +76,7 @@ export default function FinanceScheduled() {
       later: live.filter((s) => !s.nextDate || s.nextDate > horizon),
       inactive: rows.filter((s) => !liveIds.has(s.id)),
     };
-  }, [data, today]);
+  }, [data, today, query, accounts]);
 
   function act(s: FinanceSchedule) {
     const next = s.active ? nextDueAfterPaid(s) : null;
@@ -107,6 +112,21 @@ export default function FinanceScheduled() {
             ≈ {fmtCurrency(data.monthlyOut, { cents: false })}/month out
             {data.monthlyIn > 0 ? ` · ${fmtCurrency(data.monthlyIn, { cents: false })}/month in` : ""}
           </Text>
+          {data.schedules.length > 0 && (
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search description, category, account, amount"
+              placeholderTextColor="#999"
+              autoCorrect={false}
+              autoCapitalize="none"
+              clearButtonMode="while-editing"
+              style={{ backgroundColor: "#fff", borderWidth: 1, borderColor: "#e5e5e5", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, color: "#111" }}
+            />
+          )}
+          {query.trim() !== "" && !groups.upcoming.length && !groups.later.length && !groups.inactive.length && (
+            <Text style={fs.empty}>Nothing scheduled matches “{query.trim()}”.</Text>
+          )}
           {data.schedules.length === 0 && <Text style={fs.empty}>Nothing scheduled yet. Tap + to add the mortgage, a utility or a contribution.</Text>}
           {groups.upcoming.length > 0 && (
             <Group title="Next 30 days" rows={groups.upcoming} today={today} onPress={(s) => act((data?.schedules ?? []).find((x) => x.id === s.id) ?? s)} />

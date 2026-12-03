@@ -50,7 +50,7 @@ export function ScheduleFormModal({
   const [matchPattern, setMatchPattern] = useState("");
   // "" = its account's budget.
   const [ledger, setLedger] = useState("");
-  const [autopay, setAutopay] = useState(true);
+  const [autopay, setAutopay] = useState(false);
   const [active, setActive] = useState(true);
   const [url, setUrl] = useState("");
   const [notes, setNotes] = useState("");
@@ -75,7 +75,7 @@ export function ScheduleFormModal({
     setMatchPattern(s?.matchPattern ?? "");
     // The op reports the effective budget; keep "" when that's just the account's.
     setLedger(s && s.ledger !== accountLedger(accounts.find((a) => a.id === s.accountId)) ? s.ledger : "");
-    setAutopay(s ? s.autopay : true);
+    setAutopay(s ? s.autopay : false);
     setActive(s ? s.active : true);
     setUrl(s?.url ?? "");
     setNotes(s?.notes ?? "");
