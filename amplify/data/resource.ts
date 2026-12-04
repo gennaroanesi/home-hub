@@ -1293,6 +1293,9 @@ const schema = a
         // Household EXPENSE line: the income category that pays for it ("Income: RSUs"); spending on
         // it paid from a person's own account counts as that person's money of that kind. null = their default.
         fundedBy: a.string(),
+        // SAVINGS: every account it measures (balance change over the period,
+        // brokerage / retirement included). accountId = the first, for older apps.
+        accountIds: a.string().array(),
         // Household INCOME line with categories: also the person's default (takes their untagged money).
         fundingDefault: a.boolean(),
       })

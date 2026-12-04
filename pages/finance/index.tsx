@@ -22,12 +22,12 @@ import { financeClient } from "@/components/finance/client";
 import { BudgetBar, EmptyState, Money, PersonChip, ago } from "@/components/finance/ui";
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { groupAccountsByType, householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
-import { type HouseholdBudgetView } from "@/lib/finance/budget";
+import { balanceChanges, type HouseholdBudgetView } from "@/lib/finance/budget";
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, fundedInLedger, ledgerBudget, txsForLedger, outlookAccounts, CASH_FLOW_SCOPES, type CashFlowScope } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { effectiveCategory, UNCATEGORIZED } from "@/lib/finance/categories";
 import { addDays, fmtCurrency, fmtDate, monthRange, todayIso } from "@/lib/finance/dates";
-import { listAssets, listBudgetLines, listGoals, listSchedules, listTransactions } from "@/lib/finance/data";
+import { listAssets, listBudgetLines, listGoals, listSchedules, listTransactions, savingsBalanceHistory } from "@/lib/finance/data";
 import { goalAccountIds, goalProgress, type GoalProgress } from "@/lib/finance/goals";
 import { netWorthNow } from "@/lib/finance/net-worth";
 import { lowestPoint, projectBalance, upcomingEvents, type ProjectedEvent, type ProjectionPoint } from "@/lib/finance/recurring";
@@ -55,7 +55,7 @@ export default function FinanceOverviewPage() {
   const ledgerState = useLedger(refs.people);
   const { ledger } = ledgerState;
   const ledgerIds = useMemo(() => ledgerState.people.map((p) => p.id), [ledgerState.people]);
-  const [data, setData] = useState<{ lines: any[]; txs: any[] } | null>(null);
+  const [data, setData] = useState<{ lines: any[]; txs: any[]; balances?: Map<string, number> } | null>(null);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [goals, setGoals] = useState<GoalProgress[]>([]);
   const [lastSync, setLastSync] = useState<any | null>(null);
@@ -76,7 +76,8 @@ export default function FinanceOverviewPage() {
         listAssets(financeClient),
       ]);
       setAssets(assetRows);
-      setData({ lines, txs });
+      // Savings lines on accounts are measured by balance change.
+      setData({ lines, txs, balances: balanceChanges(await savingsBalanceHistory(financeClient, lines, month.fromIso), month, today) });
       setSchedules(sched);
       setGoals(goalProgress(goalRows, refs.accounts, today).filter((g) => g.goal.active !== false));
       setLastSync(logs.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""))[0] ?? null);
@@ -102,8 +103,8 @@ export default function FinanceOverviewPage() {
   const budget: HouseholdBudgetView | null = useMemo(() => {
     if (!data) return null;
     return ledger === ALL_LEDGERS
-      ? allLedgersBudget(ledgerIds, data.lines, data.txs, schedules, refs.accounts, month, today)
-      : ledgerBudget(ledger, data.lines, data.txs, schedules, refs.accounts, month, today);
+      ? allLedgersBudget(ledgerIds, data.lines, data.txs, schedules, refs.accounts, month, today, data.balances)
+      : ledgerBudget(ledger, data.lines, data.txs, schedules, refs.accounts, month, today, data.balances);
   }, [data, ledger, ledgerIds, schedules, refs.accounts, month, today]);
   const ledgerGoals = useMemo(() => goals.filter((g) => fundedInLedger(goalAccountIds(g.goal), refs.accounts, ledger)), [goals, refs.accounts, ledger]);
   const uncategorized = useMemo(() => {

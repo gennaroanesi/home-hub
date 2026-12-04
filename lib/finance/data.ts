@@ -195,6 +195,33 @@ export async function listLoanPayments(client: Client, loanId?: string): Promise
   return rows.filter((p) => !loanId || p.loanId === loanId).sort((a, b) => b.date.localeCompare(a.date));
 }
 
+/**
+ * The daily balances of the accounts the budget's savings lines measure
+ * (budget.ts balanceChanges), from the day before `fromIso` on. One query
+ * per account (the snapshot key is accountId + date).
+ */
+export async function savingsBalanceHistory(client: Client, lines: Array<{ kind?: string | null; accountId?: string | null; accountIds?: (string | null)[] | null }>, fromIso: string): Promise<Map<string, Array<{ date: string; balance: number }>>> {
+  const ids = new Set<string>();
+  for (const l of lines) {
+    if ((l.kind ?? "EXPENSE") !== "SAVINGS") continue;
+    const acc = (l.accountIds ?? []).filter((x): x is string => !!x);
+    for (const a of acc.length ? acc : l.accountId ? [l.accountId] : []) ids.add(a);
+  }
+  const out = new Map<string, Array<{ date: string; balance: number }>>();
+  if (!client.models?.homeFinanceAccountSnapshot) return out;
+  await Promise.all(
+    [...ids].map(async (accountId) => {
+      // Filtered here: a key condition on date isn't worth the schema-name risk (see listHoldingSnapshots).
+      const rows = await listAllPages<any>({ list: (opts: any) => client.models.homeFinanceAccountSnapshot.list({ ...opts, accountId }) });
+      const since = addDaysIso(fromIso, -40);
+      out.set(accountId, rows.filter((r) => r.date >= since).map((r) => ({ date: r.date, balance: Number(r.balance ?? 0) })));
+    }),
+  );
+  return out;
+}
+
+const addDaysIso = (iso: string, n: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
 export async function listSnapshots(client: Client, fromIso?: string): Promise<any[]> {
   const rows = await listAllPages<any>(client.models.homeFinanceAccountSnapshot);
   return fromIso ? rows.filter((s) => s.date >= fromIso) : rows;

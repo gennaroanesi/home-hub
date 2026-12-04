@@ -18,8 +18,7 @@ import { addToast } from "@heroui/react";
 import { financeClient } from "@/components/finance/client";
 import type { PersonLite } from "@/components/finance/ui";
 import { callOp } from "@/lib/ops-client";
-import { BUDGET_PERIODS, BUDGET_PERIOD_LABELS, bucketCategories, budgetKind, isSpanLine, type BudgetLine, type BudgetPeriod } from "@/lib/finance/budget";
-import { isOutsideCashFlow } from "@/lib/finance/accounts";
+import { BUDGET_PERIODS, BUDGET_PERIOD_LABELS, bucketCategories, budgetKind, isSpanLine, savingsAccounts, type BudgetLine, type BudgetPeriod } from "@/lib/finance/budget";
 import { fmtDate } from "@/lib/finance/dates";
 import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
 import { SearchMultiSelect } from "@/components/search-select";
@@ -41,7 +40,10 @@ export type BudgetDraft = {
   name: string;
   categories: string[];
   personId: string;
+  /** SAVINGS: KEEP for a Keep line (what's left); otherwise the accounts are accountIds. */
   accountId: string;
+  /** SAVINGS: the accounts it measures (balance change), brokerage included. */
+  accountIds: string[];
   amount: string;
   period: BudgetPeriod;
   effectiveFrom: string;
@@ -75,7 +77,8 @@ export function draftFromLine(line: BudgetLine, effectiveFrom: string, mode?: Bu
     name: line.name,
     categories: bucketCategories(line),
     personId: line.personId ?? "",
-    accountId: line.accountId ?? (budgetKind(line) === "SAVINGS" ? KEEP : ""),
+    accountId: budgetKind(line) === "SAVINGS" && !savingsAccounts(line).length ? KEEP : "",
+    accountIds: savingsAccounts(line),
     amount: String(line.amount ?? ""),
     period: (line.period ?? "MONTHLY") as BudgetPeriod,
     effectiveFrom: span ? line.effectiveFrom! : effectiveFrom,
@@ -89,7 +92,7 @@ export function draftFromLine(line: BudgetLine, effectiveFrom: string, mode?: Bu
 }
 
 export function emptyDraft(effectiveFrom: string, patch: Partial<BudgetDraft> = {}): BudgetDraft {
-  return { mode: "range", effectiveTo: "", kind: "EXPENSE", name: "", categories: [], personId: "", accountId: "", amount: "", period: "MONTHLY", effectiveFrom, label: "", notes: "", ledger: HOUSEHOLD, fundedBy: "", fundingDefault: false, ...patch };
+  return { mode: "range", effectiveTo: "", kind: "EXPENSE", name: "", categories: [], personId: "", accountId: "", accountIds: [], amount: "", period: "MONTHLY", effectiveFrom, label: "", notes: "", ledger: HOUSEHOLD, fundedBy: "", fundingDefault: false, ...patch };
 }
 
 function rangeText(from: string | null, to: string | null): string {
@@ -141,7 +144,7 @@ export function BudgetLineModal({
     if (!d) return;
     const amount = Number(d.amount);
     if (!Number.isFinite(amount) || amount <= 0) return addToast({ title: "Enter an amount", color: "warning" });
-    if (d.kind === "SAVINGS" && !d.accountId) return addToast({ title: "Pick the savings account, or Keep (no account)", color: "warning" });
+    if (d.kind === "SAVINGS" && d.accountId !== KEEP && !d.accountIds.length) return addToast({ title: "Pick the accounts, or Keep (no account)", color: "warning" });
     if (d.kind === "EXPENSE" && d.categories.length && d.categories.every(isIncomeCategory)) {
       return addToast({ title: "Those are income categories", description: "Make this an Income line, with them under “Counts only”.", color: "warning" });
     }
@@ -155,7 +158,7 @@ export function BudgetLineModal({
       ...(d.kind === "EXPENSE"
         ? { categories: d.categories }
         : d.kind === "SAVINGS"
-          ? { accountId: d.accountId === KEEP ? null : d.accountId || undefined }
+          ? { accountIds: d.accountId === KEEP ? [] : d.accountIds }
           : { categories: d.categories.filter(isIncomeCategory), ...(personal ? {} : { personId: d.personId || undefined }), fundingDefault: d.fundingDefault && d.categories.some(isIncomeCategory) }),
       ...(d.kind !== "INCOME" ? { fundedBy: d.fundedBy || null } : {}),
       ledger: d.ledger,
@@ -237,30 +240,37 @@ export function BudgetLineModal({
               </div>
             </>
           ) : d.kind === "SAVINGS" ? (
-            <Select
-              label="Saved where"
-              selectedKeys={d.accountId ? new Set([d.accountId]) : new Set()}
-              onSelectionChange={(k) => set({ accountId: (Array.from(k as Set<string>)[0] as string) ?? "" })}
-              description={
-                d.accountId === KEEP
-                  ? "Counts what's left: income − spending − account savings" + (personal ? " − what goes to the household" : "") + ". RSUs you hold count here."
-                  : "Counts what lands in this account (minus withdrawals, not interest)."
-              }
-            >
-              {[
+            <>
+              <Select
+                label="Saved where"
+                selectedKeys={new Set([d.accountId === KEEP ? KEEP : "accounts"])}
+                onSelectionChange={(k) => set({ accountId: (Array.from(k as Set<string>)[0] as string) === KEEP ? KEEP : "" })}
+                description={
+                  d.accountId === KEEP
+                    ? "Counts what's left: income − spending − account savings" + (personal ? " − what goes to the household" : "") + ". RSUs you hold count here."
+                    : "Counts how much these accounts' balances grew over the period (daily balances): money kept, a vest you don't sell, a sale moved into a fund. Market moves count too."
+                }
+              >
+                <SelectItem key="accounts" textValue="In accounts">
+                  In accounts (balance growth)
+                </SelectItem>
                 <SelectItem key={KEEP} textValue="Keep (no account)">
                   Keep (no account): what&apos;s left
-                </SelectItem>,
-                ...accounts
-                  // Inside an invested account, fund buys and dividends would count; goals track those.
-                  .filter((a) => (a.active !== false && !isOutsideCashFlow(a.type)) || a.id === d.accountId)
-                  .map((a) => (
-                    <SelectItem key={a.id} textValue={a.name}>
-                      {a.name}
-                    </SelectItem>
-                  )),
-              ]}
-            </Select>
+                </SelectItem>
+              </Select>
+              {d.accountId !== KEEP && (
+                <SearchMultiSelect
+                  label="Accounts"
+                  placeholder="Savings, brokerage, 401(k)…"
+                  value={d.accountIds}
+                  onChange={(accountIds) => set({ accountIds })}
+                  options={accounts
+                    // Money is kept in these; loans and cards don't hold savings.
+                    .filter((a) => (a.active !== false && a.type !== "LOAN" && a.type !== "CREDIT") || d.accountIds.includes(a.id))
+                    .map((a) => ({ key: a.id, label: a.name }))}
+                />
+              )}
+            </>
           ) : (
             <>
               <SearchMultiSelect

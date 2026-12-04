@@ -20,11 +20,13 @@ import {
   type BudgetLine,
   type SeriesWrite,
   spanRange,
+  balanceChanges,
+  savingsAccounts,
 } from "../finance/budget";
 import { filterTransactions, sortTransactions, txTotals, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
-import { listAccountTransactions, listAccounts, listBudgetLines, listPaychecks, listCategoryRules, listGoalMilestones, listGoals, listHoldingSnapshots, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
+import { listAccountTransactions, listAccounts, listBudgetLines, listPaychecks, savingsBalanceHistory, listCategoryRules, listGoalMilestones, listGoals, listHoldingSnapshots, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
 import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
@@ -248,10 +250,12 @@ export const getFinanceSummary = defineOp({
     const active = accounts.filter((a) => a.active !== false && mine(a));
     // Invested accounts count only for income (an RSU vest tagged Income: RSU).
     const txs = budgetRows(await listTransactions(ctx.client, { ...window, accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
+    // Savings lines on accounts are measured by balance change (balanceChanges).
+    const balances = balanceChanges(await savingsBalanceHistory(ctx.client, lines, window.fromIso), window, today);
     const view =
       ledger === ALL_LEDGERS
-        ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, window, today)
-        : ledgerBudget(ledger, lines, txs, schedules, accounts, window, today);
+        ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, window, today, balances)
+        : ledgerBudget(ledger, lines, txs, schedules, accounts, window, today, balances);
 
     // Next 14 days of scheduled money movement on checking accounts (outlookAccounts:
     // every checking account for the household, a person's own for theirs).
@@ -288,7 +292,7 @@ export const getFinanceSummary = defineOp({
         lowPoint: lowByAccount.get(a.id) ?? null,
       })),
       contributions: view.incomeViews.map((v) => ({ name: v.line.name, person: nameOf(folks, v.line.personId) ?? null, period: v.line.period ?? "MONTHLY", planned: r2(v.budgeted), received: r2(v.spent) })),
-      savings: view.savingsViews.map((v) => ({ name: v.line.name, account: accounts.find((a) => a.id === v.line.accountId)?.name ?? null, planned: r2(v.budgeted), saved: r2(v.spent) })),
+      savings: view.savingsViews.map((v) => ({ name: v.line.name, account: savingsAccounts(v.line).map((id) => accounts.find((a) => a.id === id)?.name ?? "?").join(", ") || null, planned: r2(v.budgeted), saved: r2(v.spent) })),
       budget: {
         planned: r2(view.planned),
         received: r2(view.received),
@@ -407,7 +411,7 @@ export const getFinanceBudget = defineOp({
     spentTotal: z.number(),
     overspend: z.number(),
     contributions: z.array(PlanLineOut.extend({ personId: z.string().nullable(), person: z.string().nullable() })),
-    savings: z.array(PlanLineOut.extend({ accountId: z.string().nullable(), account: z.string().nullable() })),
+    savings: z.array(PlanLineOut.extend({ accountId: z.string().nullable(), accountIds: z.array(z.string()).describe("Every account it measures (balance change); [] = a Keep line"), account: z.string().nullable().describe("Their names, comma-separated") })),
     lines: z.array(
       z.object({
         seriesId: z.string(),
@@ -467,10 +471,12 @@ export const getFinanceBudget = defineOp({
     const ledger = (await ledgerRef(ctx, input.ledger, { allowAll: true })) ?? HOUSEHOLD;
     const [accounts, lines, schedules, folks] = await Promise.all([listAccounts(ctx.client), listBudgetLines(ctx.client), listSchedules(ctx.client), people(ctx)]);
     const txs = budgetRows(await listTransactions(ctx.client, { ...budgetTxRange(lines, range), accountIds: budgetAccounts(accounts).map((a) => a.id) }), accounts);
+    // Savings lines on accounts are measured by balance change (balanceChanges).
+    const balances = balanceChanges(await savingsBalanceHistory(ctx.client, lines, range.fromIso), range, today);
     const full =
       ledger === ALL_LEDGERS
-        ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today)
-        : ledgerBudget(ledger, lines, txs, schedules, accounts, range, today);
+        ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today, balances)
+        : ledgerBudget(ledger, lines, txs, schedules, accounts, range, today, balances);
     const view = filterLedgerView(full, include);
     const fundingName = (f: string | null | undefined) => (f ? (lines.find((l) => l.seriesId === f)?.name ?? f) : null);
     const plan = (v: (typeof view.incomeViews)[number]) => ({
@@ -523,7 +529,12 @@ export const getFinanceBudget = defineOp({
       spentTotal: r2(view.spentTotal),
       overspend: r2(view.overspend),
       contributions: view.incomeViews.map((v) => ({ ...plan(v), personId: v.line.personId ?? null, person: nameOf(folks, v.line.personId) })),
-      savings: view.savingsViews.map((v) => ({ ...plan(v), accountId: v.line.accountId ?? null, account: accounts.find((a) => a.id === v.line.accountId)?.name ?? null })),
+      savings: view.savingsViews.map((v) => ({
+        ...plan(v),
+        accountId: savingsAccounts(v.line)[0] ?? null,
+        accountIds: savingsAccounts(v.line),
+        account: savingsAccounts(v.line).map((id) => accounts.find((a) => a.id === id)?.name ?? "?").join(", ") || null,
+      })),
       lines: view.expenseViews.map((v) => ({
         seriesId: v.line.seriesId,
         id: v.line.id,
@@ -896,7 +907,7 @@ export const saveFinanceBudget = defineOp({
   domain: "finance",
   access: "write",
   description:
-    "Create or change a household budget line. EXPENSE lines cap spending over a set of categories ('Groceries & dining $1,200/month' covering Groceries, Dining, Food Delivery); INCOME lines record what a person plans to contribute to the joint account each month; SAVINGS lines plan what moves into a savings account each month (accountId or accountName), measured by what actually lands there, or, with no account, what's kept (income − spending − account savings − sent to the household: RSUs held). INCOME lines may name income categories ('Income: RSU') to measure just those deposits (an RSU vest in brokerage tagged so counts); without, they share the person's other income. A one-off EXPENSE line (period ONCE) with effectiveFrom and effectiveTo is one amount for those dates ('$3,000 on baby furniture until the birth'): tracked against everything spent between them, no monthly pacing (get_finance_budget's spans). Sub-categories are named 'Parent: Child' ('Baby: Furniture'); a line on the parent covers them, a line on the sub-category takes it over. Budgets are versioned: changing one (pass seriesId) sets it from effectiveFrom (default the 1st of this month) to effectiveTo (default: until the next existing version), trimming or splitting the versions around it, so other months keep the budget they had. A change with exactly a version's dates (or versionId alone) corrects it in place; removeVersionId deletes one. Pass endOn with seriesId to stop a budget. A category can only be in one spending line at a time. Use get_finance_summary to see the lines and their seriesIds.",
+    "Create or change a household budget line. EXPENSE lines cap spending over a set of categories ('Groceries & dining $1,200/month' covering Groceries, Dining, Food Delivery); INCOME lines record what a person plans to contribute to the joint account each month; SAVINGS lines plan what's kept each period in one or more accounts (accountIds: savings, brokerage, retirement), measured by how much their balances grew over the period (daily snapshots, so a vest held or a sale moved into a fund counts, and so do market moves), or, with no account, what's kept (income − spending − account savings − sent to the household: RSUs held). INCOME lines may name income categories ('Income: RSU') to measure just those deposits (an RSU vest in brokerage tagged so counts); without, they share the person's other income. A one-off EXPENSE line (period ONCE) with effectiveFrom and effectiveTo is one amount for those dates ('$3,000 on baby furniture until the birth'): tracked against everything spent between them, no monthly pacing (get_finance_budget's spans). Sub-categories are named 'Parent: Child' ('Baby: Furniture'); a line on the parent covers them, a line on the sub-category takes it over. Budgets are versioned: changing one (pass seriesId) sets it from effectiveFrom (default the 1st of this month) to effectiveTo (default: until the next existing version), trimming or splitting the versions around it, so other months keep the budget they had. A change with exactly a version's dates (or versionId alone) corrects it in place; removeVersionId deletes one. Pass endOn with seriesId to stop a budget. A category can only be in one spending line at a time. Use get_finance_summary to see the lines and their seriesIds.",
   input: z.object({
     seriesId: z.string().optional().describe("Budget to change; leave out to create one."),
     name: z.string().optional(),
@@ -905,6 +916,7 @@ export const saveFinanceBudget = defineOp({
     personName: z.string().optional(),
     accountId: z.string().nullable().optional().describe("SAVINGS: the account the money goes into. null (or none on create) = a Keep line: no account, measured as what's left in the budget (income − spending − account savings − what a person sent to the household), e.g. RSUs held."),
     accountName: z.string().optional(),
+    accountIds: z.array(z.string()).nullable().optional().describe("SAVINGS: every account it measures (ids or names), brokerage and retirement included; replaces accountId. Saved = how much their balances grew over the period (daily snapshots: money kept, and market moves too). [] or null = a Keep line."),
     categories: z.array(z.string()).optional().describe("EXPENSE: categories the line covers ('Baby' also covers 'Baby: Furniture'). A new sub-category is created just by naming it here."),
     amount: z.number().positive().optional(),
     period: z.enum(["MONTHLY", "QUARTERLY", "ANNUALLY", "ONCE"]).optional().describe("Default MONTHLY."),
@@ -937,7 +949,8 @@ export const saveFinanceBudget = defineOp({
       name: l.name,
       kind: l.kind ?? "EXPENSE",
       person: nameOf(folks, l.personId),
-      account: accounts.find((a) => a.id === l.accountId)?.name ?? null,
+      account: savingsAccounts(l).map((id) => accounts.find((a) => a.id === id)?.name ?? "?").join(", ") || null,
+      accountIds: savingsAccounts(l),
       categories: bucketCategories(l),
       amount: l.amount,
       period: l.period ?? "MONTHLY",
@@ -1003,15 +1016,18 @@ export const saveFinanceBudget = defineOp({
     if (kind === "INCOME" && categories.some((c) => !isIncomeCategory(c))) {
       throw new OpError(`An income line measures income categories ("Income: RSU", "Income: Bonus"); not ${categories.filter((c) => !isIncomeCategory(c)).join(", ")}`);
     }
-    let savingsAccount: string | null = input.accountId === null ? null : (base?.accountId ?? null);
-    if (input.accountId || input.accountName) {
-      const want = input.accountName?.trim().toLowerCase();
-      const acc = accounts.find((a) => (input.accountId ? a.id === input.accountId : a.name.toLowerCase() === want));
-      if (!acc) throw new OpError(`No account ${input.accountId ?? input.accountName}. Accounts: ${accounts.map((a) => a.name).join(", ") || "none"}`);
-      // Inside an invested account, fund buys and dividends would move "saved" around; goals track these.
-      if (isInvested(acc.type)) throw new OpError(`${acc.name} is an investment account, which a savings line can't track (fund buys and dividends would count). Point a goal at it instead.`);
-      savingsAccount = acc.id;
-    }
+    // Savings accounts: accountIds (ids or names) replaces the older single accountId / accountName.
+    let savingsIds: string[] = input.accountId === null ? [] : base ? savingsAccounts(base) : [];
+    const findAccount = (ref: string) => {
+      const want = ref.trim().toLowerCase();
+      const acc = accounts.find((a) => a.id === ref) ?? accounts.find((a) => a.name.toLowerCase() === want);
+      if (!acc) throw new OpError(`No account ${ref}. Accounts: ${accounts.map((a) => a.name).join(", ") || "none"}`);
+      if (acc.type === "LOAN" || acc.type === "CREDIT") throw new OpError(`${acc.name} is a ${acc.type === "LOAN" ? "loan" : "card"}; a savings line measures accounts money is kept in.`);
+      return acc.id;
+    };
+    if (input.accountIds !== undefined) savingsIds = [...new Set((input.accountIds ?? []).map(findAccount))];
+    else if (input.accountId || input.accountName) savingsIds = [findAccount(input.accountId ?? input.accountName!)];
+    const savingsAccount: string | null = savingsIds[0] ?? null;
 
     // A category may sit in only one spending line at a time: check every
     // date in the range where another line's version starts.
@@ -1047,13 +1063,13 @@ export const saveFinanceBudget = defineOp({
     // income line per person, one savings line per account, one Keep line,
     // one everything-else line, per budget.
     {
-      const probe = { id: "probe", seriesId: input.seriesId ?? "new", name, kind, personId: kind === "INCOME" ? contributor : null, accountId: kind === "SAVINGS" ? savingsAccount : null, categories, amount, period: input.period ?? base?.period ?? "MONTHLY", effectiveFrom, effectiveTo, ledger: ledger === HOUSEHOLD ? null : ledger, fundedBy, fundingDefault } as BudgetLine;
+      const probe = { id: "probe", seriesId: input.seriesId ?? "new", name, kind, personId: kind === "INCOME" ? contributor : null, accountId: kind === "SAVINGS" ? savingsAccount : null, accountIds: kind === "SAVINGS" ? savingsIds : null, categories, amount, period: input.period ?? base?.period ?? "MONTHLY", effectiveFrom, effectiveTo, ledger: ledger === HOUSEHOLD ? null : ledger, fundedBy, fundingDefault } as BudgetLine;
       const slot = budgetSlot(probe);
       if (slot) {
         const dates = [effectiveFrom, ...lines.map((l) => l.effectiveFrom ?? "").filter((d) => d > effectiveFrom && (effectiveTo == null || d <= effectiveTo))];
         for (const d of [...new Set(dates)]) {
           const clash = slotClash(probe, lines, d);
-          if (clash) throw new OpError(`"${clash.name}" is already the ${slot.what} in this budget on ${d}; two would have to split one amount. Give this one Count only categories (income), another account (savings), or end "${clash.name}" first.`);
+          if (clash) throw new OpError(`"${clash.name}" is already the ${slot.what} in this budget on ${d}; two would have to split one amount. Give this one Count only categories (income), other accounts (savings lines can't share an account), or end "${clash.name}" first.`);
         }
       }
     }
@@ -1063,6 +1079,7 @@ export const saveFinanceBudget = defineOp({
       kind,
       personId: kind === "INCOME" ? contributor : null,
       accountId: kind === "SAVINGS" ? savingsAccount : null,
+      accountIds: kind === "SAVINGS" && savingsIds.length ? savingsIds : null,
       // Income lines may name income categories ("Income: RSU") to measure just those.
       categories: kind === "EXPENSE" || kind === "INCOME" ? categories : [],
       amount,

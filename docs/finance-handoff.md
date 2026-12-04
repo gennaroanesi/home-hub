@@ -22,10 +22,17 @@ Household differences from gennaroanesi.com:
   per person.
 - **Mortgage and car are ordinary budgeted spending.** Only transfers between
   tracked accounts and card payments are left out.
-- **Savings is a budget line, not spending.** A SAVINGS line names an
-  account (`accountId`) and an amount per period; actual = what landed in
-  that account in the period, minus withdrawals, not counting interest
-  (`savedByAccount` in `lib/finance/budget.ts`). The money moves as a
+- **Savings is a budget line, not spending.** A SAVINGS line names one
+  or more accounts (`accountIds`, older rows `accountId`; `savingsAccounts`)
+  and an amount per period, checking, savings or invested (brokerage,
+  retirement: keeping a vest or buying an index fund is saving). Actual =
+  the growth of the accounts' summed balance over the period from the daily
+  snapshots (`balanceChanges`: last snapshot up to the period end / today
+  minus the last one before it starts), so market moves count too; an
+  account with no snapshots falls back to what landed in it minus
+  withdrawals (`savedByAccount` in `lib/finance/budget.ts`). The snapshots
+  are loaded by `savingsBalanceHistory` (lib/finance/data.ts) and passed to
+  `ledgerBudget` / `allLedgersBudget` as `balanceChange`. The money moves as a
   transfer, so it never shows as spending. Contributions are planned to
   cover spending + savings (`unallocated` = contributions − spending −
   savings).
@@ -46,7 +53,7 @@ Household differences from gennaroanesi.com:
   last sync). `holdingKey` is the ticker, or `FUND:<description>` for 401k
   trust funds without one. The sync owns SIMPLEFIN rows (creates, updates,
   deletes sold-out positions); MANUAL rows are left alone. A savings budget
-  line can't point at an invested account (nothing would count); a goal can.
+  line can point at an invested account (measured by balance growth).
 - **Goals can draw on several accounts.** `fundingAccountIds` (ordered;
   the older single `fundingAccountId` still reads): a retirement goal over
   both 401ks. Goals fill in priority order, each taking from its accounts in
@@ -618,7 +625,7 @@ names a stored URL sees.
 
 The budget never shares an amount by ratio; the setups that would need one are refused (change this only with the user's say-so):
 
-- One line per "slot" in a budget at a time (`budgetSlot` / `slotClash`, lib/finance/budget.ts): one untagged income line per person (more need Count only categories), one savings line per account, one Keep line, one everything-else spending line. `save_finance_budget` refuses a second; existing pairs show as a `shared-slot` issue on the budget page. (The sharing code, `shareOf`, stays only so old data still shows something until it's fixed.)
+- One line per "slot" in a budget at a time (`budgetSlot` / `slotClash`, lib/finance/budget.ts): one untagged income line per person (more need Count only categories), no two savings lines sharing an account, one Keep line, one everything-else spending line. `save_finance_budget` refuses a second; existing pairs show as a `shared-slot` issue on the budget page. (The sharing code, `shareOf`, stays only so old data still shows something until it's fixed.)
 - An itemization must add up to the charge (tax, tip, a fee: an item of its own); `update_finance_transaction` and both editors refuse otherwise. Old itemizations that don't add up are still spread by item size until they're edited.
 - Nothing is inferred about where money came from. A household contribution line with Count only categories counts only money arriving in the household tagged with them and naming the person (the RSU-sale transfer tagged "Income: RSUs" + person, an itemized deposit's item); everything else the person sends (transfers, bills paid directly) goes to their untagged line.
 - A personal budget nets by the same tags: a personal line tagged "Income: RSUs" loses what the household's RSU-tagged line took, the untagged personal line loses the untagged sends. Pay deposited straight into joint never was the person's, so its tagged amount is given back to the matching line (`directDeposits`, `sentOut` in `ledgerBudget`).

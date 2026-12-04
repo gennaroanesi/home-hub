@@ -50,6 +50,8 @@ export type BudgetLine = {
   kind?: string | null;
   personId?: string | null;
   accountId?: string | null;
+  /** SAVINGS: the accounts it measures (savingsAccounts reads this, else accountId). */
+  accountIds?: (string | null)[] | null;
   categories?: (string | null)[] | null;
   amount?: number | null;
   period?: string | null;
@@ -114,13 +116,13 @@ export function rollUpCategories(byCategory: Map<string, number>, lineCategories
  * would have to share one amount, so they aren't allowed (`slotClash`).
  * Null for lines that measure their own categories (and span lines).
  */
-export function budgetSlot(line: BudgetLine): { key: string; what: string } | null {
+export function budgetSlot(line: BudgetLine): { key: string; what: string; accounts?: string[] } | null {
   if (isSpanLine(line)) return null;
   const kind = budgetKind(line);
   const ledger = line.ledger?.trim() || "household";
   // A person's default contribution line: the one without Count only categories, or the one marked default.
   if (kind === "INCOME" && (!bucketCategories(line).length || line.fundingDefault)) return { key: `${ledger}|income|${line.personId ?? ""}`, what: "default income line for this person (no Count only categories, or marked default)" };
-  if (kind === "SAVINGS") return line.accountId ? { key: `${ledger}|savings|${line.accountId}`, what: "savings line on this account" } : { key: `${ledger}|keep|${line.fundedBy?.trim() ?? ""}`, what: line.fundedBy?.trim() ? `Keep line for ${line.fundedBy.trim()}` : "Keep line" };
+  if (kind === "SAVINGS") return savingsAccounts(line).length ? { key: `${ledger}|savings|${savingsAccounts(line).sort().join(",")}`, what: "savings line on these accounts", accounts: savingsAccounts(line) } : { key: `${ledger}|keep|${line.fundedBy?.trim() ?? ""}`, what: line.fundedBy?.trim() ? `Keep line for ${line.fundedBy.trim()}` : "Keep line" };
   if (kind === "EXPENSE" && !bucketCategories(line).length) return { key: `${ledger}|rest`, what: "everything-else spending line" };
   return null;
 }
@@ -129,7 +131,52 @@ export function budgetSlot(line: BudgetLine): { key: string; what: string } | nu
 export function slotClash(line: BudgetLine, lines: BudgetLine[], onDate: string): BudgetLine | null {
   const slot = budgetSlot(line);
   if (!slot) return null;
-  return resolveBudgetLines(lines, onDate).find((l) => l.seriesId !== line.seriesId && budgetSlot(l)?.key === slot.key) ?? null;
+  const ledger = line.ledger?.trim() || "household";
+  return (
+    resolveBudgetLines(lines, onDate).find((l) => {
+      if (l.seriesId === line.seriesId) return false;
+      const other = budgetSlot(l);
+      if (!other) return false;
+      // Savings lines clash when they share any account (each would count its whole balance).
+      if (slot.accounts && other.accounts) return (l.ledger?.trim() || "household") === ledger && other.accounts.some((a) => slot.accounts!.includes(a));
+      return other.key === slot.key;
+    }) ?? null
+  );
+}
+
+/** A savings line's accounts: `accountIds`, else the older single `accountId`; [] = a Keep line. */
+export function savingsAccounts(line: BudgetLine): string[] {
+  const ids = (line.accountIds ?? []).filter((x): x is string => !!x);
+  if (ids.length) return [...new Set(ids)];
+  return line.accountId ? [line.accountId] : [];
+}
+
+/**
+ * What each account's balance moved over a window, from its daily snapshots
+ * (homeFinanceAccountSnapshot): the last balance on or before the window's
+ * end (or today) minus the last one before it starts. An account with no
+ * snapshot before the window counts from its first one inside it; one with
+ * none at all is left out (measured by its rows instead). Savings
+ * lines on accounts are measured this way, so money kept in a brokerage
+ * (vests not sold, a sale moved into a fund) counts, and so do market moves.
+ */
+export function balanceChanges(history: Map<string, Array<{ date: string; balance: number }>>, window: DateRange, todayIso: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const endIso = window.toIso < todayIso ? window.toIso : todayIso;
+  for (const [accountId, rows] of history) {
+    // No snapshots at all: leave it to what moved in and out (savedByAccount).
+    if (!rows.length) continue;
+    const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
+    const before = [...sorted].reverse().find((r) => r.date < window.fromIso);
+    const end = [...sorted].reverse().find((r) => r.date <= endIso);
+    if (!end || end.date < window.fromIso) {
+      out.set(accountId, 0);
+      continue;
+    }
+    const start = before ?? sorted.find((r) => r.date >= window.fromIso)!;
+    out.set(accountId, Number(end.balance ?? 0) - Number(start.balance ?? 0));
+  }
+  return out;
 }
 
 export function isSpanLine(line: BudgetLine): boolean {
@@ -273,7 +320,7 @@ export function validateBudgetHistory(lines: BudgetLine[], onDate?: string): Bud
   for (const [seriesId, group] of bySeries) {
     const base = { seriesId, name: group[0].name };
     for (const l of group) {
-      if (budgetKind(l) === "SAVINGS" && !l.accountId) issues.push({ ...base, kind: "missing-account", lineIds: [l.id], detail: "no savings account, so nothing can count toward it" });
+      if (budgetKind(l) === "SAVINGS" && !savingsAccounts(l).length) issues.push({ ...base, kind: "missing-account", lineIds: [l.id], detail: "no savings account, so nothing can count toward it" });
       if (!l.effectiveFrom) issues.push({ ...base, kind: "missing-from", lineIds: [l.id], detail: "no start date, so it never applies" });
       else if (l.effectiveTo != null && l.effectiveTo < l.effectiveFrom)
         issues.push({ ...base, kind: "reversed-range", lineIds: [l.id], detail: `ends ${l.effectiveTo}, before it starts ${l.effectiveFrom}` });
@@ -362,6 +409,7 @@ const valuesOf = (l: BudgetLine): LineValues => ({
   kind: l.kind ?? "EXPENSE",
   personId: l.personId ?? null,
   accountId: l.accountId ?? null,
+  accountIds: l.accountIds ?? null,
   categories: l.categories ?? [],
   amount: l.amount ?? 0,
   period: l.period ?? "MONTHLY",
@@ -376,7 +424,7 @@ const valuesOf = (l: BudgetLine): LineValues => ({
 /** Same budget, ignoring dates and label/notes. */
 function sameValues(a: BudgetLine, b: BudgetLine): boolean {
   const key = (l: BudgetLine) =>
-    JSON.stringify([budgetKind(l), l.ledger ?? null, l.name, l.personId ?? null, l.accountId ?? null, bucketCategories(l).sort(), Number(l.amount ?? 0), l.period ?? "MONTHLY", l.fundedBy ?? null, !!l.fundingDefault]);
+    JSON.stringify([budgetKind(l), l.ledger ?? null, l.name, l.personId ?? null, savingsAccounts(l).sort(), bucketCategories(l).sort(), Number(l.amount ?? 0), l.period ?? "MONTHLY", l.fundedBy ?? null, !!l.fundingDefault]);
   return key(a) === key(b);
 }
 
@@ -733,7 +781,9 @@ export function computeLineView(
     kind === "INCOME"
       ? receivedByPersonId.get(line.personId ?? "") ?? 0
       : kind === "SAVINGS"
-        ? savedByAccountId.get(line.accountId ?? "") ?? 0
+        ? savingsAccounts(line).length
+          ? savingsAccounts(line).reduce((sum, a) => sum + (savedByAccountId.get(a) ?? 0), 0)
+          : savedByAccountId.get("") ?? 0 // a Keep line: applyKeepLines passes what's kept under ""
         : sum(spentByCat);
   const committed = kind === "EXPENSE" ? sum(committedByCat) : 0;
   const elapsed = elapsedFraction(window, todayIso);
@@ -892,6 +942,8 @@ export function householdBudget(
    * are measured net of it (ledger.ts ledgerBudget).
    */
   sentOut?: Array<{ categories: string[]; amount: number }>,
+  /** Per account, its balance change over the window (balanceChanges): savings lines on those accounts read it. */
+  balanceChange?: Map<string, number>,
 ): HouseholdBudgetView {
   const inForce = linesForWindow(
     lines.filter((l) => !isSpanLine(l)),
@@ -905,7 +957,9 @@ export function householdBudget(
   const committed = rollUpCategories(committedByCategory(rules, window), lineCats);
   const received = receivedByPerson(txs, window);
   for (const [person, byTag] of inKind ?? []) received.set(person, (received.get(person) ?? 0) + [...byTag.values()].reduce((s, n) => s + n, 0));
+  // Accounts with balance history are measured by it (balanceChanges); the rest by what moved in and out.
   const saved = savedByAccount(txs, window);
+  for (const [id, n] of balanceChange ?? []) saved.set(id, n);
   // Several lines can share a person (monthly + a quarterly travel fund) or a
   // savings account. Money isn't tagged to a line, so each gets a share of
   // what came in proportional to what it plans; otherwise every line would
@@ -948,9 +1002,8 @@ export function householdBudget(
       return computeLineView(l, window, spentByCat, committed, mine, todayIso, saved);
     }
     if (kind === "SAVINGS") {
-      const peers = inForce.filter((p) => budgetKind(p) === "SAVINGS" && (p.accountId ?? "") === (l.accountId ?? ""));
-      const mine = new Map([[l.accountId ?? "", shareOf(l, peers, saved.get(l.accountId ?? "") ?? 0)]]);
-      return computeLineView(l, window, spentByCat, committed, received, todayIso, mine);
+      // Lines in force can't share an account (slotClash), so each counts its accounts whole.
+      return computeLineView(l, window, spentByCat, committed, received, todayIso, saved);
     }
     if (isCatchAllLine(l)) {
       // Everything no line covers, shared by plan when there are several.
@@ -1007,9 +1060,9 @@ export function householdBudget(
  * what they plan. Safe to run again with a different `alsoOut`.
  */
 export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, alsoOut = 0): HouseholdBudgetView {
-  const keep = view.savingsViews.filter((v) => !v.line.accountId);
+  const keep = view.savingsViews.filter((v) => !savingsAccounts(v.line).length);
   if (!keep.length) return view;
-  const intoAccounts = view.savingsViews.filter((v) => !!v.line.accountId).reduce((s, v) => s + v.spent, 0);
+  const intoAccounts = view.savingsViews.filter((v) => savingsAccounts(v.line).length > 0).reduce((s, v) => s + v.spent, 0);
   const left = view.received - view.spentTotal - intoAccounts - alsoOut;
   // A Keep line funded by an income category keeps what's left of that
   // income: its income lines (already net of what went to the household),
@@ -1022,13 +1075,13 @@ export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, also
     view.incomeViews.filter((v) => fundedLine(tag)(v.line)).reduce((s, v) => s + v.spent, 0) -
     view.expenseViews.filter((v) => tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0) -
     (view.spanViews ?? []).filter((v) => tagOf(v.line) === tag).reduce((s, v) => s + (v.inWindow?.spent ?? 0), 0) -
-    view.savingsViews.filter((v) => !!v.line.accountId && tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0);
+    view.savingsViews.filter((v) => savingsAccounts(v.line).length > 0 && tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0);
   const keptBySource = new Map(keep.filter((v) => tagOf(v.line)).map((v) => [v.line.seriesId, leftOf(tagOf(v.line))]));
   const rest = left - [...keptBySource.values()].reduce((s, n) => s + n, 0);
   const unfunded = keep.filter((v) => !tagOf(v.line));
   const none = new Map<string, number>();
   const savingsViews = view.savingsViews.map((v) => {
-    if (v.line.accountId) return v;
+    if (savingsAccounts(v.line).length) return v;
     const kept = keptBySource.get(v.line.seriesId) ?? (unfunded.length ? rest / unfunded.length : 0);
     return computeLineView(v.line, view.window, none, none, none, todayIso, new Map([["", kept]]));
   });

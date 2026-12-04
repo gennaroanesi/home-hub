@@ -33,6 +33,8 @@ import {
   budgetTransactions,
   budgetTxRange,
   spanRange,
+  balanceChanges,
+  savingsAccounts,
   householdBudget,
   listBudgetSeries,
   seedFromHistory,
@@ -46,7 +48,7 @@ import { periodContaining } from "@/lib/finance/periods";
 import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
 import { CadenceFilter, useCadenceFilter } from "@/components/finance/cadence-filter";
 import { householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
-import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
+import { listBudgetLines, listSchedules, listTransactions, savingsBalanceHistory } from "@/lib/finance/data";
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, ledgerBudget, ledgerLabel, linesForLedger, paidDirectlyOnLine, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { SearchSelect } from "@/components/search-select";
@@ -67,6 +69,7 @@ export default function BudgetPage() {
   const [lines, setLines] = useState<BudgetLine[]>([]);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [txs, setTxs] = useState<any[]>([]);
+  const [balanceHistory, setBalanceHistory] = useState<Map<string, Array<{ date: string; balance: number }>>>(new Map());
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [draft, setDraft] = useState<BudgetDraft | null>(null);
@@ -85,6 +88,8 @@ export default function BudgetPage() {
       const [l, s] = await Promise.all([listBudgetLines(financeClient), listSchedules(financeClient)]);
       // Lines for a stretch of dates count everything since they started.
       const t = budgetRows(await listTransactions(financeClient, { ...budgetTxRange(l, range), accountIds: activeAccountIds }), refs.accounts);
+      // Savings lines on accounts are measured by balance change.
+      setBalanceHistory(await savingsBalanceHistory(financeClient, l, range.fromIso));
       setLines(l);
       setSchedules(s);
       setTxs(t);
@@ -103,9 +108,9 @@ export default function BudgetPage() {
   const fullView = useMemo(
     () =>
       ledger === ALL_LEDGERS
-        ? allLedgersBudget(ledgerPeopleList.map((p) => p.id), lines, txs, schedules, refs.accounts, range, today)
-        : ledgerBudget(ledger, lines, txs, schedules, refs.accounts, range, today),
-    [ledger, ledgerPeopleList, lines, txs, schedules, refs.accounts, range, today],
+        ? allLedgersBudget(ledgerPeopleList.map((p) => p.id), lines, txs, schedules, refs.accounts, range, today, balanceChanges(balanceHistory, range, today))
+        : ledgerBudget(ledger, lines, txs, schedules, refs.accounts, range, today, balanceChanges(balanceHistory, range, today)),
+    [ledger, ledgerPeopleList, lines, txs, schedules, refs.accounts, range, today, balanceHistory],
   );
   const view = useMemo(() => filterLedgerView(fullView, include), [fullView, include]);
   // Income / contribution lines a line can say it's paid for by (the line editor's "Paid for by").
@@ -412,7 +417,7 @@ export default function BudgetPage() {
             <CardBody className="gap-3 pt-0">
               {view.savingsViews.length === 0 ? (
                 <p className="text-sm text-default-500">
-                  No savings lines. Add one to plan what moves into a savings account each month; it&apos;s measured by what lands there.
+                  No savings lines. Add one to plan what you keep each period: on accounts (savings, brokerage) it&apos;s measured by how much their balances grew.
                   <Button size="sm" variant="light" color="primary" className="ml-2" isDisabled={ledger === ALL_LEDGERS} onPress={() => setDraft(emptyDraft(newFrom, { kind: "SAVINGS", ledger }))}>
                     Add savings
                   </Button>
@@ -422,7 +427,13 @@ export default function BudgetPage() {
                   <PlanRow
                     key={v.line.id}
                     v={v}
-                    tag={<span className="text-xs text-default-400">{refs.accounts.find((a) => a.id === v.line.accountId)?.name ?? "no account"}</span>}
+                    tag={
+                      <span className="text-xs text-default-400">
+                        {savingsAccounts(v.line).length
+                          ? savingsAccounts(v.line).map((id) => refs.accounts.find((a) => a.id === id)?.name ?? "?").join(", ") + " · balance change"
+                          : "Keep: what's left"}
+                      </span>
+                    }
                     onEdit={() => setDraft(draftFromLine(v.line, newFrom))}
                     onEnd={() => endSeries(v.line.seriesId, v.line.name)}
                   />

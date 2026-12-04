@@ -405,13 +405,15 @@ export function ledgerBudget(
   accounts: AccountLike[],
   window: DateRange,
   todayIso: string,
+  /** Per account, its balance change over the window (budget.ts balanceChanges): savings lines read it. */
+  balanceChange?: Map<string, number>,
 ): LedgerBudgetView {
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const myRules = rules.filter((r) => scheduleLedger(r, (id) => byId.get(id)) === ledger);
   const inKind = inKindContributions(txs, accounts, window);
   const fundingOf = fundingResolver(lines, window, todayIso);
   const homeTxs = withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts);
-  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), homeTxs, ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKindByFunding(txs, accounts, window, fundingOf));
+  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), homeTxs, ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKindByFunding(txs, accounts, window, fundingOf), undefined, balanceChange);
   if (ledger === HOUSEHOLD) {
     const contributionParts = new Map<string, ContributionParts & { other: number }>();
     const parts = inKindParts(txs, accounts, window, fundingOf);
@@ -442,7 +444,7 @@ export function ledgerBudget(
       if (o) o.amount = Math.max(0, o.amount - p.amount);
     }
   }
-  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, undefined, sentOut);
+  const view = householdBudget(linesForLedger(lines, ledger), withAccountContributor(txsForLedger(txs, accounts, ledger), accounts), myRules, window, todayIso, undefined, sentOut, balanceChange);
   // What left their budget for the household (transfers into joint, household
   // bills paid from their accounts) isn't theirs to keep; pay that landed in
   // the joint account directly never was in their budget, so it doesn't come off.
@@ -462,8 +464,9 @@ export function allLedgersBudget(
   accounts: AccountLike[],
   window: DateRange,
   todayIso: string,
+  balanceChange?: Map<string, number>,
 ): LedgerBudgetView {
-  const views = [HOUSEHOLD, ...ledgers.filter((l) => l !== HOUSEHOLD)].map((l) => ledgerBudget(l, lines, txs, rules, accounts, window, todayIso));
+  const views = [HOUSEHOLD, ...ledgers.filter((l) => l !== HOUSEHOLD)].map((l) => ledgerBudget(l, lines, txs, rules, accounts, window, todayIso, balanceChange));
   const tag = <V extends { line: BudgetLine }>(vs: V[], ledger: string) => vs.map((v) => ({ ...v, line: { ...v.line, ledger } }));
   // Personal income lines are net of what went to the household, so the household's contribution lines count too.
   const incomeViews = views.flatMap((v) => tag(v.incomeViews, v.ledger));

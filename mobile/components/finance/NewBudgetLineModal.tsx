@@ -55,7 +55,13 @@ export function NewBudgetLineModal({
   const accounts = useFinanceAccounts();
   const [kind, setKind] = useState<Kind>("EXPENSE");
   const [personId, setPersonId] = useState("");
+  // SAVINGS: KEEP for a Keep line, else "" with the accounts in accountIds.
   const [accountId, setAccountId] = useState("");
+  const [accountIds, setAccountIds] = useState<string[]>([]);
+  const toggleAccount = (id: string) => {
+    setAccountId("");
+    setAccountIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  };
   const [name, setName] = useState("");
   const [cats, setCats] = useState<string[]>([]);
   const [amount, setAmount] = useState("");
@@ -82,9 +88,9 @@ export function NewBudgetLineModal({
   const span = kind === "EXPENSE" && how === "SPAN";
   const n = Number(amount);
   const cashAccounts = accounts.filter((a) => a.active && !a.invested);
-  const accountSearch = useChipSearch(cashAccounts, (a) => a.name, (a) => a.id === accountId);
+  const accountSearch = useChipSearch(cashAccounts, (a) => a.name, (a) => accountIds.includes(a.id));
   // Spending with no categories = "everything else" (needs a name): what no other line covers.
-  const named = kind === "EXPENSE" ? cats.length === 1 || !!name.trim() : kind === "SAVINGS" ? !!accountId : personal || !!personId || !!name.trim();
+  const named = kind === "EXPENSE" ? cats.length === 1 || !!name.trim() : kind === "SAVINGS" ? accountId === KEEP || accountIds.length > 0 : personal || !!personId || !!name.trim();
   const canSave = named && n > 0 && !!start && (!span || (!!end && end >= start));
 
   function pickKind(k: Kind) {
@@ -109,7 +115,7 @@ export function NewBudgetLineModal({
       ...(kind === "EXPENSE"
         ? { categories: cats }
         : kind === "SAVINGS"
-          ? { accountId: accountId === KEEP ? null : accountId }
+          ? { accountIds: accountId === KEEP ? [] : accountIds }
           : { categories: cats.filter(isIncomeCategory), ...(personal ? {} : { personId: personId || undefined }) }),
       amount: n,
       period: how === "SPAN" ? "ONCE" : how,
@@ -136,13 +142,20 @@ export function NewBudgetLineModal({
       {kind === "SAVINGS" && (
         <Field
           label="Saved where"
-          hint={accountId === KEEP ? `Counts what's left: income − spending − account savings${personal ? " − what goes to the household" : ""}. RSUs held count here.` : "Counts what lands in this account (minus withdrawals, not interest)."}
+          hint={accountId === KEEP ? `Counts what's left: income − spending − account savings${personal ? " − what goes to the household" : ""}. RSUs held count here.` : "Pick one or more accounts (brokerage too): counts how much their balances grew over the period. Market moves count too."}
         >
           {accountSearch.box}
           <View style={fs.chipRow}>
-            <Chip label="Keep (no account)" on={accountId === KEEP} onPress={() => setAccountId(KEEP)} />
+            <Chip
+              label="Keep (no account)"
+              on={accountId === KEEP}
+              onPress={() => {
+                setAccountId(KEEP);
+                setAccountIds([]);
+              }}
+            />
             {accountSearch.shown.map((a) => (
-              <Chip key={a.id} label={a.name} on={accountId === a.id} onPress={() => setAccountId(a.id)} />
+              <Chip key={a.id} label={a.name} on={accountId !== KEEP && accountIds.includes(a.id)} onPress={() => toggleAccount(a.id)} />
             ))}
           </View>
         </Field>

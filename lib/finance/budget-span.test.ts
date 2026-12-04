@@ -129,3 +129,35 @@ describe("a stretch in the period's totals", () => {
     expect(householdBudget([v1, v2], txs, [], { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" }, "2027-01-15").spanViews[0].inWindow).toEqual({ budgeted: 1800, spent: 0 });
   });
 });
+
+describe("savings lines on several accounts, by balance change", () => {
+  const nov = { fromIso: "2026-11-01", toIso: "2026-11-30", label: "Nov" };
+  const hist = new Map([
+    // Brokerage: a vest held (+52k), then 42k moved out, and the price moved.
+    ["brk", [{ date: "2026-10-31", balance: 60000 }, { date: "2026-11-17", balance: 112000 }, { date: "2026-11-30", balance: 70500 }]],
+    ["sav", [{ date: "2026-10-30", balance: 1000 }, { date: "2026-11-15", balance: 1500 }]],
+    ["new", [{ date: "2026-11-10", balance: 200 }, { date: "2026-11-29", balance: 700 }]],
+  ]);
+
+  it("is the end balance minus the one before the window, summed over the line's accounts", async () => {
+    const { balanceChanges, savingsAccounts } = await import("./budget");
+    const ch = balanceChanges(hist, nov, "2026-12-04");
+    expect(Object.fromEntries(ch)).toEqual({ brk: 10500, sav: 500, new: 500 });
+    // Mid-month: up to today.
+    expect(balanceChanges(hist, nov, "2026-11-20").get("brk")).toBe(52000);
+    const line = { id: "s", seriesId: "s", name: "Kept", kind: "SAVINGS", amount: 20000, period: "MONTHLY", effectiveFrom: "2026-01-01", accountIds: ["brk", "sav"] } as BudgetLine;
+    expect(savingsAccounts(line)).toEqual(["brk", "sav"]);
+    const v = householdBudget([line], [], [], nov, "2026-12-04", undefined, undefined, ch);
+    expect(v.savingsViews[0].spent).toBe(11000);
+    expect(v.saved).toBe(11000);
+  });
+
+  it("can't share an account with another savings line in force", async () => {
+    const { slotClash } = await import("./budget");
+    const a = { id: "a", seriesId: "a", name: "A", kind: "SAVINGS", amount: 1, period: "MONTHLY", effectiveFrom: "2026-01-01", accountIds: ["brk", "sav"] } as BudgetLine;
+    const b = { id: "b", seriesId: "b", name: "B", kind: "SAVINGS", amount: 1, period: "MONTHLY", effectiveFrom: "2026-01-01", accountId: "sav" } as BudgetLine;
+    const c = { ...b, id: "c", seriesId: "c", accountId: "other" } as BudgetLine;
+    expect(slotClash(b, [a], "2026-11-01")?.name).toBe("A");
+    expect(slotClash(c, [a], "2026-11-01")).toBeNull();
+  });
+});

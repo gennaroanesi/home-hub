@@ -429,8 +429,7 @@ describe("savings lines", () => {
     });
     const unknown: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", accountName: "Nope", amount: 2000 });
     expect(unknown.error).toMatch(/No account Nope/);
-    const invested: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", accountId: "k1", amount: 2000 });
-    expect(invested.error).toMatch(/investment account/);
+    // An investment account can be measured too (by balance change); a card can't.
     const ok: any = await runOp(ctx, "save_finance_budget", { name: "Savings", kind: "SAVINGS", accountName: "joint SAVINGS", amount: 2000, effectiveFrom: "2026-01-01" });
     expect(ok.result.budget).toMatchObject({ kind: "SAVINGS", account: "Joint savings", categories: [], person: null });
 
