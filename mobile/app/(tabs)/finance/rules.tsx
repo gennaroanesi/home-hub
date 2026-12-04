@@ -31,6 +31,7 @@ import {
 } from "../../../../lib/finance/rule-tools";
 import { REFUND_LOOKBACK_DAYS } from "../../../../lib/finance/refunds";
 import { NotesField } from "../../../components/NotesField";
+import { useChipSearch } from "../../../components/ChipSearch";
 import { notePreview } from "../../../../lib/note-search";
 import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
@@ -205,6 +206,9 @@ export default function FinanceRules() {
                     {r.category ? <Tag label={r.category} /> : null}
                     {r.personId ? <Tag label={personName(r.personId)} /> : null}
                     {r.ledger ? <Tag label={`${ledgerLabel(r.ledger, people)}'s budget`} color="#efe9f5" /> : null}
+                    {(r.accountIds ?? []).filter(Boolean).map((id: string) => (
+                      <Tag key={id} label={`only ${accounts.find((a) => a.id === id)?.name ?? "an account"}`} color="#e8f1ea" />
+                    ))}
                     {r.active === false ? <Tag label="off" /> : null}
                   </View>
                   {r.notes ? (
@@ -222,7 +226,7 @@ export default function FinanceRules() {
             ))}
           </Card>
 
-          <Tester dbRows={rows} people={people} />
+          <Tester dbRows={rows} people={people} accounts={accounts} />
           <Reapply dbRows={rows} people={people} accounts={accounts} personName={personName} />
         </ScrollView>
       )}
@@ -230,6 +234,7 @@ export default function FinanceRules() {
       <RuleSheet
         rule={editing}
         people={people}
+        accounts={accounts}
         onClose={() => setEditing(null)}
         onSaved={() => {
           setEditing(null);
@@ -256,12 +261,13 @@ function Tag({ label, color }: { label: string; color?: string }) {
 /** "" = its account's budget (no ledger on the rule). */
 const ACCOUNT_LEDGER = "";
 
-function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; people: HouseholdPerson[]; onClose: () => void; onSaved: () => void }) {
+function RuleSheet({ rule, people, accounts, onClose, onSaved }: { rule: any | null; people: HouseholdPerson[]; accounts: any[]; onClose: () => void; onSaved: () => void }) {
   const isNew = !rule?.id;
   const [pattern, setPattern] = useState("");
   const [category, setCategory] = useState("");
   const [person, setPerson] = useState("");
   const [ledger, setLedger] = useState(ACCOUNT_LEDGER);
+  const [accountIds, setAccountIds] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [position, setPosition] = useState<"top" | "bottom">("top");
   const [saving, setSaving] = useState(false);
@@ -272,11 +278,14 @@ function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; peopl
     setCategory(rule.category ?? "");
     setPerson(rule.personId ?? "");
     setLedger(rule.ledger ?? ACCOUNT_LEDGER);
+    setAccountIds((rule.accountIds ?? []).filter(Boolean));
     setNotes(rule.notes ?? "");
     setPosition("top");
   }, [rule]);
 
   const regexError = useMemo(() => rulePatternError(pattern), [pattern]);
+  const accountSearch = useChipSearch(accounts, (a) => a.name ?? "", (a) => accountIds.includes(a.id));
+  const toggleAccount = (id: string) => setAccountIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   async function save() {
     const problem = ruleSaveError({ pattern, category, personId: person, ledger });
@@ -284,7 +293,7 @@ function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; peopl
     const db: any = getClient();
     setSaving(true);
     try {
-      const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, notes: notes.trim() || null };
+      const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, accountIds, notes: notes.trim() || null };
       if (isNew) {
         // Fresh list: the top / bottom position is relative to what's saved now.
         const sortOrder = newRuleSortOrder(await listCategoryRules(db), position);
@@ -307,6 +316,15 @@ function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; peopl
       </Field>
       <Field label="Category">
         <CategoryField value={category} onChange={setCategory} placeholder="None (only the person or budget)" />
+      </Field>
+      <Field label="Only in these accounts" hint="None picked = every account. A rule for an account is tried before the rules for every account.">
+        {accountSearch.box}
+        <View style={fs.chipRow}>
+          <Chip label="Every account" on={!accountIds.length} onPress={() => setAccountIds([])} />
+          {accountSearch.shown.map((a) => (
+            <Chip key={a.id} label={a.name} on={accountIds.includes(a.id)} onPress={() => toggleAccount(a.id)} />
+          ))}
+        </View>
       </Field>
       <Field label="Counts in" hint="Whose budget matching spending counts in. A budget picked by hand on a transaction, or its bill's, still wins.">
         <View style={fs.chipRow}>
@@ -340,15 +358,17 @@ function RuleSheet({ rule, people, onClose, onSaved }: { rule: any | null; peopl
 
 // ── Tester ───────────────────────────────────────────────────────────────────
 
-function Tester({ dbRows, people }: { dbRows: any[]; people: HouseholdPerson[] }) {
+function Tester({ dbRows, people, accounts }: { dbRows: any[]; people: HouseholdPerson[]; accounts: any[] }) {
   const [description, setDescription] = useState("");
   const [direction, setDirection] = useState<"out" | "in">("out");
+  const [accountId, setAccountId] = useState("");
+  const accountSearch = useChipSearch(accounts, (a) => a.name ?? "", (a) => a.id === accountId);
   const rules = useMemo(() => rulesFromDbRows(dbRows), [dbRows]);
-  const result = useMemo(() => testRules(description, direction, rules), [description, direction, rules]);
+  const result = useMemo(() => testRules(description, direction, rules, accountId || null), [description, direction, rules, accountId]);
   const ruleLine = (r: { n: number; pattern: string } | null) =>
     r ? (
       <Text style={fs.muted}>
-        Rule #{r.n} <Text style={{ fontFamily: MONO }}>{r.pattern}</Text>
+        Rule <Text style={{ fontFamily: MONO }}>{r.pattern}</Text>
       </Text>
     ) : null;
 
@@ -358,6 +378,13 @@ function Tester({ dbRows, people }: { dbRows: any[]; people: HouseholdPerson[] }
       <View style={fs.chipRow}>
         <Chip label="Money out" on={direction === "out"} onPress={() => setDirection("out")} />
         <Chip label="Money in" on={direction === "in"} onPress={() => setDirection("in")} />
+      </View>
+      {accountSearch.box}
+      <View style={fs.chipRow}>
+        <Chip label="Any account" on={!accountId} onPress={() => setAccountId("")} />
+        {accountSearch.shown.map((a) => (
+          <Chip key={a.id} label={a.name} on={accountId === a.id} onPress={() => setAccountId(a.id)} />
+        ))}
       </View>
       {result && (
         <View style={{ gap: 4 }}>

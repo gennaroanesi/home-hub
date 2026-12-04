@@ -725,6 +725,7 @@ function EditModal({
   const [group, setGroup] = useState<string>(tx.spendGroupId ?? "");
   const [notes, setNotes] = useState<string>(tx.notes ?? "");
   const [remember, setRemember] = useState(false);
+  const [rememberAccountOnly, setRememberAccountOnly] = useState(false);
   const [pattern, setPattern] = useState(suggestPattern(tx.description));
   const [saving, setSaving] = useState(false);
   const stored = useMemo(() => parseLineItems(tx), [tx]);
@@ -754,7 +755,10 @@ function EditModal({
     const next = rows.map((i) => ({ name: i.name.trim() || null, amount: Number(i.amount), category: i.category.trim(), ...(i.ledger ? { ledger: i.ledger } : {}) }));
     const before = (stored ?? []).map((i) => ({ name: i.name ?? null, amount: i.amount, category: i.category, ...(i.ledger ? { ledger: i.ledger } : {}) }));
     if (JSON.stringify(next) !== JSON.stringify(before)) input.lineItems = next.length ? next : null;
-    if (remember && pattern.trim()) input.rememberPattern = pattern.trim();
+    if (remember && pattern.trim()) {
+      input.rememberPattern = pattern.trim();
+      if (rememberAccountOnly) input.rememberForAccountOnly = true;
+    }
     if (Object.keys(input).length === 1) return onClose();
     setSaving(true);
     const r = await callOp(financeClient, "update_finance_transaction", input as any);
@@ -823,6 +827,9 @@ function EditModal({
             {remember && (
               <>
                 <Input size="sm" label="When the description contains" description="Plain text (any case) or /regex/flags. Applies the category (and contributor, on money in) above to future transactions." value={pattern} onValueChange={setPattern} />
+                <Checkbox size="sm" isSelected={rememberAccountOnly} onValueChange={setRememberAccountOnly}>
+                  Only in this account
+                </Checkbox>
               </>
             )}
           </div>

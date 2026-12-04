@@ -1379,6 +1379,9 @@ const schema = a
         // person id); null = their account's. Never overrides a budget set
         // by hand or by the transaction's bill (lib/finance/ledger.ts).
         ledger: a.string(),
+        // Only transactions in these accounts; empty = every account. A rule
+        // for an account is tried before the rules for every account.
+        accountIds: a.string().array(),
         sortOrder: a.integer().required(),
         active: a.boolean().default(true),
         notes: a.string(),

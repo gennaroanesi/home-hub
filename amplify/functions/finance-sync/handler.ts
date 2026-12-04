@@ -388,8 +388,8 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
     await log("ERROR", { ...empty, txPulled });
     return { ok: false, status: "ERROR", ...empty, txPulled, errors };
   }
-  const infer = (description: string) => inferCategory({ description, type: "EXPENSE", amount: -1 }, rules);
-  const plans: Reconciliation[] = drafts.map((d) => reconcileDraft(d, dedup.get(d.accountId), infer));
+  const infer = (accountId: string) => (description: string) => inferCategory({ accountId, description, type: "EXPENSE", amount: -1 }, rules);
+  const plans: Reconciliation[] = drafts.map((d) => reconcileDraft(d, dedup.get(d.accountId), infer(d.accountId)));
   const fresh = plans.filter((p) => p.action === "create").map((p) => p.draft);
   const updates = plans.filter((p): p is Extract<Reconciliation, { action: "update" }> => p.action === "update");
   const txDuplicate = plans.filter((p) => p.action === "skip").length;

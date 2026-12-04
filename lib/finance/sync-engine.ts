@@ -52,7 +52,7 @@ export function sfTxToDraft(sfTx: SfTransaction, accountId: string, rules?: Cate
   if (!sfTx.posted) return null;
   const description = sfTx.description || sfTx.payee || "(no description)";
   const type: TxType = sfTx.amount >= 0 ? "INCOME" : "EXPENSE";
-  const { category, personId, ledger } = classify({ type, description, amount: sfTx.amount }, rules);
+  const { category, personId, ledger } = classify({ accountId, type, description, amount: sfTx.amount }, rules);
   return {
     accountId,
     date: sfTx.posted,

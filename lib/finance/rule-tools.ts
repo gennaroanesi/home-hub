@@ -3,7 +3,7 @@
 // current rules to stored transactions (never over anything set by hand or
 // by the row's bill), and the sort orders for adding / moving a rule.
 
-import { classify, patternMatches, stripProcessorPrefix, type CategoryRule } from "./categories";
+import { classify, patternMatches, ruleAppliesToAccount, stripProcessorPrefix, type CategoryRule } from "./categories";
 import { canTakeRuleLedger } from "./ledger";
 import { findRefundPurchase, mayBeRefund, refundFields, withRefundNote } from "./refunds";
 
@@ -38,14 +38,15 @@ export function testRules(
   description: string,
   direction: "out" | "in",
   rules: CategoryRule[],
+  accountId?: string | null,
 ): { category: string | null; personId: string | null; ledger: string | null; catRule: RuleHit | null; personRule: RuleHit | null; ledgerRule: RuleHit | null } | null {
   const desc = description.trim();
   if (!desc) return null;
-  const out = classify({ description: desc, amount: direction === "out" ? -1 : 1 }, rules);
+  const out = classify({ accountId, description: desc, amount: direction === "out" ? -1 : 1 }, rules);
   const stripped = stripProcessorPrefix(desc);
   const hits = (p: string) => patternMatches(p, desc) || (stripped !== desc && patternMatches(p, stripped));
   const find = (has: (r: CategoryRule) => unknown): RuleHit | null => {
-    const i = rules.findIndex((r) => has(r) && hits(r.pattern));
+    const i = rules.findIndex((r) => has(r) && ruleAppliesToAccount(r, accountId) && hits(r.pattern));
     return i >= 0 ? { n: i + 1, ...rules[i] } : null;
   };
   return { ...out, catRule: find((r) => r.category), personRule: find((r) => r.personId), ledgerRule: find((r) => r.ledger) };
@@ -64,7 +65,7 @@ export type RuleChange = { tx: any; category?: string; personId?: string; ledger
  */
 export function planRuleChange(tx: any, rules: CategoryRule[], accountLedgerOf: (id: string) => string, purchases?: any[]): RuleChange | null {
   if (tx.type === "TRANSFER") return null;
-  const hit = classify({ description: tx.description, amount: tx.amount, type: tx.type }, rules);
+  const hit = classify({ accountId: tx.accountId, description: tx.description, amount: tx.amount, type: tx.type }, rules);
   const personId = hit.personId;
   let { category, ledger } = hit;
   const change: RuleChange = { tx };

@@ -781,6 +781,7 @@ export const updateFinanceTransaction = defineOp({
       .optional()
       .describe('Whose budget the whole charge counts in: "household" or a person\'s name or id; null = the account\'s default (joint accounts → household, a personal account → its owner). For a mixed purchase, itemize and set ledger per item instead.'),
     rememberPattern: z.string().optional().describe("Substring or /regex/flags; creates a rule at the top of the rule list."),
+    rememberForAccountOnly: z.boolean().optional().describe("With rememberPattern: the rule applies only to this transaction's account (the same merchant categorized differently per account, e.g. a car loan paid from each person's checking)."),
     unlinkSchedule: z.boolean().optional().describe("Take it off the scheduled transaction it's linked to (recurringId)."),
   }),
   output: z.object({
@@ -871,7 +872,15 @@ export const updateFinanceTransaction = defineOp({
       // rule sits on top of everything that was in force before.
       if (rows.length === 0) await seedRules(ctx);
       const top = Math.min(0, ...(await listCategoryRules(ctx.client)).map((r) => r.sortOrder ?? 0)) - 10;
-      const r = await ctx.client.models.homeFinanceCategoryRule.create({ pattern, category, personId: rulePerson, ledger: ruleLedger, sortOrder: top, active: true });
+      const r = await ctx.client.models.homeFinanceCategoryRule.create({
+        pattern,
+        category,
+        personId: rulePerson,
+        ledger: ruleLedger,
+        accountIds: input.rememberForAccountOnly && saved.accountId ? [saved.accountId] : null,
+        sortOrder: top,
+        active: true,
+      });
       if (r.errors?.length) throw new Error(r.errors[0].message);
       ruleCreated = true;
     }
@@ -2239,7 +2248,7 @@ export const importFinanceTransactions = defineOp({
     const rules = rulesFromDbRows(await listCategoryRules(ctx.client));
     const drafts = fresh.map((r) => {
       const type = r.amount >= 0 ? "INCOME" : "EXPENSE";
-      const hit = classify({ type, description: r.description, amount: r.amount }, rules);
+      const hit = classify({ accountId: account.id, type, description: r.description, amount: r.amount }, rules);
       return { ...r, accountId: account.id, type, category: r.category ?? hit.category, ruleLedger: hit.ledger, spendGroupId: null as string | null, outOfBudget: null as boolean | null, notes: null as string | null };
     });
     // A refund takes its purchase's category, budget and spend group (lib/finance/refunds.ts).

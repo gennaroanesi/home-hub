@@ -303,6 +303,17 @@ budget, `canTakeRuleLedger` never touches MANUAL or SCHEDULE (rows from before
 the field keep a non-account ledger as a choice). "Remember for similar" puts
 the budget picked in the same edit on the new rule.
 
+**Rules for particular accounts (2026-12-04).** A rule can name accounts
+(`homeFinanceCategoryRule.accountIds`, "Only in these accounts" on the Rules
+page, web and phone; empty = every account): the same "BMW BANK" payment is
+"Car: Payment M850i" from Gennaro's checking and "Car: Payment X4" from
+Cristine's. `rulesFromDbRows` puts account rules ahead of the rules for every
+account (each group in its own order) and `classify` skips a rule whose
+accounts don't include the transaction's (`ruleAppliesToAccount`), so the
+sync, the CSV import, Re-apply and the tester (which takes an account) all
+agree. "Remember for similar" can make the rule for that account only
+(`update_finance_transaction` `rememberForAccountOnly`).
+
 **Everything spent, and the income gap (2026-11-23).** "Spent in total" on
 the budget opens Transactions filtered to `dir=spending` for that budget
 and period: money out as the budget counts it (posted, not transfers / card

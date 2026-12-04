@@ -50,6 +50,7 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
   const [notes, setNotes] = useState("");
   const [group, setGroup] = useState("");
   const [remember, setRemember] = useState(false);
+  const [rememberAccountOnly, setRememberAccountOnly] = useState(false);
   const [pattern, setPattern] = useState("");
   const [items, setItems] = useState<ItemDraft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,10 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
       return Alert.alert("The items don't add up to the charge", `Add the ${fmtCurrency(Math.abs(charge - itemTotal))} difference (tax, tip…) as an item, or fix an amount.`);
     const next = rows.map((i) => ({ name: i.name.trim() || null, amount: Number(i.amount), category: i.category.trim(), ...(i.ledger ? { ledger: i.ledger } : {}) }));
     if (JSON.stringify(next) !== JSON.stringify(storedItems)) input.lineItems = next.length ? next : null;
-    if (remember && pattern.trim()) input.rememberPattern = pattern.trim();
+    if (remember && pattern.trim()) {
+      input.rememberPattern = pattern.trim();
+      if (rememberAccountOnly) input.rememberForAccountOnly = true;
+    }
     if (Object.keys(input).length === 1) return onClose();
     setBusy(true);
     const r = await callOp("update_finance_transaction", input as any);
@@ -226,6 +230,12 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
           <Field label="When the description contains" hint="Plain text (any case) or /regex/flags. Applies the category (and contributor, on money in) above to future transactions.">
             <Input value={pattern} onChangeText={setPattern} autoCapitalize="characters" autoCorrect={false} />
           </Field>
+        )}
+        {remember && (
+          <View style={ff.switchRow}>
+            <Text style={fs.textFlex}>Only in this account</Text>
+            <Switch value={rememberAccountOnly} onValueChange={setRememberAccountOnly} />
+          </View>
         )}
       </View>
 

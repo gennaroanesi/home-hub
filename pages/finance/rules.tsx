@@ -22,6 +22,7 @@ import { financeClient } from "@/components/finance/client";
 import { EmptyState, PersonChip } from "@/components/finance/ui";
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { CategoryInput } from "@/components/finance/category-input";
+import { SearchMultiSelect, SearchSelect } from "@/components/search-select";
 import { CATEGORY_RULES, rulesFromDbRows } from "@/lib/finance/categories";
 import { addDays, todayIso } from "@/lib/finance/dates";
 import { listCategoryRules, listTransactions } from "@/lib/finance/data";
@@ -167,6 +168,7 @@ export default function RulesPage() {
             <RuleList
               rules={rows}
               people={refs.people}
+              accounts={refs.accounts}
               busy={busy}
               onMove={move}
               onToggle={toggleActive}
@@ -176,7 +178,7 @@ export default function RulesPage() {
           )}
         </div>
         <div className="flex flex-col gap-4">
-          <Tester dbRows={rows} people={refs.people} />
+          <Tester dbRows={rows} people={refs.people} accounts={refs.accounts} />
           <Reapply dbRows={rows} people={refs.people} accounts={refs.accounts} />
         </div>
       </div>
@@ -210,6 +212,7 @@ export default function RulesPage() {
 function RuleList({
   rules,
   people,
+  accounts = [],
   busy,
   onMove,
   onToggle,
@@ -218,6 +221,7 @@ function RuleList({
 }: {
   rules: any[];
   people: ReturnType<typeof useFinanceRefs>["people"];
+  accounts?: any[];
   busy?: boolean;
   onMove?: (i: number, dir: -1 | 1) => void;
   onToggle?: (r: any, v: boolean) => void;
@@ -245,6 +249,11 @@ function RuleList({
                   {ledgerLabel(r.ledger, people)}&apos;s budget
                 </Chip>
               )}
+              {(r.accountIds ?? []).filter(Boolean).map((id: string) => (
+                <Chip key={id} size="sm" variant="bordered">
+                  only {accounts.find((a: any) => a.id === id)?.name ?? "an account"}
+                </Chip>
+              ))}
               {r.notes && <span className="text-xs text-default-500 italic truncate">{notePreview(r.notes)}</span>}
             </div>
           </div>
@@ -289,6 +298,7 @@ function RuleModal({
   const [category, setCategory] = useState<string>(rule.category ?? "");
   const [person, setPerson] = useState<string>(rule.personId ?? "");
   const [ledger, setLedger] = useState<string>(rule.ledger ?? "");
+  const [accountIds, setAccountIds] = useState<string[]>((rule.accountIds ?? []).filter(Boolean));
   const [notes, setNotes] = useState<string>(rule.notes ?? "");
   const [position, setPosition] = useState<"top" | "bottom">("top");
   const [saving, setSaving] = useState(false);
@@ -299,7 +309,7 @@ function RuleModal({
     const invalid = ruleSaveError({ pattern, category, personId: person, ledger });
     if (invalid) return addToast({ title: invalid, color: "warning" });
     setSaving(true);
-    const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, notes: notes.trim() || null };
+    const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, accountIds, notes: notes.trim() || null };
     let r;
     if (isNew) {
       const rows = await listCategoryRules(financeClient);
@@ -326,6 +336,14 @@ function RuleModal({
             errorMessage={regexError ?? undefined}
           />
           <CategoryInput label="Category" placeholder="Leave empty to only set the person or budget" value={category} onValueChange={setCategory} options={refs.categories} />
+          <SearchMultiSelect
+            label="Only in these accounts"
+            placeholder={accountIds.length ? "Add another…" : "Every account"}
+            description="Leave empty for every account. A rule for an account is tried before the rules for every account."
+            value={accountIds}
+            onChange={setAccountIds}
+            options={refs.accounts.map((a: any) => ({ key: a.id, label: a.name }))}
+          />
           <Select
             label="Counts in"
             description="Whose budget matching spending counts in. A budget picked by hand on a transaction, or its bill's, still wins."
@@ -366,12 +384,13 @@ function RuleModal({
 
 // ── Tester ───────────────────────────────────────────────────────────────────
 
-function Tester({ dbRows, people }: { dbRows: any[]; people: ReturnType<typeof useFinanceRefs>["people"] }) {
+function Tester({ dbRows, people, accounts }: { dbRows: any[]; people: ReturnType<typeof useFinanceRefs>["people"]; accounts: any[] }) {
   const [description, setDescription] = useState("");
   const [direction, setDirection] = useState<"out" | "in">("out");
+  const [accountId, setAccountId] = useState("");
   const rules = useMemo(() => rulesFromDbRows(dbRows), [dbRows]);
 
-  const result = useMemo(() => testRules(description, direction, rules), [description, direction, rules]);
+  const result = useMemo(() => testRules(description, direction, rules, accountId || null), [description, direction, rules, accountId]);
 
   return (
     <div className="rounded-lg border border-default-200 p-3 flex flex-col gap-2">
@@ -381,6 +400,14 @@ function Tester({ dbRows, people }: { dbRows: any[]; people: ReturnType<typeof u
         <SelectItem key="out">Money out</SelectItem>
         <SelectItem key="in">Money in</SelectItem>
       </Select>
+      <SearchSelect
+        size="sm"
+        label="Account"
+        placeholder="Any account (skips account rules)"
+        value={accountId}
+        onChange={setAccountId}
+        options={accounts.map((a: any) => ({ key: a.id, label: a.name }))}
+      />
       {result && (
         <div className="text-sm flex flex-col gap-1">
           <div className="flex items-center gap-2">
@@ -391,7 +418,7 @@ function Tester({ dbRows, people }: { dbRows: any[]; people: ReturnType<typeof u
           </div>
           {result.catRule && (
             <p className="text-xs text-default-500">
-              Rule #{result.catRule.n} <code className="break-all">{result.catRule.pattern}</code>
+              Rule <code className="break-all">{result.catRule.pattern}</code>
               {result.category !== result.catRule.category && <> → {result.catRule.category}, rewritten for money in</>}
             </p>
           )}
@@ -401,7 +428,7 @@ function Tester({ dbRows, people }: { dbRows: any[]; people: ReturnType<typeof u
           </div>
           {result.personRule && (
             <p className="text-xs text-default-500">
-              Rule #{result.personRule.n} <code className="break-all">{result.personRule.pattern}</code>
+              Rule <code className="break-all">{result.personRule.pattern}</code>
             </p>
           )}
           <div className="flex items-center gap-2">
@@ -410,7 +437,7 @@ function Tester({ dbRows, people }: { dbRows: any[]; people: ReturnType<typeof u
           </div>
           {result.ledgerRule && (
             <p className="text-xs text-default-500">
-              Rule #{result.ledgerRule.n} <code className="break-all">{result.ledgerRule.pattern}</code>
+              Rule <code className="break-all">{result.ledgerRule.pattern}</code>
             </p>
           )}
         </div>

@@ -11,7 +11,14 @@
 
 import rulesData from "./category-rules.json";
 
-export type CategoryRule = { pattern: string; category: string | null; personId?: string | null; ledger?: string | null };
+/** accountIds: only transactions in these accounts (empty / missing = every account). */
+export type CategoryRule = { pattern: string; category: string | null; personId?: string | null; ledger?: string | null; accountIds?: string[] | null };
+
+/** Whether a rule applies to a transaction's account. A rule for accounts never matches a row whose account isn't known. */
+export function ruleAppliesToAccount(rule: CategoryRule, accountId: string | null | undefined): boolean {
+  const ids = (rule.accountIds ?? []).filter(Boolean);
+  return !ids.length || (!!accountId && ids.includes(accountId));
+}
 
 /** Bundled fallback rules (first match wins). */
 export const CATEGORY_RULES: CategoryRule[] = (rulesData.rules ?? []) as CategoryRule[];
@@ -109,15 +116,18 @@ export function rulesFromDbRows(
     category?: string | null;
     personId?: string | null;
     ledger?: string | null;
+    accountIds?: Array<string | null> | null;
     sortOrder?: number | null;
     active?: boolean | null;
   }>,
 ): CategoryRule[] {
   const usable = rows.filter((r) => r.active !== false && r.pattern && (r.category || r.personId || r.ledger?.trim()));
   if (usable.length === 0) return CATEGORY_RULES;
+  const accountsOf = (r: (typeof usable)[number]) => (r.accountIds ?? []).filter((x): x is string => !!x);
+  // Rules for particular accounts come first, then the ones for every account; each in its order.
   return [...usable]
-    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-    .map((r) => ({ pattern: r.pattern as string, category: r.category ?? null, personId: r.personId ?? null, ledger: r.ledger?.trim() || null }));
+    .sort((a, b) => Number(accountsOf(b).length > 0) - Number(accountsOf(a).length > 0) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+    .map((r) => ({ pattern: r.pattern as string, category: r.category ?? null, personId: r.personId ?? null, ledger: r.ledger?.trim() || null, accountIds: accountsOf(r) }));
 }
 
 /** `/regex/flags` or a case-insensitive substring. A bad regex falls back to substring. */
@@ -161,6 +171,8 @@ export function isRefundableCategory(category: string | null | undefined): boole
 }
 
 type InferInput = {
+  /** The row's account: rules for particular accounts only match theirs. */
+  accountId?: string | null;
   description?: string | null;
   type?: string | null;
   amount?: number | null;
@@ -205,7 +217,7 @@ export function classify(
     let refundMarked = false;
     for (const rule of rules) {
       if (category && personId && ledger) break;
-      if (!ruleHits(rule, desc, stripped)) continue;
+      if (!ruleAppliesToAccount(rule, tx.accountId) || !ruleHits(rule, desc, stripped)) continue;
       if (!personId && rule.personId) personId = rule.personId;
       if (!category && rule.category === REFUND_CATEGORY) refundMarked = true;
       else if (!category && rule.category) category = rule.category;
