@@ -366,7 +366,8 @@ const PlanLineOut = z.object({
   kind: z.enum(["INCOME", "SAVINGS", "EXPENSE"]),
   ledger: z.string().describe("household or a person id"),
   categories: z.array(z.string()).describe("Income lines: the income categories it counts only (empty = the rest)"),
-  fundedBy: z.string().nullable().describe("Spending / savings lines: the income category that pays for it (null = the person's default). Paid-directly household spending on it counts on the payer's contribution line for that money; a Keep line with it keeps what's left of that income"),
+  fundedBy: z.string().nullable().describe("Spending / savings lines: the income / contribution line (seriesId) that pays for it; older lines may hold an income category. null = the default. Household spending on it paid from someone's own account counts on that contribution line when it's theirs; a Keep line with it keeps what's left of that income"),
+  fundedByName: z.string().nullable().describe("The name of the line that pays for it"),
   fundingDefault: z.boolean().describe("Income lines with categories: also the person's default line (takes their untagged money)"),
   effectiveFrom: z.string().nullable().describe("The shown version's first day"),
   effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
@@ -390,7 +391,7 @@ export const getFinanceBudget = defineOp({
     ledgerName: z.string(),
     ledgers: z.array(z.object({ key: z.string(), name: z.string() })).describe("Every budget there is to look at: household, each person's own, all"),
     toHousehold: z.object({ planned: z.number(), sent: z.number() }).nullable().describe("Personal ledger: what this person planned to put into the household and what it counts as received (transfers + paid directly)"),
-    paidDirectly: z.array(z.object({ personId: z.string(), person: z.string().nullable(), amount: z.number(), bySource: z.array(z.object({ source: z.string().nullable().describe("The funding source (income category) of the lines it paid for; null = their default"), amount: z.number() })) })).describe("Household ledger: per person, household spending they paid from their own accounts (minus their personal spending from joint money); already in their contribution"),
+    paidDirectly: z.array(z.object({ personId: z.string(), person: z.string().nullable(), amount: z.number(), bySource: z.array(z.object({ source: z.string().nullable().describe("The contribution line (seriesId) it counts on; null = their default line"), line: z.string().nullable(), amount: z.number() })) })).describe("Household ledger: per person, household spending they paid from their own accounts (minus their personal spending from joint money); already in their contribution"),
     fromIso: z.string(),
     toIso: z.string(),
     include: z.array(z.string()),
@@ -423,7 +424,8 @@ export const getFinanceBudget = defineOp({
         pace: z.number().nullable().describe("Spent ÷ what the budget expects by today; 1 = on pace"),
         share: z.number().nullable().describe("This line's budget as a fraction of all spending lines"),
         notes: z.string().nullable().describe("The line's notes (markdown)"),
-        fundedBy: z.string().nullable().describe("Spending / savings lines: the income category that pays for it (null = the person's default). Paid-directly household spending on it counts on the payer's contribution line for that money; a Keep line with it keeps what's left of that income"),
+        fundedBy: z.string().nullable().describe("Spending / savings lines: the income / contribution line (seriesId) that pays for it; older lines may hold an income category. null = the default. Household spending on it paid from someone's own account counts on that contribution line when it's theirs; a Keep line with it keeps what's left of that income"),
+        fundedByName: z.string().nullable().describe("The name of the line that pays for it"),
         effectiveFrom: z.string().nullable().describe("The shown version's first day"),
         effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
       }),
@@ -443,7 +445,8 @@ export const getFinanceBudget = defineOp({
           remaining: z.number(),
           status: z.enum(["under", "over"]),
           notes: z.string().nullable().describe("The line's notes (markdown)"),
-          fundedBy: z.string().nullable().describe("Spending / savings lines: the income category that pays for it (null = the person's default). Paid-directly household spending on it counts on the payer's contribution line for that money; a Keep line with it keeps what's left of that income"),
+          fundedBy: z.string().nullable().describe("Spending / savings lines: the income / contribution line (seriesId) that pays for it; older lines may hold an income category. null = the default. Household spending on it paid from someone's own account counts on that contribution line when it's theirs; a Keep line with it keeps what's left of that income"),
+          fundedByName: z.string().nullable().describe("The name of the line that pays for it"),
 
         }),
       )
@@ -464,6 +467,7 @@ export const getFinanceBudget = defineOp({
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today)
         : ledgerBudget(ledger, lines, txs, schedules, accounts, range, today);
     const view = filterLedgerView(full, include);
+    const fundingName = (f: string | null | undefined) => (f ? (lines.find((l) => l.seriesId === f)?.name ?? f) : null);
     const plan = (v: (typeof view.incomeViews)[number]) => ({
       seriesId: v.line.seriesId,
       id: v.line.id,
@@ -477,6 +481,7 @@ export const getFinanceBudget = defineOp({
       ledger: v.line.ledger?.trim() || HOUSEHOLD,
       categories: bucketCategories(v.line),
       fundedBy: v.line.fundedBy?.trim() || null,
+      fundedByName: fundingName(v.line.fundedBy),
       fundingDefault: !!v.line.fundingDefault,
       effectiveFrom: v.line.effectiveFrom ?? null,
       effectiveTo: v.line.effectiveTo ?? null,
@@ -499,7 +504,7 @@ export const getFinanceBudget = defineOp({
           amount: r2(amount),
           bySource: Object.entries(view.contributionParts?.get(personId)?.paidDirectlyBy ?? {})
             .filter(([, n]) => Math.abs(n) >= 0.005)
-            .map(([source, n]) => ({ source: source || null, amount: r2(n) })),
+            .map(([source, n]) => ({ source: source || null, line: source ? (lines.find((l) => l.seriesId === source)?.name ?? null) : null, amount: r2(n) })),
         })),
       include: BUDGET_PERIODS.filter((p) => include.has(p)),
       elapsed: Math.round(elapsed * 1000) / 1000,
@@ -531,6 +536,7 @@ export const getFinanceBudget = defineOp({
         share: view.allocated > 0 ? Math.round((v.budgeted / view.allocated) * 1000) / 1000 : null,
         notes: v.line.notes?.trim() || null,
         fundedBy: v.line.fundedBy?.trim() || null,
+        fundedByName: fundingName(v.line.fundedBy),
         effectiveFrom: v.line.effectiveFrom ?? null,
         effectiveTo: v.line.effectiveTo ?? null,
       })),
@@ -548,6 +554,7 @@ export const getFinanceBudget = defineOp({
         status: v.status === "over" ? ("over" as const) : ("under" as const),
         notes: v.line.notes?.trim() || null,
         fundedBy: v.line.fundedBy?.trim() || null,
+        fundedByName: fundingName(v.line.fundedBy),
       })),
       unbudgeted: view.unassigned.map((u) => ({ category: u.category, spent: r2(u.spent) })),
       issues: view.issues.map((i) => ({ name: i.name, detail: i.detail })),
@@ -904,7 +911,7 @@ export const saveFinanceBudget = defineOp({
       .string()
       .nullable()
       .optional()
-      .describe('EXPENSE / SAVINGS: the income category that pays for it ("Income: RSUs"); null = the person\'s default. Household spending on it paid from someone\'s own account counts on their contribution line for that income; a Keep line with it keeps what\'s left of that income. Leave out to keep it.'),
+      .describe("EXPENSE / SAVINGS: the INCOME line in the same budget that pays for it (its seriesId or name): in the household a contribution line (\"Gennaro 2026 RSUs\"), in a personal budget an income line. null = the default line. Household spending on it paid from that line's person's own account counts on that line (anyone else's on their default line); a Keep line with it keeps what's left of that income. Leave out to keep it."),
     fundingDefault: z
       .boolean()
       .optional()
@@ -1014,8 +1021,17 @@ export const saveFinanceBudget = defineOp({
       }
     }
 
-    const fundedBy = kind === "INCOME" ? null : input.fundedBy === undefined ? base?.fundedBy ?? null : input.fundedBy?.trim() || null;
-    if (fundedBy && !isIncomeCategory(fundedBy)) throw new OpError(`fundedBy is the income category that pays for the line ("Income: RSUs"), not ${fundedBy}`);
+    // What pays for it: an income / contribution line in the same budget, by seriesId or name.
+    let fundedBy = kind === "INCOME" ? null : input.fundedBy === undefined ? base?.fundedBy ?? null : input.fundedBy?.trim() || null;
+    if (fundedBy && input.fundedBy !== undefined) {
+      const payers = lines.filter((l) => budgetKind(l) === "INCOME" && sameLedger(l) && l.active !== false);
+      const hit = payers.find((l) => l.seriesId === fundedBy) ?? payers.find((l) => l.name.trim().toLowerCase() === fundedBy!.toLowerCase());
+      if (hit) fundedBy = hit.seriesId;
+      else if (!isIncomeCategory(fundedBy)) {
+        const names = [...new Set(payers.map((l) => l.name))];
+        throw new OpError(`fundedBy is the ${ledger === HOUSEHOLD ? "contribution" : "income"} line that pays for it (seriesId or name). Lines here: ${names.join(", ") || "none yet"}`);
+      }
+    }
     const fundingDefault = kind === "INCOME" && categories.length > 0 ? (input.fundingDefault ?? base?.fundingDefault ?? false) : false;
     const sameRange = base && base.effectiveFrom === effectiveFrom && (base.effectiveTo ?? null) === effectiveTo;
     // No two lines may have to share one amount (budgetSlot): one untagged

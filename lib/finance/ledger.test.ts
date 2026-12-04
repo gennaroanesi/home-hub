@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOUSEHOLD, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger, outlookAccounts, schedulesInOtherBudgets } from "./ledger";
+import { HOUSEHOLD, paidDirectlyOnLine, accountLedger, allLedgersBudget, financePeople, householdContributions, ledgerPeople, inKindContributions, ledgerBudget, ledgerParts, sliceForLedger, txsForLedger, outlookAccounts, schedulesInOtherBudgets } from "./ledger";
 import type { BudgetLine } from "./budget";
 import { CARD_PAYMENT_CATEGORY, TRANSFER_CATEGORY } from "./categories";
 
@@ -495,20 +495,24 @@ describe("Gennaro's setup: salary untagged on both sides, RSUs tagged on both", 
 });
 
 describe("funding sources", () => {
-  // Household lines say what pays for them; what a person pays directly counts
-  // on their contribution line for that money, the rest on their default line.
-  const lines = [
-    line({ name: "G salary → household", kind: "INCOME", personId: G, categories: ["Income: Salary"], fundingDefault: true, amount: 1000 }),
-    line({ name: "G RSUs → household", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 2000 }),
-    line({ name: "Travel", categories: ["Travel"], fundedBy: "Income: RSUs", amount: 500 }),
+  // Lines say which contribution / income line pays for them; what a person
+  // pays directly counts on that line when it's theirs, the rest on their default line.
+  const gSalary = line({ seriesId: "hh-salary", name: "G salary → household", kind: "INCOME", personId: G, categories: ["Income: Salary"], fundingDefault: true, amount: 1000 });
+  const gRsus = line({ seriesId: "hh-rsus", name: "G RSUs → household", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 2000 });
+  const myRsus = line({ seriesId: "my-rsus", name: "G RSUs", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 3000, ledger: G });
+  const lines = (travelFunding: string) => [
+    gSalary,
+    gRsus,
+    line({ name: "Travel", categories: ["Travel"], fundedBy: travelFunding, amount: 500 }),
     line({ name: "Groceries", categories: ["Groceries"], amount: 800 }),
     line({ name: "G salary", kind: "INCOME", personId: G, categories: ["Income: Salary"], amount: 1000, ledger: G }),
-    line({ name: "G RSUs", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 3000, ledger: G }),
-    line({ name: "RSUs kept", kind: "SAVINGS", fundedBy: "Income: RSUs", amount: 3000, ledger: G }),
+    myRsus,
+    line({ name: "RSUs kept", kind: "SAVINGS", fundedBy: "my-rsus", amount: 3000, ledger: G }),
     line({ name: "Cash kept", kind: "SAVINGS", amount: 500, ledger: G }),
   ];
   const txs = [
     tx({ accountId: "gCard", amount: -300, category: "Travel", ledger: HOUSEHOLD }),
+    tx({ accountId: "cCard", amount: -40, category: "Travel", ledger: HOUSEHOLD }), // Cristine's: not her line, her default
     tx({ accountId: "gCard", amount: -100, category: "Groceries", ledger: HOUSEHOLD }),
     tx({ accountId: "gCard", amount: -50, category: "Gifts", ledger: HOUSEHOLD }), // no line: default
     tx({ accountId: "joint", amount: 500, category: TRANSFER_CATEGORY, type: "TRANSFER", toAccountId: "gCard" }),
@@ -518,15 +522,27 @@ describe("funding sources", () => {
     tx({ accountId: "gCard", amount: -200, category: "Clothing" }),
   ];
 
-  it("household: paid directly goes to the line for the money that pays for it", () => {
-    const v = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, window, TODAY);
+  it("household: paid directly goes to the contribution line that pays for it, when it's the payer's", () => {
+    const v = ledgerBudget(HOUSEHOLD, lines("hh-rsus"), txs, [], accounts, window, TODAY);
     expect(Object.fromEntries(v.incomeViews.map((e) => [e.line.name, e.spent]))).toEqual({ "G RSUs → household": 300, "G salary → household": 650 });
-    expect(v.contributionParts!.get(G)!.paidDirectlyBy).toEqual({ "Income: RSUs": 300, "": 150 });
+    expect(v.contributionParts!.get(G)!.paidDirectlyBy).toEqual({ "hh-rsus": 300, "": 150 });
+    expect(v.contributionParts!.get(C)!.paidDirectlyBy).toEqual({ "": 40 });
   });
 
-  it("personal: each income loses what it paid for; a Keep line per source keeps what's left of it", () => {
-    const v = ledgerBudget(G, lines, txs, [], accounts, window, TODAY);
+  it("a line saved with an income category counts on the payer's line counting it", () => {
+    const v = ledgerBudget(HOUSEHOLD, lines("Income: RSUs"), txs, [], accounts, window, TODAY);
+    expect(Object.fromEntries(v.incomeViews.map((e) => [e.line.name, e.spent]))).toEqual({ "G RSUs → household": 300, "G salary → household": 650 });
+  });
+
+  it("personal: each income loses what it paid for; a Keep line per income keeps what's left of it", () => {
+    const v = ledgerBudget(G, lines("hh-rsus"), txs, [], accounts, window, TODAY);
     expect(Object.fromEntries(v.incomeViews.map((e) => [e.line.name, e.spent]))).toEqual({ "G RSUs": 4700, "G salary": 1350 });
     expect(Object.fromEntries(v.savingsViews.map((e) => [e.line.name, e.spent]))).toEqual({ "Cash kept": 1150, "RSUs kept": 4700 });
+  });
+
+  it("the paid-directly note under each line shows only its share", () => {
+    const by: Array<[string | null, number]> = [["hh-rsus", 300], [null, 150]];
+    expect(paidDirectlyOnLine(gRsus, [gSalary, gRsus], by)).toBe(300);
+    expect(paidDirectlyOnLine(gSalary, [gSalary, gRsus], by)).toBe(150);
   });
 });

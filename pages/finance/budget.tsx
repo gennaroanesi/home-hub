@@ -107,6 +107,14 @@ export default function BudgetPage() {
     [ledger, ledgerPeopleList, lines, txs, schedules, refs.accounts, range, today],
   );
   const view = useMemo(() => filterLedgerView(fullView, include), [fullView, include]);
+  // Income / contribution lines a line can say it's paid for by (the line editor's "Paid for by").
+  const fundingLines = useMemo(
+    () =>
+      listBudgetSeries(lines, today)
+        .filter((x) => x.kind === "INCOME")
+        .map((x) => ({ seriesId: x.seriesId, name: x.latest.name, ledger: x.latest.ledger?.trim() || HOUSEHOLD, personId: x.latest.personId ?? null })),
+    [lines, today],
+  );
   const series = useMemo(() => listBudgetSeries(ledger === ALL_LEDGERS ? lines : linesForLedger(lines, ledger), today), [lines, ledger, today]);
   // A line's transactions are its own ledger's share of each charge.
   const txsOf = (lineLedger: string | null | undefined) => txsForLedger(txs, refs.accounts, lineLedger?.trim() || HOUSEHOLD);
@@ -693,6 +701,7 @@ export default function BudgetPage() {
         categories={refs.categories}
         people={refs.people}
         accounts={refs.accounts}
+        fundingLines={fundingLines}
         onClose={() => setDraft(null)}
         onSaved={() => {
           setDraft(null);

@@ -29,8 +29,6 @@ import { isIncomeCategory } from "@/lib/finance/categories";
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
 const KEEP = "__keep__";
 const DEFAULT_FUNDING = "__default__";
-/** Money that can pay for a line: income categories other than a plain contribution / interest. */
-const isFundingCategory = (c: string) => isIncomeCategory(c) && c.includes(":");
 
 export type BudgetDraft = {
   seriesId?: string;
@@ -52,7 +50,7 @@ export type BudgetDraft = {
   notes: string;
   /** Whose budget: "household" or a person id (lib/finance/ledger.ts). */
   ledger: string;
-  /** Spending / savings: the income category that pays for it ("" = the default). */
+  /** Spending / savings: the income / contribution line (seriesId) that pays for it ("" = the default). */
   fundedBy: string;
   /** Contribution / income line with Counts only categories: also the person's default. */
   fundingDefault: boolean;
@@ -103,6 +101,7 @@ export function BudgetLineModal({
   categories,
   people,
   accounts = [],
+  fundingLines = [],
   onClose,
   onSaved,
 }: {
@@ -110,6 +109,8 @@ export function BudgetLineModal({
   categories: string[];
   people: PersonLite[];
   accounts?: { id: string; name: string; type?: string | null; active?: boolean | null }[];
+  /** Income / contribution lines a line can be paid for by (every budget; filtered to the draft's). */
+  fundingLines?: { seriesId: string; name: string; ledger: string; personId?: string | null }[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -124,6 +125,16 @@ export function BudgetLineModal({
   const editing = !!d.seriesId;
   const personal = d.ledger !== HOUSEHOLD;
   const whose = ledgerLabel(d.ledger, people);
+  // What can pay for a line: this budget's income / contribution lines (and an older line's income category).
+  const payers = [
+    ...fundingLines
+      .filter((l) => l.ledger === d.ledger && l.seriesId !== d.seriesId)
+      .map((l) => {
+        const who = !personal && l.personId ? people.find((p) => p.id === l.personId)?.name : null;
+        return { key: l.seriesId, label: who && !l.name.toLowerCase().includes(who.toLowerCase()) ? `${l.name} (${who})` : l.name };
+      }),
+    ...(d.fundedBy && !fundingLines.some((l) => l.seriesId === d.fundedBy) ? [{ key: d.fundedBy, label: d.fundedBy }] : []),
+  ];
 
   async function save() {
     if (!d) return;
@@ -285,20 +296,20 @@ export function BudgetLineModal({
               description={
                 d.kind === "SAVINGS" && d.accountId === KEEP
                   ? d.fundedBy
-                    ? `Keeps what's left of ${d.fundedBy}: its income lines (after the household), minus the spending and savings lines it pays for.`
+                    ? "Keeps what's left of that income (after the household), minus the spending and savings lines it pays for."
                     : "Keeps what's left of everything no other Keep line takes."
                   : personal
-                    ? "Which of their income pays for this. A Keep line for that income counts what's left of it."
-                    : "Which kind of money pays for this. Spending on it paid from someone's own account counts on their contribution line for that money; Default = their default line."
+                    ? "Which income line pays for this. A Keep line for that income counts what's left of it."
+                    : "Which contribution line pays for this. When that line's person pays for it from their own account, it counts on that line; anyone else's goes to their default line."
               }
             >
               {[
                 <SelectItem key={DEFAULT_FUNDING} textValue="Default">
                   Default
                 </SelectItem>,
-                ...[...new Set([...catOptions.filter(isFundingCategory), ...(d.fundedBy ? [d.fundedBy] : [])])].map((c) => (
-                  <SelectItem key={c} textValue={c}>
-                    {c}
+                ...payers.map((p) => (
+                  <SelectItem key={p.key} textValue={p.label}>
+                    {p.label}
                   </SelectItem>
                 )),
               ]}

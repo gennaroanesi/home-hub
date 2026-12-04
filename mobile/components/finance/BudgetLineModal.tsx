@@ -41,7 +41,7 @@ export type BudgetLineRef = {
   effectiveFrom?: string | null;
   effectiveTo?: string | null;
   notes?: string | null;
-  /** Spending / savings: the income category that pays for it (null = the default). */
+  /** Spending / savings: the income / contribution line (seriesId) that pays for it (null = the default). */
   fundedBy?: string | null;
   /** Income with categories: also the person's default line. */
   fundingDefault?: boolean | null;
@@ -49,7 +49,20 @@ export type BudgetLineRef = {
   span?: { from: string; to: string };
 };
 
-export function BudgetLineModal({ line, from, onClose, onSaved }: { line: BudgetLineRef | null; from: string; onClose: () => void; onSaved: () => void }) {
+export function BudgetLineModal({
+  line,
+  from,
+  fundingLines = [],
+  onClose,
+  onSaved,
+}: {
+  line: BudgetLineRef | null;
+  from: string;
+  /** This budget's income / contribution lines: what can pay for a line. */
+  fundingLines?: Array<{ seriesId: string; name: string; person?: string | null }>;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const { people } = usePeople();
   const accounts = useFinanceAccounts();
   const [kind, setKind] = useState<Kind>("EXPENSE");
@@ -67,7 +80,6 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
   const [picking, setPicking] = useState(false);
   const [fundedBy, setFundedBy] = useState("");
   const [fundingDefault, setFundingDefault] = useState(false);
-  const [pickingFund, setPickingFund] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const versionFrom = line?.span?.from ?? line?.effectiveFrom ?? null;
@@ -248,17 +260,21 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
           hint={
             kind === "SAVINGS" && accountId === KEEP
               ? fundedBy
-                ? `Keeps what's left of ${fundedBy}: its income lines (after the household), minus the spending and savings lines it pays for.`
+                ? "Keeps what's left of that income (after the household), minus the spending and savings lines it pays for."
                 : "Keeps what's left of everything no other Keep line takes."
               : personal
-                ? "Which of their income pays for this."
-                : "Which money pays for this. Spending on it paid from someone's own account counts on their contribution line for that money; Default = their default line."
+                ? "Which income line pays for this."
+                : "Which contribution line pays for this. When that line's person pays for it from their own account, it counts on that line; anyone else's goes to their default line."
           }
         >
           <View style={fs.chipRow}>
             <Chip label="Default" on={!fundedBy} onPress={() => setFundedBy("")} />
-            {fundedBy ? <Chip label={fundedBy} on onPress={() => setPickingFund(true)} /> : null}
-            <Chip label="Pick income category…" on={false} onPress={() => setPickingFund(true)} />
+            {fundingLines
+              .filter((l) => l.seriesId !== line.seriesId)
+              .map((l) => (
+                <Chip key={l.seriesId} label={l.person && !personal && !l.name.toLowerCase().includes(l.person.toLowerCase()) ? `${l.name} (${l.person})` : l.name} on={fundedBy === l.seriesId} onPress={() => setFundedBy(l.seriesId)} />
+              ))}
+            {fundedBy && !fundingLines.some((l) => l.seriesId === fundedBy) ? <Chip label={fundedBy} on onPress={() => setFundedBy("")} /> : null}
           </View>
         </Field>
       ) : cats.some(isIncomeCategory) ? (
@@ -347,17 +363,6 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
           }
           if (c && !cats.includes(c)) setCats([...cats, c]);
           setPicking(false);
-        }}
-      />
-      <CategorySheet
-        visible={pickingFund}
-        value={fundedBy}
-        allowClear={false}
-        onClose={() => setPickingFund(false)}
-        onPick={(c) => {
-          setPickingFund(false);
-          if (c && !isIncomeCategory(c)) return Alert.alert("Not an income category", "Pick the income that pays for it (e.g. “Income: RSUs”).");
-          if (c) setFundedBy(c);
         }}
       />
     </FormSheet>

@@ -225,7 +225,7 @@ export default function FinanceBudget() {
           {(b.savings.length > 0 || b.savingsPlanned > 0) && (
             <Card title="Savings">
               {b.savings.map((v) => (
-                <PlanRow key={v.id} name={v.name} tag={[v.account, v.fundedBy ? `from ${v.fundedBy}` : null].filter(Boolean).join(" · ") || null} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
+                <PlanRow key={v.id} name={v.name} tag={[v.account, v.fundedByName ? `from ${v.fundedByName}` : null].filter(Boolean).join(" · ") || null} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
               ))}
             </Card>
           )}
@@ -357,6 +357,7 @@ export default function FinanceBudget() {
       <BudgetLineModal
         line={editing}
         from={newFrom}
+        fundingLines={b?.contributions ?? []}
         onClose={() => setEditing(null)}
         onSaved={() => {
           setEditing(null);

@@ -810,7 +810,7 @@ describe("ledgers (household vs personal budgets)", () => {
     const after: any = await runOp(ctx, "get_finance_budget", {});
     expect(after.result.lines[0]).toMatchObject({ name: "Food", spent: 100 });
     expect(after.result.contributions[0]).toMatchObject({ person: "Cristine", spent: 1600 });
-    expect(after.result.paidDirectly).toEqual([{ personId: "cris", person: "Cristine", amount: 100, bySource: [{ source: null, amount: 100 }] }]);
+    expect(after.result.paidDirectly).toEqual([{ personId: "cris", person: "Cristine", amount: 100, bySource: [{ source: null, line: null, amount: 100 }] }]);
 
     const hers: any = await runOp(ctx, "get_finance_budget", { ledger: "cristine" });
     expect(hers.result).toMatchObject({ ledger: "cris", ledgerName: "Cristine", spentTotal: 40, toHousehold: { planned: 2000, sent: 1600 } });
@@ -1052,5 +1052,20 @@ describe("budget line notes", () => {
     expect((await read()).notes).toBe("**HEB** + Costco; - [ ] check Instacart fees");
     await runOp(ctx, "save_finance_budget", { seriesId, versionId, notes: null });
     expect((await read()).notes).toBeNull();
+  });
+});
+
+describe("save_finance_budget funding", () => {
+  it("links a spending line to the contribution line that pays for it, by name or id", async () => {
+    const { ctx, tables } = setup({
+      homePerson: people,
+      homeFinanceAccount: [joint],
+      homeFinanceBudget: [{ id: "c1", seriesId: "rsus", name: "Gennaro RSUs", kind: "INCOME", personId: "gen", categories: ["Income: RSUs"], amount: 2000, period: "MONTHLY", effectiveFrom: "2026-01-01" }],
+    });
+    const out: any = await runOp(ctx, "save_finance_budget", { name: "Travel", categories: ["Travel"], amount: 500, fundedBy: "gennaro rsus", effectiveFrom: "2026-01-01" });
+    expect(out.result?.action).toBe("created");
+    expect(tables.homeFinanceBudget.find((b: any) => b.name === "Travel").fundedBy).toBe("rsus");
+    const bad: any = await runOp(ctx, "save_finance_budget", { name: "Golf", categories: ["Golf"], amount: 100, fundedBy: "Bonus money" });
+    expect(bad.error).toMatch(/contribution line that pays for it.*Gennaro RSUs/);
   });
 });

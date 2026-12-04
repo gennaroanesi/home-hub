@@ -47,9 +47,12 @@ export type BudgetLine = {
   /** Whose budget: "household" (or null) or a person id (lib/finance/ledger.ts). */
   ledger?: string | null;
   /**
-   * Household spending line: the income category that pays for it ("Income:
-   * RSUs"). Spending on it paid from a person's own account counts as their
-   * money of that kind (ledger.ts `inKindParts`); null = their default line.
+   * Spending / savings line: the income or contribution line (seriesId, same
+   * budget) that pays for it. Household spending on it paid from a person's
+   * own account counts on that contribution line when it's theirs
+   * (ledger.ts `fundingResolver`); a Keep line keeps what's left of it. Lines
+   * saved before may hold an income category ("Income: RSUs") instead: the
+   * line counting it. null = the default.
    */
   fundedBy?: string | null;
   /** Household contribution line with categories: also takes the person's untagged money (transfers, spending no funded line covers). */
@@ -779,10 +782,10 @@ export function householdBudget(
   window: DateRange,
   todayIso: string,
   /**
-   * Contributions that didn't arrive as money in, per person and funding
-   * source (paid for the household directly, transfers; lib/finance/ledger.ts
-   * `inKindByFunding`): "" = untagged, else the income category of the
-   * spending line it paid for ("Income: RSUs").
+   * Contributions that didn't arrive as money in, per person and the
+   * contribution line they count on (paid for the household directly,
+   * transfers; lib/finance/ledger.ts `inKindByFunding`): a line's seriesId,
+   * "" = the person's default line.
    */
   inKind?: Map<string, Map<string, number>>,
   /**
@@ -819,19 +822,12 @@ export function householdBudget(
   // person's money. Nothing is inferred: untagged money never fills a tagged line.
   const incomeCatLines = inForce.filter((l) => budgetKind(l) === "INCOME" && bucketCategories(l).length > 0);
   const byPersonCat = receivedByPersonCategory(txs, window);
-  // Paid directly for spending a line funds by an income category counts as money of that kind.
-  for (const [person, byTag] of inKind ?? []) {
-    for (const [tag, n] of byTag) {
-      if (!tag) continue;
-      if (!byPersonCat.has(person)) byPersonCat.set(person, new Map());
-      const m = byPersonCat.get(person)!;
-      m.set(tag, (m.get(tag) ?? 0) + n);
-    }
-  }
   const catIncomeOf = (l: BudgetLine) =>
     [...(byPersonCat.get(l.personId ?? "") ?? new Map<string, number>()).entries()].filter(([c]) => coveringCategory(c, bucketCategories(l)) != null).reduce((s, [, n]) => s + n, 0);
+  // Paid directly for spending a line funds: on that contribution line.
+  const directOf = (l: BudgetLine) => inKind?.get(l.personId ?? "")?.get(l.seriesId) ?? 0;
   const takenByPerson = new Map<string, number>();
-  for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l));
+  for (const l of incomeCatLines) takenByPerson.set(l.personId ?? "", (takenByPerson.get(l.personId ?? "") ?? 0) + catIncomeOf(l) + directOf(l));
   // Personal view: what went to the household comes off the income lines it was funded by.
   const out = sentOut ?? [];
   const overlaps = (a: string[], b: string[]) => a.length > 0 && b.length > 0 && (a.some((c) => coveringCategory(c, b) != null) || b.some((c) => coveringCategory(c, a) != null));
@@ -846,7 +842,7 @@ export function householdBudget(
       if (bucketCategories(l).length) {
         // A default line (marked so, when the person has no untagged line) also takes that.
         const isDefault = !!l.fundingDefault && !inForce.some((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
-        const got = catIncomeOf(l) - outFor(l) + (isDefault ? pool : 0);
+        const got = catIncomeOf(l) + directOf(l) - outFor(l) + (isDefault ? pool : 0);
         return computeLineView(l, window, spentByCat, committed, new Map([[pid, Math.max(0, got)]]), todayIso, saved);
       }
       const peers = inForce.filter((p) => budgetKind(p) === "INCOME" && !bucketCategories(p).length && (p.personId ?? "") === pid);
@@ -920,8 +916,10 @@ export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, also
   // minus the spending and account savings lines funded by it. The Keep
   // line without one keeps the rest. One Keep line per source (budgetSlot).
   const tagOf = (l: BudgetLine) => l.fundedBy?.trim() || "";
+  // The funding is an income line's seriesId (or, saved before, an income category it counts).
+  const fundedLine = (tag: string) => (l: BudgetLine) => l.seriesId === tag || coveringCategory(tag, bucketCategories(l)) != null;
   const leftOf = (tag: string) =>
-    view.incomeViews.filter((v) => coveringCategory(tag, bucketCategories(v.line)) != null).reduce((s, v) => s + v.spent, 0) -
+    view.incomeViews.filter((v) => fundedLine(tag)(v.line)).reduce((s, v) => s + v.spent, 0) -
     view.expenseViews.filter((v) => tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0) -
     view.savingsViews.filter((v) => !!v.line.accountId && tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0);
   const keptBySource = new Map(keep.filter((v) => tagOf(v.line)).map((v) => [v.line.seriesId, leftOf(tagOf(v.line))]));
