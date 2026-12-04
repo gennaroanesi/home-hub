@@ -23,7 +23,7 @@ import {
 import { filterTransactions, sortTransactions, txTotals, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
-import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
+import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldingSnapshots, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
 import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
@@ -1848,7 +1848,7 @@ export const listFinancePositionChanges = defineOp({
     const out = [];
     const days = new Set<string>();
     for (const a of invested) {
-      const snaps = (await listAllPages<any>({ list: (opts: any) => ctx.client.models.homeFinanceHoldingSnapshot.list({ ...opts, accountId: a.id }) })).filter(
+      const snaps = (await listHoldingSnapshots(ctx.client, a.id)).filter(
         (s) => s.date >= addDays(from, -7) && s.date <= to,
       );
       if (!snaps.length) continue;

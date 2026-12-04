@@ -28,6 +28,7 @@ import { Amplify } from "aws-amplify";
 import { signIn, signOut } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
 import { impliedPrice } from "../lib/finance/holding-history";
+import { listHoldingSnapshots } from "../lib/finance/data";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -88,7 +89,7 @@ async function main() {
   const [accounts, haveBalances, havePositions] = await Promise.all([
     listAll(dst.models.homeFinanceAccount),
     listAll(dst.models.homeFinanceAccountSnapshot),
-    listAll(dst.models.homeFinanceHoldingSnapshot),
+    listHoldingSnapshots(dst),
   ]);
 
   const byName = new Map(accounts.map((a) => [a.name.trim().toLowerCase(), a]));

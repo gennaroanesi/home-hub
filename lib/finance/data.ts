@@ -59,6 +59,44 @@ export function txIndexQuery(
   };
 }
 
+const HOLDING_SNAPSHOT_FIELDS = "accountId date holdingKey ticker description quantity price marketValue costBasisTotal capturedAt createdAt updatedAt";
+
+/**
+ * Daily positions (homeFinanceHoldingSnapshot) for one account, or every
+ * account without one, as raw GraphQL. Its key has two sort fields, so the
+ * model client's list() declares `ModelHomeFinanceHoldingSnapshotPrimaryCompositeKeyConditionInput`
+ * while AppSync names it `ModelhomeFinance…` and rejects the query (the
+ * lowercase-model bug above). Throws on errors instead of returning nothing.
+ */
+export async function listHoldingSnapshots(client: Client, accountId?: string): Promise<any[]> {
+  // A fake client in tests may provide the model directly.
+  if (typeof client.graphql !== "function") {
+    const model = client.models.homeFinanceHoldingSnapshot;
+    return listAllPages<any>(accountId ? { list: (opts: any) => model.list({ ...opts, accountId }) } : model);
+  }
+  const query = `query Q(${accountId ? "$accountId: ID, " : ""}$limit: Int, $nextToken: String) {
+    listHomeFinanceHoldingSnapshots(${accountId ? "accountId: $accountId, " : ""}limit: $limit, nextToken: $nextToken) {
+      items { ${HOLDING_SNAPSHOT_FIELDS} }
+      nextToken
+    }
+  }`;
+  const out: any[] = [];
+  let nextToken: string | null = null;
+  do {
+    let res: any;
+    try {
+      res = await client.graphql({ query, variables: { ...(accountId ? { accountId } : {}), limit: 1000, nextToken } });
+    } catch (e: any) {
+      res = e; // client.graphql throws { data, errors } on GraphQL errors.
+    }
+    if (res?.errors?.length) throw new Error(res.errors[0].message ?? String(res.errors[0]));
+    const conn = res?.data?.listHomeFinanceHoldingSnapshots;
+    out.push(...(conn?.items ?? []));
+    nextToken = conn?.nextToken ?? null;
+  } while (nextToken);
+  return out;
+}
+
 export async function listAccounts(client: Client): Promise<any[]> {
   const rows = await listAllPages<any>(client.models.homeFinanceAccount);
   return rows.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999) || (a.name ?? "").localeCompare(b.name ?? ""));
