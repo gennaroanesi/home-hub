@@ -810,7 +810,7 @@ describe("ledgers (household vs personal budgets)", () => {
     const after: any = await runOp(ctx, "get_finance_budget", {});
     expect(after.result.lines[0]).toMatchObject({ name: "Food", spent: 100 });
     expect(after.result.contributions[0]).toMatchObject({ person: "Cristine", spent: 1600 });
-    expect(after.result.paidDirectly).toEqual([{ personId: "cris", person: "Cristine", amount: 100 }]);
+    expect(after.result.paidDirectly).toEqual([{ personId: "cris", person: "Cristine", amount: 100, bySource: [{ source: null, amount: 100 }] }]);
 
     const hers: any = await runOp(ctx, "get_finance_budget", { ledger: "cristine" });
     expect(hers.result).toMatchObject({ ledger: "cris", ledgerName: "Cristine", spentTotal: 40, toHousehold: { planned: 2000, sent: 1600 } });

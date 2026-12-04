@@ -47,7 +47,7 @@ import { PeriodPicker, usePeriod } from "@/components/finance/period-picker";
 import { CadenceFilter, useCadenceFilter } from "@/components/finance/cadence-filter";
 import { householdAccounts, budgetAccounts, budgetRows } from "@/lib/finance/accounts";
 import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/data";
-import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, ledgerBudget, ledgerLabel, linesForLedger, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
+import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, ledgerBudget, ledgerLabel, linesForLedger, paidDirectlyOnLine, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { SearchSelect } from "@/components/search-select";
 
@@ -314,14 +314,20 @@ export default function BudgetPage() {
               ) : (
                 view.incomeViews.map((v) => {
                   const measured = bucketCategories(v.line);
-                  // What the person's contribution is made of (all their lines share it), on their first line.
-                  const parts = ledger === HOUSEHOLD && view.incomeViews.find((x) => x.line.personId === v.line.personId) === v ? view.contributionParts?.get(v.line.personId ?? "") : undefined;
-                  const partText = parts
+                  // What the person's contribution is made of. Paid directly goes by funding
+                  // source to the line naming it; transfers, deposits and the rest of it are on
+                  // their default line (no categories, else marked default; else their first line).
+                  const all = ledger === HOUSEHOLD ? view.contributionParts?.get(v.line.personId ?? "") : undefined;
+                  const peers = view.incomeViews.filter((x) => x.line.personId === v.line.personId).map((x) => x.line);
+                  const defaultLine = peers.find((l) => !bucketCategories(l).length) ?? peers.find((l) => l.fundingDefault) ?? peers[0];
+                  const onDefault = defaultLine === v.line;
+                  const direct = all ? (all.paidDirectlyBy ? paidDirectlyOnLine(v.line, peers, Object.entries(all.paidDirectlyBy)) : onDefault ? all.paidDirectly : 0) : 0;
+                  const partText = all
                     ? [
-                        Math.abs(parts.transfers) >= 0.01 ? `transfers ${fmtCurrency(parts.transfers)}` : null,
-                        Math.abs(parts.paidDirectly) >= 0.01 ? `paid directly ${fmtCurrency(parts.paidDirectly)}` : null,
-                        Math.abs(parts.other) >= 0.01 ? `deposits ${fmtCurrency(parts.other)}` : null,
-                        Math.abs(parts.fromJoint) >= 0.01 ? `less ${fmtCurrency(parts.fromJoint)} of theirs paid from joint` : null,
+                        onDefault && Math.abs(all.transfers) >= 0.01 ? `transfers ${fmtCurrency(all.transfers)}` : null,
+                        Math.abs(direct) >= 0.01 ? `paid directly ${fmtCurrency(direct)}` : null,
+                        onDefault && Math.abs(all.other) >= 0.01 ? `deposits ${fmtCurrency(all.other)}` : null,
+                        onDefault && Math.abs(all.fromJoint) >= 0.01 ? `less ${fmtCurrency(all.fromJoint)} of theirs paid from joint` : null,
                       ]
                         .filter(Boolean)
                         .join(" · ")
@@ -333,7 +339,7 @@ export default function BudgetPage() {
                       tag={
                         <span className="flex flex-wrap items-center gap-2">
                           <PersonChip personId={v.line.personId} people={refs.people} />
-                          {measured.length > 0 && <span className="text-xs text-default-500">counts {measured.join(", ")}</span>}
+                          {measured.length > 0 && <span className="text-xs text-default-500">counts {measured.join(", ")}{v.line.fundingDefault ? " · default" : ""}</span>}
                           {partText && (
                             <span className="text-xs text-default-500" title="What they sent: transfers from their accounts into joint, household spending paid from their accounts, contribution or pay deposits into joint naming them, less their own spending paid with household money">
                               {partText}

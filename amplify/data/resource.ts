@@ -1290,6 +1290,11 @@ const schema = a
         label: a.string(), // names the change: "baby arrives"
         ledger: a.string(), // whose budget: "household" (or null) or a person id (lib/finance/ledger.ts)
         notes: a.string(),
+        // Household EXPENSE line: the income category that pays for it ("Income: RSUs"); spending on
+        // it paid from a person's own account counts as that person's money of that kind. null = their default.
+        fundedBy: a.string(),
+        // Household INCOME line with categories: also the person's default (takes their untagged money).
+        fundingDefault: a.boolean(),
       })
       .secondaryIndexes((index) => [index("seriesId")])
       .authorization((allow) => [allow.group("home-users")]),

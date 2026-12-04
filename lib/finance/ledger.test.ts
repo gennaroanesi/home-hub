@@ -123,7 +123,7 @@ describe("ledger budgets", () => {
     expect(contrib).toEqual({ [G]: 2000 - 40, [C]: 1500 + 120 });
     expect(Object.fromEntries(v.paidDirectly)).toEqual({ [C]: 120, [G]: -40 });
     // What each contribution is made of, shown under their line.
-    expect(Object.fromEntries(v.contributionParts!)).toEqual({
+    expect(Object.fromEntries(v.contributionParts!)).toMatchObject({
       [G]: { transfers: 0, paidDirectly: 0, fromJoint: 40, other: 2000 },
       [C]: { transfers: 0, paidDirectly: 120, fromJoint: 0, other: 1500 },
     });
@@ -491,5 +491,42 @@ describe("Gennaro's setup: salary untagged on both sides, RSUs tagged on both", 
     ];
     const mine = ledgerBudget(G, lines, txs, [], accounts, feb, "2027-02-28");
     expect(Object.fromEntries(mine.incomeViews.map((v) => [v.line.seriesId, Math.round(v.spent)]))).toEqual({ "p-salary": 11677 - 10000, "p-rsu": 40000 });
+  });
+});
+
+describe("funding sources", () => {
+  // Household lines say what pays for them; what a person pays directly counts
+  // on their contribution line for that money, the rest on their default line.
+  const lines = [
+    line({ name: "G salary → household", kind: "INCOME", personId: G, categories: ["Income: Salary"], fundingDefault: true, amount: 1000 }),
+    line({ name: "G RSUs → household", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 2000 }),
+    line({ name: "Travel", categories: ["Travel"], fundedBy: "Income: RSUs", amount: 500 }),
+    line({ name: "Groceries", categories: ["Groceries"], amount: 800 }),
+    line({ name: "G salary", kind: "INCOME", personId: G, categories: ["Income: Salary"], amount: 1000, ledger: G }),
+    line({ name: "G RSUs", kind: "INCOME", personId: G, categories: ["Income: RSUs"], amount: 3000, ledger: G }),
+    line({ name: "RSUs kept", kind: "SAVINGS", fundedBy: "Income: RSUs", amount: 3000, ledger: G }),
+    line({ name: "Cash kept", kind: "SAVINGS", amount: 500, ledger: G }),
+  ];
+  const txs = [
+    tx({ accountId: "gCard", amount: -300, category: "Travel", ledger: HOUSEHOLD }),
+    tx({ accountId: "gCard", amount: -100, category: "Groceries", ledger: HOUSEHOLD }),
+    tx({ accountId: "gCard", amount: -50, category: "Gifts", ledger: HOUSEHOLD }), // no line: default
+    tx({ accountId: "joint", amount: 500, category: TRANSFER_CATEGORY, type: "TRANSFER", toAccountId: "gCard" }),
+    tx({ accountId: "gCard", amount: -500, category: TRANSFER_CATEGORY, type: "TRANSFER", toAccountId: "joint" }),
+    tx({ accountId: "gCard", amount: 2000, category: "Income: Salary" }),
+    tx({ accountId: "gCard", amount: 5000, category: "Income: RSUs" }),
+    tx({ accountId: "gCard", amount: -200, category: "Clothing" }),
+  ];
+
+  it("household: paid directly goes to the line for the money that pays for it", () => {
+    const v = ledgerBudget(HOUSEHOLD, lines, txs, [], accounts, window, TODAY);
+    expect(Object.fromEntries(v.incomeViews.map((e) => [e.line.name, e.spent]))).toEqual({ "G RSUs → household": 300, "G salary → household": 650 });
+    expect(v.contributionParts!.get(G)!.paidDirectlyBy).toEqual({ "Income: RSUs": 300, "": 150 });
+  });
+
+  it("personal: each income loses what it paid for; a Keep line per source keeps what's left of it", () => {
+    const v = ledgerBudget(G, lines, txs, [], accounts, window, TODAY);
+    expect(Object.fromEntries(v.incomeViews.map((e) => [e.line.name, e.spent]))).toEqual({ "G RSUs": 4700, "G salary": 1350 });
+    expect(Object.fromEntries(v.savingsViews.map((e) => [e.line.name, e.spent]))).toEqual({ "Cash kept": 1150, "RSUs kept": 4700 });
   });
 });

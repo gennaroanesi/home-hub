@@ -132,6 +132,37 @@ the household's; `lib/finance/ledger.ts`. Everyone sees every ledger.
   `get_finance_budget` takes `ledger` (name, id, household, all) and lists
   them; the phone's budget has ledger chips.
 
+## Funding sources: what pays for each line (2026-12-04)
+
+Every household spending line (one-off lines too) can say which money pays
+for it: `homeFinanceBudget.fundedBy`, an income category ("Income: RSUs",
+"Income: Salary"); empty = the payer's default.
+
+- Household spending a person pays from their own account counts on their
+  contribution line for that money (`inKindByFunding` / `fundingResolver`,
+  lib/finance/ledger.ts): Travel funded by RSUs, paid on Gennaro's card,
+  lands on his "Income: RSUs" contribution line.
+- Everything else of theirs (transfers into joint, spending on lines with no
+  funding source or no line at all, personal spending from joint) goes to
+  their **default** contribution line: the one without Count only
+  categories, or the one marked `fundingDefault` ("Gennaro (salary)",
+  counting "Income: Salary" + default). One default per person per budget
+  (`budgetSlot`). A transfer that's really RSU money is tagged "Income: RSUs"
+  + person and counts there; the app never traces what a transfer paid for.
+- The personal budget already subtracts household money by tag (`sentOut`),
+  so each income line shows what's left of it after the household: RSUs −
+  what RSUs paid for, Salary − the rest.
+- Keep lines (savings without an account) can name a funding source too: "RSUs
+  kept" (fundedBy "Income: RSUs") keeps what's left of the RSU income lines
+  minus the spending and account savings lines funded by RSUs; the Keep line
+  without one keeps everything else (`applyKeepLines`). Personal spending
+  lines can be funded the same way; spending no funded line covers is the
+  default's. One Keep line per source, so nothing is split by ratio (this
+  replaced the old proportional share between several Keep lines).
+- The "paid directly" note under each contribution line shows only what lands
+  on it (`paidDirectlyOnLine`, web + phone); `get_finance_budget.paidDirectly`
+  carries `bySource`.
+
 ## Budgets for a stretch of dates, and sub-categories (2026-11-17)
 
 For baby prep until the birth: "$3,000 on furniture, Nov 17 – May 27", no

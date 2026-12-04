@@ -41,6 +41,10 @@ export type BudgetLineRef = {
   effectiveFrom?: string | null;
   effectiveTo?: string | null;
   notes?: string | null;
+  /** Spending / savings: the income category that pays for it (null = the default). */
+  fundedBy?: string | null;
+  /** Income with categories: also the person's default line. */
+  fundingDefault?: boolean | null;
   /** One amount for these dates (a one-off line with an end): edited with its own dates. */
   span?: { from: string; to: string };
 };
@@ -61,6 +65,9 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
   const [label, setLabel] = useState("");
   const [notes, setNotes] = useState("");
   const [picking, setPicking] = useState(false);
+  const [fundedBy, setFundedBy] = useState("");
+  const [fundingDefault, setFundingDefault] = useState(false);
+  const [pickingFund, setPickingFund] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const versionFrom = line?.span?.from ?? line?.effectiveFrom ?? null;
@@ -89,6 +96,8 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
     }
     setLabel("");
     setNotes(line.notes ?? "");
+    setFundedBy(line.fundedBy ?? "");
+    setFundingDefault(!!line.fundingDefault);
   }, [line, from]);
 
   const cashAccounts = accounts.filter((a) => (a.active && !a.invested) || a.id === accountId);
@@ -118,7 +127,8 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
         ? { categories: cats }
         : kind === "SAVINGS"
           ? { accountId: accountId === KEEP ? null : accountId || undefined }
-          : { categories: cats.filter(isIncomeCategory), ...(personal ? {} : { personId: personId || undefined }) }),
+          : { categories: cats.filter(isIncomeCategory), ...(personal ? {} : { personId: personId || undefined }), fundingDefault: fundingDefault && cats.some(isIncomeCategory) }),
+      ...(kind !== "INCOME" ? { fundedBy: fundedBy || null } : {}),
       amount: n,
       period,
       ...(correcting ? { versionId: line.id } : { effectiveFrom: start, ...(end ? { effectiveTo: end } : {}) }),
@@ -232,6 +242,41 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
         </>
       )}
 
+      {kind !== "INCOME" ? (
+        <Field
+          label="Paid for by"
+          hint={
+            kind === "SAVINGS" && accountId === KEEP
+              ? fundedBy
+                ? `Keeps what's left of ${fundedBy}: its income lines (after the household), minus the spending and savings lines it pays for.`
+                : "Keeps what's left of everything no other Keep line takes."
+              : personal
+                ? "Which of their income pays for this."
+                : "Which money pays for this. Spending on it paid from someone's own account counts on their contribution line for that money; Default = their default line."
+          }
+        >
+          <View style={fs.chipRow}>
+            <Chip label="Default" on={!fundedBy} onPress={() => setFundedBy("")} />
+            {fundedBy ? <Chip label={fundedBy} on onPress={() => setPickingFund(true)} /> : null}
+            <Chip label="Pick income category…" on={false} onPress={() => setPickingFund(true)} />
+          </View>
+        </Field>
+      ) : cats.some(isIncomeCategory) ? (
+        <Field
+          label="Default line"
+          hint={
+            personal
+              ? "Also takes their income no other line counts, and what they sent the household that isn't tagged."
+              : "Also takes their money that isn't tagged: transfers into joint, and spending they paid for lines with no funding source (or no line)."
+          }
+        >
+          <View style={fs.chipRow}>
+            <Chip label="Yes, the default" on={fundingDefault} onPress={() => setFundingDefault(true)} />
+            <Chip label="No" on={!fundingDefault} onPress={() => setFundingDefault(false)} />
+          </View>
+        </Field>
+      ) : null}
+
       <Field label={isSpan ? "Amount for the whole stretch" : "Amount"}>
         <Input value={amount} onChangeText={(v) => setAmount(cleanAmount(v))} placeholder="0" keyboardType="decimal-pad" />
       </Field>
@@ -302,6 +347,17 @@ export function BudgetLineModal({ line, from, onClose, onSaved }: { line: Budget
           }
           if (c && !cats.includes(c)) setCats([...cats, c]);
           setPicking(false);
+        }}
+      />
+      <CategorySheet
+        visible={pickingFund}
+        value={fundedBy}
+        allowClear={false}
+        onClose={() => setPickingFund(false)}
+        onPick={(c) => {
+          setPickingFund(false);
+          if (c && !isIncomeCategory(c)) return Alert.alert("Not an income category", "Pick the income that pays for it (e.g. “Income: RSUs”).");
+          if (c) setFundedBy(c);
         }}
       />
     </FormSheet>

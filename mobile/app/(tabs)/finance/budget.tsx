@@ -23,6 +23,7 @@ import { ACCENT, BudgetBar, Card, Chip, DANGER, FinanceHeader, HeaderButton, WAR
 import { BUDGET_PERIODS, type BudgetPeriod } from "../../../../lib/finance/budget";
 import { fmtCurrency, fmtDate, monthStart, todayIso } from "../../../../lib/finance/dates";
 import { periodContaining, periodRange, periodToParam, shiftPeriod, switchKind, type Period, type PeriodKind } from "../../../../lib/finance/periods";
+import { paidDirectlyOnLine } from "../../../../lib/finance/ledger";
 import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Budget = OpResultOf<"get_finance_budget">;
@@ -196,8 +197,10 @@ export default function FinanceBudget() {
               <Text style={fs.muted}>{b.ledger === "household" ? "No contribution lines for this period." : "No income lines for this period."}</Text>
             ) : (
               b.contributions.map((c) => {
-                const direct = b.paidDirectly.find((p) => p.personId === c.personId)?.amount ?? 0;
-                const tag = [c.person, Math.abs(direct) >= 0.01 ? `${direct > 0 ? "incl." : "less"} ${fmtCurrency(Math.abs(direct))} ${direct > 0 ? "paid directly" : "personal from joint"}` : null].filter(Boolean).join(" · ");
+                const pd = b.paidDirectly.find((p) => p.personId === c.personId);
+                // Only what lands on this line: by funding source, the rest on their default line.
+                const direct = pd ? (pd.bySource?.length ? paidDirectlyOnLine(c, b.contributions, pd.bySource.map((x) => [x.source, x.amount])) : pd.amount) : 0;
+                const tag = [c.person, c.fundingDefault ? "default" : null, Math.abs(direct) >= 0.01 ? `${direct > 0 ? "incl." : "less"} ${fmtCurrency(Math.abs(direct))} ${direct > 0 ? "paid directly" : "personal from joint"}` : null].filter(Boolean).join(" · ");
                 return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} onEdit={() => setEditing(c)} />;
               })
             )}
@@ -222,7 +225,7 @@ export default function FinanceBudget() {
           {(b.savings.length > 0 || b.savingsPlanned > 0) && (
             <Card title="Savings">
               {b.savings.map((v) => (
-                <PlanRow key={v.id} name={v.name} tag={v.account} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
+                <PlanRow key={v.id} name={v.name} tag={[v.account, v.fundedBy ? `from ${v.fundedBy}` : null].filter(Boolean).join(" · ") || null} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
               ))}
             </Card>
           )}

@@ -180,7 +180,11 @@ export async function rewriteCategories(client: Client, map: (cat: string) => st
   for (const l of lines) {
     const cats: string[] = (l.categories ?? []).filter(Boolean);
     const out = [...new Set(cats.map((c) => next(c)).filter((c): c is string => !!c))];
-    if (out.length !== cats.length || out.some((c, i) => c !== cats[i])) linePatches.push({ id: l.id, categories: out });
+    const patch: Record<string, unknown> = { id: l.id };
+    if (out.length !== cats.length || out.some((c, i) => c !== cats[i])) patch.categories = out;
+    // The income category that pays for the line ("Income: RSUs").
+    if (l.fundedBy && next(l.fundedBy) !== l.fundedBy) patch.fundedBy = next(l.fundedBy) || null;
+    if (Object.keys(patch).length > 1) linePatches.push(patch);
   }
   await inBatches(linePatches, (p) => update(m.homeFinanceBudget, p));
   counts.budgetLines = linePatches.length;

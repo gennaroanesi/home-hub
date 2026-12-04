@@ -21,7 +21,7 @@
 //   they're left out of it.
 
 import { CONTRIBUTION_CATEGORY, categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
-import { applyKeepLines, bucketCategories, filterBudgetView, householdBudget, receivedByPerson, type BudgetLine, type HouseholdBudgetView } from "./budget";
+import { applyKeepLines, budgetKind, bucketCategories, filterBudgetView, householdBudget, linesForWindow, receivedByPerson, spanLinesFor, type BudgetLine, type HouseholdBudgetView } from "./budget";
 import type { DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 import { isHouseholdMember } from "../household";
@@ -189,6 +189,8 @@ export type ContributionParts = {
   paidDirectly: number;
   /** Their personal spending paid with household money (net of refunds): comes off. */
   fromJoint: number;
+  /** paidDirectly by funding source (`inKindByFunding`): "" = their default. */
+  paidDirectlyBy?: Record<string, number>;
 };
 
 /**
@@ -216,12 +218,47 @@ export function looseTransferOwners(txs: TxLike[], byId: Map<string, string>): M
   return out;
 }
 
+/**
+ * What pays for household spending in a category: the income category its
+ * household spending line names as `fundedBy` ("Income: RSUs"), or "" (the
+ * person's default) when no line covers it or the line names none. The
+ * covering line is the most specific one in force in the window, one-off
+ * (span) lines included.
+ */
+export function fundingResolver(lines: BudgetLine[], window: DateRange, todayIso: string): (category: string) => string {
+  const home = linesForLedger(lines, HOUSEHOLD);
+  const spending = [...linesForWindow(home, window, todayIso), ...spanLinesFor(home, window)].filter((l) => budgetKind(l) === "EXPENSE");
+  const byCat = new Map<string, string>();
+  for (const l of spending) for (const c of bucketCategories(l)) byCat.set(c.toLowerCase(), l.fundedBy?.trim() || "");
+  return (category) => {
+    const c = coveringCategory(category.toLowerCase(), byCat.keys());
+    return c == null ? "" : byCat.get(c) ?? "";
+  };
+}
+
+/**
+ * inKindContributions per person by funding source: "" = untagged
+ * (transfers, personal spending from joint money, household spending no
+ * funded line covers), else the income category of the line the spending
+ * fell on. The household budget counts the tagged parts on the person's
+ * contribution line naming that category, the rest on their default line.
+ */
+export function inKindByFunding(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange, fundingOf: (category: string) => string): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const [person, p] of inKindParts(txs, accounts, window, fundingOf)) {
+    const m = new Map(Object.entries(p.paidDirectlyBy ?? {}));
+    m.set("", (m.get("") ?? 0) + p.transfers - p.fromJoint);
+    out.set(person, m);
+  }
+  return out;
+}
+
 /** inKindContributions, by part (the household budget shows them under each person's line). */
-export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange): Map<string, ContributionParts> {
+export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accounts: AccountLike[], window: DateRange, fundingOf?: (category: string) => string): Map<string, ContributionParts> {
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const out = new Map<string, ContributionParts>();
   const at = (k: string) => {
-    if (!out.has(k)) out.set(k, { transfers: 0, paidDirectly: 0, fromJoint: 0 });
+    if (!out.has(k)) out.set(k, { transfers: 0, paidDirectly: 0, fromJoint: 0, paidDirectlyBy: {} });
     return out.get(k)!;
   };
   const loose = looseTransferOwners(txs, byId);
@@ -251,13 +288,19 @@ export function inKindParts(txs: (TxLike & { ledger?: string | null })[], accoun
       // Only what the budget counts as spending moves between ledgers; a
       // refund (money in under a spending category) moves it back.
       const sliced = { ...tx, amount: inflow ? part.amount : -part.amount, lineItems: part.items ? JSON.stringify(part.items) : tx.lineItems };
-      const counted = categoryParts(sliced)
-        .filter((p) => (inflow ? isRefundableCategory(p.category) : !isExcludedFromBudget(p.category) && !isIncomeCategory(p.category)))
-        .reduce((s, p) => s + p.amount, 0);
+      const parts = categoryParts(sliced).filter((p) => (inflow ? isRefundableCategory(p.category) : !isExcludedFromBudget(p.category) && !isIncomeCategory(p.category)));
+      const counted = parts.reduce((s, p) => s + p.amount, 0);
       if (counted <= 0) continue;
       const spend = inflow ? -counted : counted;
-      if (part.ledger === HOUSEHOLD && acct !== HOUSEHOLD) at(acct).paidDirectly += spend;
-      else if (acct === HOUSEHOLD && part.ledger !== HOUSEHOLD) at(part.ledger).fromJoint += spend;
+      if (part.ledger === HOUSEHOLD && acct !== HOUSEHOLD) {
+        const p = at(acct);
+        p.paidDirectly += spend;
+        // By what pays for it: each category part under its line's funding source.
+        for (const c of parts) {
+          const tag = fundingOf?.(c.category) ?? "";
+          p.paidDirectlyBy![tag] = (p.paidDirectlyBy![tag] ?? 0) + (inflow ? -c.amount : c.amount);
+        }
+      } else if (acct === HOUSEHOLD && part.ledger !== HOUSEHOLD) at(part.ledger).fromJoint += spend;
     }
   }
   return out;
@@ -357,12 +400,14 @@ export function ledgerBudget(
   const byId = new Map(accounts.map((a) => [a.id, accountLedger(a)]));
   const myRules = rules.filter((r) => scheduleLedger(r, (id) => byId.get(id)) === ledger);
   const inKind = inKindContributions(txs, accounts, window);
+  const fundingOf = fundingResolver(lines, window, todayIso);
   const homeTxs = withAccountContributor(txsForLedger(txs, accounts, HOUSEHOLD), accounts);
-  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), homeTxs, ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKind);
+  const household = householdBudget(linesForLedger(lines, HOUSEHOLD), homeTxs, ledger === HOUSEHOLD ? myRules : [], window, todayIso, inKindByFunding(txs, accounts, window, fundingOf));
   if (ledger === HOUSEHOLD) {
     const contributionParts = new Map<string, ContributionParts & { other: number }>();
+    const parts = inKindParts(txs, accounts, window, fundingOf);
     for (const [person, got] of household.receivedByPersonId) {
-      const p = inKindParts(txs, accounts, window).get(person) ?? { transfers: 0, paidDirectly: 0, fromJoint: 0 };
+      const p = parts.get(person) ?? { transfers: 0, paidDirectly: 0, fromJoint: 0 };
       // Contribution / income rows into joint naming them (a Zelle, pay deposited there).
       contributionParts.set(person, { ...p, other: got - (p.transfers + p.paidDirectly - p.fromJoint) });
     }
@@ -495,4 +540,25 @@ export function schedulesInOtherBudgets<R extends { active?: boolean | null; amo
     .filter((r) => coveringCategory(r.category!.trim(), lineCategories) != null)
     .map((r) => ({ ...r, countsIn: scheduleLedger(r, accountLedgerOf) }))
     .filter((r) => r.countsIn !== ledger);
+}
+
+type ContributionLineLike = { personId?: string | null; categories?: (string | null)[] | null; fundingDefault?: boolean | null };
+
+/**
+ * How much of a person's paid-directly spending (by funding source,
+ * `paidDirectlyBy`: "" or null = their default) lands on one of their
+ * household contribution lines: a source on the line naming it, the rest on
+ * their default line (the one without categories, else the one marked
+ * default). For the "paid directly" note under each line.
+ */
+export function paidDirectlyOnLine(line: ContributionLineLike, personLines: ContributionLineLike[], bySource: Array<[string | null, number]>): number {
+  const cats = (l: ContributionLineLike) => (l.categories ?? []).filter((c): c is string => !!c);
+  const mine = personLines.filter((l) => (l.personId ?? "") === (line.personId ?? ""));
+  const fallback = mine.find((l) => !cats(l).length) ?? mine.find((l) => l.fundingDefault) ?? null;
+  let total = 0;
+  for (const [source, amount] of bySource) {
+    const owner = (source && mine.find((l) => coveringCategory(source, cats(l)) != null)) || fallback;
+    if (owner === line) total += amount;
+  }
+  return total;
 }

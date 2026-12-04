@@ -10,6 +10,7 @@
 import React, { useEffect, useState } from "react";
 import { Button } from "@heroui/button";
 import { Input } from "@heroui/input";
+import { Checkbox } from "@heroui/checkbox";
 import { Select, SelectItem } from "@heroui/select";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 import { addToast } from "@heroui/react";
@@ -27,6 +28,9 @@ import { isIncomeCategory } from "@/lib/finance/categories";
 
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
 const KEEP = "__keep__";
+const DEFAULT_FUNDING = "__default__";
+/** Money that can pay for a line: income categories other than a plain contribution / interest. */
+const isFundingCategory = (c: string) => isIncomeCategory(c) && c.includes(":");
 
 export type BudgetDraft = {
   seriesId?: string;
@@ -48,6 +52,10 @@ export type BudgetDraft = {
   notes: string;
   /** Whose budget: "household" or a person id (lib/finance/ledger.ts). */
   ledger: string;
+  /** Spending / savings: the income category that pays for it ("" = the default). */
+  fundedBy: string;
+  /** Contribution / income line with Counts only categories: also the person's default. */
+  fundingDefault: boolean;
 };
 
 /**
@@ -76,11 +84,13 @@ export function draftFromLine(line: BudgetLine, effectiveFrom: string, mode?: Bu
     label: "",
     notes: line.notes ?? "",
     ledger: line.ledger?.trim() || HOUSEHOLD,
+    fundedBy: line.fundedBy?.trim() ?? "",
+    fundingDefault: !!line.fundingDefault,
   };
 }
 
 export function emptyDraft(effectiveFrom: string, patch: Partial<BudgetDraft> = {}): BudgetDraft {
-  return { mode: "range", effectiveTo: "", kind: "EXPENSE", name: "", categories: [], personId: "", accountId: "", amount: "", period: "MONTHLY", effectiveFrom, label: "", notes: "", ledger: HOUSEHOLD, ...patch };
+  return { mode: "range", effectiveTo: "", kind: "EXPENSE", name: "", categories: [], personId: "", accountId: "", amount: "", period: "MONTHLY", effectiveFrom, label: "", notes: "", ledger: HOUSEHOLD, fundedBy: "", fundingDefault: false, ...patch };
 }
 
 function rangeText(from: string | null, to: string | null): string {
@@ -134,7 +144,8 @@ export function BudgetLineModal({
         ? { categories: d.categories }
         : d.kind === "SAVINGS"
           ? { accountId: d.accountId === KEEP ? null : d.accountId || undefined }
-          : { categories: d.categories.filter(isIncomeCategory), ...(personal ? {} : { personId: d.personId || undefined }) }),
+          : { categories: d.categories.filter(isIncomeCategory), ...(personal ? {} : { personId: d.personId || undefined }), fundingDefault: d.fundingDefault && d.categories.some(isIncomeCategory) }),
+      ...(d.kind !== "INCOME" ? { fundedBy: d.fundedBy || null } : {}),
       ledger: d.ledger,
       amount,
       period: d.period,
@@ -262,6 +273,46 @@ export function BudgetLineModal({
                 </Select>
               )}
             </>
+          )}
+          {d.kind !== "INCOME" && (
+            <Select
+              label="Paid for by"
+              selectedKeys={new Set([d.fundedBy || DEFAULT_FUNDING])}
+              onSelectionChange={(k) => {
+                const v = (Array.from(k as Set<string>)[0] as string) ?? DEFAULT_FUNDING;
+                set({ fundedBy: v === DEFAULT_FUNDING ? "" : v });
+              }}
+              description={
+                d.kind === "SAVINGS" && d.accountId === KEEP
+                  ? d.fundedBy
+                    ? `Keeps what's left of ${d.fundedBy}: its income lines (after the household), minus the spending and savings lines it pays for.`
+                    : "Keeps what's left of everything no other Keep line takes."
+                  : personal
+                    ? "Which of their income pays for this. A Keep line for that income counts what's left of it."
+                    : "Which kind of money pays for this. Spending on it paid from someone's own account counts on their contribution line for that money; Default = their default line."
+              }
+            >
+              {[
+                <SelectItem key={DEFAULT_FUNDING} textValue="Default">
+                  Default
+                </SelectItem>,
+                ...[...new Set([...catOptions.filter(isFundingCategory), ...(d.fundedBy ? [d.fundedBy] : [])])].map((c) => (
+                  <SelectItem key={c} textValue={c}>
+                    {c}
+                  </SelectItem>
+                )),
+              ]}
+            </Select>
+          )}
+          {d.kind === "INCOME" && d.categories.some(isIncomeCategory) && (
+            <Checkbox isSelected={d.fundingDefault} onValueChange={(fundingDefault) => set({ fundingDefault })}>
+              <span className="text-sm">Default line for {personal ? whose : "this person"}</span>
+              <span className="block text-xs text-default-500">
+                {personal
+                  ? "Also takes their income no other line counts, and what they sent the household that isn't tagged."
+                  : "Also takes their money that isn't tagged: transfers into joint, and spending they paid for lines with no funding source (or no line)."}
+              </span>
+            </Checkbox>
           )}
           <div className="grid grid-cols-2 gap-3">
             <Input label="Amount" type="number" startContent={<span className="text-default-400 text-sm">$</span>} value={d.amount} onValueChange={(amount) => set({ amount })} />
