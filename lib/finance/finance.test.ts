@@ -242,9 +242,9 @@ describe("budget", () => {
     expect(v.expenseViews.map((x) => x.line.id)).toEqual(["f"]);
   });
 
-  it("flags a savings line without an account", () => {
+  it("doesn't flag a savings line without an account: it's a Keep line", () => {
     const issues = validateBudgetHistory([line({ id: "s", seriesId: "s", name: "Savings", kind: "SAVINGS", accountId: null, categories: [] })]);
-    expect(issues.map((i) => i.kind)).toEqual(["missing-account"]);
+    expect(issues).toEqual([]);
   });
 });
 

@@ -301,7 +301,7 @@ export function resolutionDate(window: DateRange, todayIso: string): string {
 // ── Validation ────────────────────────────────────────────────────────────────
 
 export type BudgetHistoryIssue = {
-  kind: "overlap" | "multiple-open" | "reversed-range" | "missing-from" | "shared-category" | "missing-account" | "shared-slot";
+  kind: "overlap" | "multiple-open" | "reversed-range" | "missing-from" | "shared-category" | "shared-slot";
   seriesId: string;
   name: string;
   detail: string;
@@ -320,7 +320,6 @@ export function validateBudgetHistory(lines: BudgetLine[], onDate?: string): Bud
   for (const [seriesId, group] of bySeries) {
     const base = { seriesId, name: group[0].name };
     for (const l of group) {
-      if (budgetKind(l) === "SAVINGS" && !savingsAccounts(l).length) issues.push({ ...base, kind: "missing-account", lineIds: [l.id], detail: "no savings account, so nothing can count toward it" });
       if (!l.effectiveFrom) issues.push({ ...base, kind: "missing-from", lineIds: [l.id], detail: "no start date, so it never applies" });
       else if (l.effectiveTo != null && l.effectiveTo < l.effectiveFrom)
         issues.push({ ...base, kind: "reversed-range", lineIds: [l.id], detail: `ends ${l.effectiveTo}, before it starts ${l.effectiveFrom}` });
