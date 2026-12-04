@@ -71,3 +71,15 @@ describe("one-off lines for a stretch of dates", () => {
     expect(householdBudget([crib], txs, [], nov, "2026-11-30").expenseViews.map((e) => e.line.name)).toEqual(["Crib"]);
   });
 });
+
+describe("a line that changes inside the window", () => {
+  it("budgets each version over its own months (the year adds them up)", () => {
+    const v = (id: string, amount: number, from: string, to: string | null) => ({ id, seriesId: "travel", name: "Travel", categories: ["Travel"], amount, period: "QUARTERLY", effectiveFrom: from, effectiveTo: to });
+    const lines = [v("a", 36000, "2026-01-01", "2026-12-31"), v("b", 12500, "2027-01-01", "2027-06-30"), v("c", 5000, "2027-07-01", null)];
+    const at = (fromIso: string, toIso: string) => householdBudget(lines, [], [], { fromIso, toIso, label: "" }, "2026-12-04").expenseViews.map((e) => e.budgeted);
+    expect(at("2027-01-01", "2027-12-31")).toEqual([35000]);
+    expect(at("2027-01-01", "2027-03-31")).toEqual([12500]);
+    expect(at("2027-07-01", "2027-09-30")).toEqual([5000]);
+    expect(at("2027-06-01", "2027-06-30")[0]).toBeCloseTo(12500 / 3);
+  });
+});

@@ -32,6 +32,13 @@ export type BudgetLine = {
   name: string;
   /** Set by linesForWindow on a series that starts inside the window: it budgets only from then. */
   budgetFrom?: string | null;
+  /**
+   * Set by linesForWindow: every version of the series that overlaps the
+   * window, so what it budgets adds each version over its own months (Travel
+   * $12,500/quarter Jan–Jun then $5,000/quarter = $35,000 for the year), not
+   * the shown version times the whole window.
+   */
+  seriesVersions?: BudgetLine[] | null;
   kind?: string | null;
   personId?: string | null;
   accountId?: string | null;
@@ -182,7 +189,18 @@ export function linesForWindow(lines: BudgetLine[], window: DateRange, todayIso:
     const cur = later.get(l.seriesId);
     if (!cur || from < (cur.effectiveFrom ?? "")) later.set(l.seriesId, l);
   }
-  return [...out, ...[...later.values()].map((l) => ({ ...l, budgetFrom: l.effectiveFrom }))];
+  const shown = [...out, ...[...later.values()].map((l) => ({ ...l, budgetFrom: l.effectiveFrom }))];
+  // Each version over the part of the window it covers (budgetedForRange).
+  const versions = new Map<string, BudgetLine[]>();
+  for (const l of lines) {
+    if (l.active === false || !l.effectiveFrom || l.effectiveFrom > window.toIso || (l.effectiveTo != null && l.effectiveTo < window.fromIso)) continue;
+    if (!versions.has(l.seriesId)) versions.set(l.seriesId, []);
+    versions.get(l.seriesId)!.push(l);
+  }
+  return shown.map((l) => {
+    const vs = versions.get(l.seriesId) ?? [];
+    return vs.length > 1 ? { ...l, seriesVersions: vs } : l;
+  });
 }
 
 /**
@@ -415,6 +433,15 @@ export function monthsInRange(range: DateRange): number {
 
 /** What a line budgets for a range. ONCE belongs wholly to the range containing its start. */
 export function budgetedForRange(line: BudgetLine, range: DateRange): number {
+  // A series that changes inside the range: each version over its own days in it.
+  if (line.seriesVersions?.length) {
+    return line.seriesVersions.reduce((sum, v) => {
+      const fromIso = [range.fromIso, v.effectiveFrom ?? "", line.budgetFrom ?? ""].reduce((a, b) => (b > a ? b : a));
+      const toIso = v.effectiveTo && v.effectiveTo < range.toIso ? v.effectiveTo : range.toIso;
+      if (fromIso > toIso) return sum;
+      return sum + budgetedForRange({ ...v, seriesVersions: null, budgetFrom: null }, { ...range, fromIso, toIso });
+    }, 0);
+  }
   const amount = Math.abs(line.amount ?? 0);
   const period = (line.period ?? "MONTHLY") as BudgetPeriod;
   if (period === "ONCE") {
