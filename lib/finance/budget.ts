@@ -7,7 +7,7 @@
 // is a transfer, so it never counts as spending.
 
 import { categoryOwnedBy, categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, isIncomeCategory } from "./categories";
-import { addDays, daysBetween, monthEnd, occurrencesBetween, previousDay, type DateRange } from "./dates";
+import { addDays, daysBetween, fmtCurrency, monthEnd, occurrencesBetween, previousDay, type DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 
 export const BUDGET_KINDS = ["INCOME", "SAVINGS", "EXPENSE"] as const;
@@ -1086,6 +1086,56 @@ export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, also
     return computeLineView(v.line, view.window, none, none, none, todayIso, new Map([["", kept]]));
   });
   return { ...view, savingsViews, saved: savingsViews.reduce((s, v) => s + v.spent, 0) };
+}
+
+/** What the lines paid for by one income / contribution line plan and use in the window. */
+export type FundingUse = {
+  /** What those lines budget for the window (spending, one-off stretches, account savings). */
+  planned: number;
+  /** What they spent (account savings: what was saved). */
+  used: number;
+  /** The lines, by name. */
+  lines: string[];
+};
+
+/**
+ * For each income / contribution line, what the lines naming it in "Paid for
+ * by" (`fundedBy`) planned and used in the window: spending lines, one-off
+ * stretches (their part of the window) and account savings lines. Keep lines
+ * are left out: they are what's left. A line counts in full on the one source
+ * it names, never shared between sources. An older line naming an income
+ * category instead counts only when exactly one income line counts that
+ * category. Keyed by the income line's seriesId.
+ */
+export function fundingUse(view: HouseholdBudgetView): Map<string, FundingUse> {
+  const income = view.incomeViews.map((v) => v.line);
+  const sourceOf = (l: BudgetLine): string | null => {
+    const tag = l.fundedBy?.trim();
+    if (!tag) return null;
+    if (income.some((i) => i.seriesId === tag)) return tag;
+    const byCategory = income.filter((i) => coveringCategory(tag, bucketCategories(i)) != null);
+    return byCategory.length === 1 ? byCategory[0].seriesId : null;
+  };
+  const out = new Map<string, FundingUse>();
+  const add = (l: BudgetLine, planned: number, used: number) => {
+    const src = sourceOf(l);
+    if (!src) return;
+    const cur = out.get(src) ?? { planned: 0, used: 0, lines: [] };
+    cur.planned += planned;
+    cur.used += used;
+    if (!cur.lines.includes(l.name)) cur.lines.push(l.name);
+    out.set(src, cur);
+  };
+  for (const v of view.expenseViews) add(v.line, v.budgeted, v.spent);
+  for (const v of view.spanViews ?? []) if (v.inWindow) add(v.line, v.inWindow.budgeted, v.inWindow.spent);
+  for (const v of view.savingsViews) if (savingsAccounts(v.line).length) add(v.line, v.budgeted, v.spent);
+  return out;
+}
+
+/** The note under an income / contribution line, the same on web and phone, every budget: "pays for A, B · used $X of $Y planned · $Z left". */
+export function fundingUseText(f: { planned: number; used: number; lines: string[] }, received: number): string {
+  const left = received - f.used;
+  return `pays for ${f.lines.join(", ")} · used ${fmtCurrency(f.used)} of ${fmtCurrency(f.planned, { cents: false })} planned · ${left < 0 ? `${fmtCurrency(-left)} more than came in` : `${fmtCurrency(left)} left`}`;
 }
 
 // ── Inventory and seeding ─────────────────────────────────────────────────────

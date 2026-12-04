@@ -7,6 +7,7 @@ import { z } from "zod/v4";
 import { listAllPages } from "../list-all";
 import {
   BUDGET_PERIODS,
+  fundingUse,
   householdBudget,
   bucketCategories,
   defaultChangeEnd,
@@ -410,7 +411,21 @@ export const getFinanceBudget = defineOp({
     spentBudgeted: z.number(),
     spentTotal: z.number(),
     overspend: z.number(),
-    contributions: z.array(PlanLineOut.extend({ personId: z.string().nullable(), person: z.string().nullable() })),
+    contributions: z.array(
+      PlanLineOut.extend({
+        personId: z.string().nullable(),
+        person: z.string().nullable(),
+        funds: z
+          .object({
+            planned: z.number().describe("What the lines paid for by this one budget for the period"),
+            used: z.number().describe("What they spent (account savings: what was saved)"),
+            left: z.number().describe("spent (what came in on this line) − used"),
+            lines: z.array(z.string()).describe("The lines naming it in Paid for by"),
+          })
+          .nullable()
+          .describe("What the lines naming this one in Paid for by planned and used; null when none does"),
+      }),
+    ),
     savings: z.array(PlanLineOut.extend({ accountId: z.string().nullable(), accountIds: z.array(z.string()).describe("Every account it measures (balance change); [] = a Keep line"), account: z.string().nullable().describe("Their names, comma-separated") })),
     lines: z.array(
       z.object({
@@ -478,6 +493,8 @@ export const getFinanceBudget = defineOp({
         ? allLedgersBudget(ledgerPeople(folks as any[]).map((p) => p.id), lines, txs, schedules, accounts, range, today, balances)
         : ledgerBudget(ledger, lines, txs, schedules, accounts, range, today, balances);
     const view = filterLedgerView(full, include);
+    // On the whole budget, so a line hidden by include still counts against what pays for it.
+    const uses = fundingUse(full);
     const fundingName = (f: string | null | undefined) => (f ? (lines.find((l) => l.seriesId === f)?.name ?? f) : null);
     const plan = (v: (typeof view.incomeViews)[number]) => ({
       seriesId: v.line.seriesId,
@@ -528,7 +545,15 @@ export const getFinanceBudget = defineOp({
       spentBudgeted: r2(view.spentBudgeted),
       spentTotal: r2(view.spentTotal),
       overspend: r2(view.overspend),
-      contributions: view.incomeViews.map((v) => ({ ...plan(v), personId: v.line.personId ?? null, person: nameOf(folks, v.line.personId) })),
+      contributions: view.incomeViews.map((v) => {
+        const f = uses.get(v.line.seriesId);
+        return {
+          ...plan(v),
+          personId: v.line.personId ?? null,
+          person: nameOf(folks, v.line.personId),
+          funds: f ? { planned: r2(f.planned), used: r2(f.used), left: r2(v.spent - f.used), lines: f.lines } : null,
+        };
+      }),
       savings: view.savingsViews.map((v) => ({
         ...plan(v),
         accountId: savingsAccounts(v.line)[0] ?? null,

@@ -170,6 +170,15 @@ reads as the payer's contribution line counting that category.
   else (`applyKeepLines`). Spending no funded line covers is the default's.
   One Keep line per source, so nothing is split by ratio (this replaced the
   old proportional share between several Keep lines).
+- Each income / contribution line, in every budget (household and personal,
+  web and phone), says what the lines naming it used: "pays for Flying,
+  Shopping · used $X of $Y planned · $Z left" (`fundingUse` +
+  `fundingUseText`, lib/finance/budget.ts; `get_finance_budget`
+  `contributions[].funds`). Spending lines, a stretch's part of the window and
+  account savings lines count in full on the one source they name; Keep lines
+  don't (they are what's left). An older line naming an income category counts
+  only when exactly one income line counts it. It's computed on the whole
+  budget, so a line hidden by the cadence filter still counts.
 - The "paid directly" note under each contribution line shows only what lands
   on it (`paidDirectlyOnLine`, web + phone); `get_finance_budget.paidDirectly`
   carries `bySource` (line seriesId + name), and lines carry `fundedByName`.

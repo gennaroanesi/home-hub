@@ -34,6 +34,8 @@ import {
   budgetTxRange,
   spanRange,
   balanceChanges,
+  fundingUse,
+  fundingUseText,
   savingsAccounts,
   householdBudget,
   listBudgetSeries,
@@ -113,6 +115,8 @@ export default function BudgetPage() {
     [ledger, ledgerPeopleList, lines, txs, schedules, refs.accounts, range, today, balanceHistory],
   );
   const view = useMemo(() => filterLedgerView(fullView, include), [fullView, include]);
+  // What each income / contribution line's funded lines used, on the whole budget (a line hidden by Include still counts).
+  const uses = useMemo(() => fundingUse(fullView), [fullView]);
   // Income / contribution lines a line can say it's paid for by (the line editor's "Paid for by").
   const fundingLines = useMemo(
     () =>
@@ -328,6 +332,7 @@ export default function BudgetPage() {
               ) : (
                 view.incomeViews.map((v) => {
                   const measured = bucketCategories(v.line);
+                  const use = uses.get(v.line.seriesId);
                   // What the person's contribution is made of. Paid directly goes by funding
                   // source to the line naming it; transfers, deposits and the rest of it are on
                   // their default line (no categories, else marked default; else their first line).
@@ -355,6 +360,11 @@ export default function BudgetPage() {
                         <span className="flex flex-wrap items-center gap-2">
                           <PersonChip personId={v.line.personId} people={refs.people} />
                           {measured.length > 0 && <span className="text-xs text-default-500">counts {measured.join(", ")}{v.line.fundingDefault ? " · default" : ""}</span>}
+                          {use && (
+                            <span className="text-xs text-default-500 w-full" title="What the lines naming this one in Paid for by budgeted and spent this period, and what's left of what came in on it">
+                              {fundingUseText(use, v.spent)}
+                            </span>
+                          )}
                           {partText && (
                             <span className="text-xs text-default-500" title="What they sent: transfers from their accounts into joint, household spending paid from their accounts, contribution or pay deposits into joint naming them, less their own spending paid with household money">
                               {partText}

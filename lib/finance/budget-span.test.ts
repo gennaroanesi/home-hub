@@ -161,3 +161,39 @@ describe("savings lines on several accounts, by balance change", () => {
     expect(slotClash(c, [a], "2026-11-01")).toBeNull();
   });
 });
+
+describe("what an income line's funded lines used", () => {
+  const v = (l: BudgetLine, budgeted: number, spent: number, extra: Record<string, unknown> = {}) => ({ line: l, budgeted, spent, ...extra });
+  const rsus = line({ seriesId: "rsu", name: "RSUs", kind: "INCOME", categories: ["Income: RSUs"] });
+  const bonus = line({ seriesId: "bonus", name: "Bonus", kind: "INCOME", categories: ["Income: Bonus"] });
+  const salaryG = line({ seriesId: "sg", name: "G salary", kind: "INCOME", categories: ["Income: Salary"] });
+  const salaryC = line({ seriesId: "sc", name: "C salary", kind: "INCOME", categories: ["Income: Salary"] });
+  const view = {
+    incomeViews: [v(rsus, 25000, 20000), v(bonus, 10000, 0), v(salaryG, 1000, 1000), v(salaryC, 1000, 1000)],
+    expenseViews: [
+      v(line({ name: "Flying", fundedBy: "rsu" }), 9000, 4000),
+      v(line({ name: "Shopping", fundedBy: "rsu" }), 6000, 7000),
+      v(line({ name: "Software", fundedBy: "bonus" }), 300, 250),
+      v(line({ name: "Mortgage", fundedBy: "Income: Salary" }), 3660, 3660), // older form, two lines count it: nobody's
+      v(line({ name: "Groceries" }), 900, 800),
+    ],
+    spanViews: [v(line({ name: "Furniture", fundedBy: "rsu", period: "ONCE" }), 3500, 1700, { inWindow: { budgeted: 1800, spent: 500 } })],
+    savingsViews: [
+      v(line({ name: "RSUs kept", kind: "SAVINGS", accountIds: ["schwab"], fundedBy: "rsu" }), 11000, 12000),
+      v(line({ name: "Keep", kind: "SAVINGS", fundedBy: "rsu" }), 1000, 999), // a Keep line is what's left, not a use
+    ],
+  } as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  it("sums the spending, stretch and account savings lines naming it, each on its one source", async () => {
+    const { fundingUse, fundingUseText } = await import("./budget");
+    const uses = fundingUse(view);
+    expect(uses.get("rsu")).toEqual({ planned: 9000 + 6000 + 1800 + 11000, used: 4000 + 7000 + 500 + 12000, lines: ["Flying", "Shopping", "Furniture", "RSUs kept"] });
+    expect(uses.get("bonus")).toEqual({ planned: 300, used: 250, lines: ["Software"] });
+    expect(uses.has("sg")).toBe(false);
+    expect(uses.has("sc")).toBe(false);
+    expect(fundingUseText(uses.get("bonus")!, 0)).toBe("pays for Software · used $250.00 of $300 planned · $250.00 more than came in");
+    // A category tag only one line counts goes to that line.
+    const one = fundingUse({ ...view, incomeViews: [v(rsus, 1, 1), v(salaryG, 1, 1)] });
+    expect(one.get("sg")?.lines).toEqual(["Mortgage"]);
+  });
+});

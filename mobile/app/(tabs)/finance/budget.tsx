@@ -20,7 +20,7 @@ import { BudgetLineModal, type BudgetLineRef } from "../../../components/finance
 import { NotesText } from "../../../components/NotesField";
 import { NewBudgetLineModal } from "../../../components/finance/NewBudgetLineModal";
 import { ACCENT, BudgetBar, Card, Chip, DANGER, FinanceHeader, HeaderButton, WARN, fs, openFinance, type OpResultOf } from "../../../components/finance/ui";
-import { BUDGET_PERIODS, type BudgetPeriod } from "../../../../lib/finance/budget";
+import { BUDGET_PERIODS, fundingUseText, type BudgetPeriod } from "../../../../lib/finance/budget";
 import { fmtCurrency, fmtDate, monthStart, todayIso } from "../../../../lib/finance/dates";
 import { periodContaining, periodRange, periodToParam, shiftPeriod, switchKind, type Period, type PeriodKind } from "../../../../lib/finance/periods";
 import { paidDirectlyOnLine } from "../../../../lib/finance/ledger";
@@ -202,7 +202,7 @@ export default function FinanceBudget() {
                 // Only what lands on this line: by funding source, the rest on their default line.
                 const direct = pd ? (pd.bySource?.length ? paidDirectlyOnLine(c, b.contributions, pd.bySource.map((x) => [x.source, x.amount])) : pd.amount) : 0;
                 const tag = [c.person, c.fundingDefault ? "default" : null, Math.abs(direct) >= 0.01 ? `${direct > 0 ? "incl." : "less"} ${fmtCurrency(Math.abs(direct))} ${direct > 0 ? "paid directly" : "personal from joint"}` : null].filter(Boolean).join(" · ");
-                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} onEdit={() => setEditing(c)} />;
+                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} sub={c.funds ? fundingUseText(c.funds, c.spent) : null} onEdit={() => setEditing(c)} />;
               })
             )}
           </Card>
@@ -398,7 +398,7 @@ function Stat({ label, value, sub, danger }: { label: string; value: number; sub
   );
 }
 
-function PlanRow({ name, tag, period, spent, budgeted, notes, onEdit }: { name: string; tag: string | null; period: string; spent: number; budgeted: number; notes?: string | null; onEdit: () => void }) {
+function PlanRow({ name, tag, period, spent, budgeted, notes, sub, onEdit }: { name: string; tag: string | null; period: string; spent: number; budgeted: number; notes?: string | null; sub?: string | null; onEdit: () => void }) {
   return (
     <View style={{ gap: 4 }}>
       <View style={fs.rowBetween}>
@@ -415,6 +415,7 @@ function PlanRow({ name, tag, period, spent, budgeted, notes, onEdit }: { name: 
         </Pressable>
       </View>
       <BudgetBar spent={Math.max(0, spent)} budgeted={budgeted} income />
+      {sub ? <Text style={fs.muted}>{sub}</Text> : null}
       <NotesText content={notes} />
     </View>
   );
