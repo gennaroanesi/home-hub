@@ -19,6 +19,7 @@ import {
   slotClash,
   type BudgetLine,
   type SeriesWrite,
+  spanRange,
 } from "../finance/budget";
 import { filterTransactions, sortTransactions, txTotals, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
@@ -438,8 +439,10 @@ export const getFinanceBudget = defineOp({
           name: z.string(),
           ledger: z.string(),
           categories: z.array(z.string()),
-          from: z.string(),
-          to: z.string(),
+          from: z.string().describe("The whole stretch's first day (across its versions)"),
+          to: z.string().describe("The whole stretch's last day"),
+          versionFrom: z.string().describe("The shown version's own dates: edit with these (a later version can change what pays for it)"),
+          versionTo: z.string(),
           amount: z.number().describe("The whole budget for those dates"),
           spent: z.number().describe("Spent in its categories (and their sub-categories) from `from` up to today"),
           remaining: z.number(),
@@ -546,8 +549,10 @@ export const getFinanceBudget = defineOp({
         name: v.line.name,
         ledger: v.line.ledger?.trim() || HOUSEHOLD,
         categories: bucketCategories(v.line),
-        from: v.line.effectiveFrom ?? "",
-        to: v.line.effectiveTo ?? "",
+        from: spanRange(v.line).fromIso,
+        to: spanRange(v.line).toIso,
+        versionFrom: v.line.effectiveFrom ?? "",
+        versionTo: v.line.effectiveTo ?? "",
         amount: r2(v.budgeted),
         spent: r2(v.spent),
         remaining: r2(v.remaining),

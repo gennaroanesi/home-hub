@@ -946,7 +946,7 @@ function SpanRow({ v, open, onToggle, list, onEdit, owner }: { v: BudgetLineView
           </span>
           {owner && <span className="block text-xs text-secondary-600">{owner}</span>}
           <span className="block text-xs text-default-400 truncate">
-            {d(v.line.effectiveFrom)} – {d(v.line.effectiveTo)}
+            {d(spanRange(v.line).fromIso)} – {d(spanRange(v.line).toIso)}
             {(cats.length > 1 || cats[0] !== v.line.name) && ` · ${cats.join(", ")}`}
           </span>
         </button>

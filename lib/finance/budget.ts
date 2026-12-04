@@ -39,6 +39,14 @@ export type BudgetLine = {
    * the shown version times the whole window.
    */
   seriesVersions?: BudgetLine[] | null;
+  /**
+   * Set by spanLinesFor on a span line whose series has several versions
+   * (its funding changed from Jan 1): the whole stretch, first version's
+   * start to last version's end. The line's own effectiveFrom / To stay the
+   * shown version's, for editing it.
+   */
+  spanFrom?: string | null;
+  spanTo?: string | null;
   kind?: string | null;
   personId?: string | null;
   accountId?: string | null;
@@ -129,12 +137,41 @@ export function isSpanLine(line: BudgetLine): boolean {
 }
 
 export function spanRange(line: BudgetLine): DateRange {
-  return { fromIso: line.effectiveFrom ?? "", toIso: line.effectiveTo ?? "", label: `${line.effectiveFrom} – ${line.effectiveTo}` };
+  const fromIso = line.spanFrom ?? line.effectiveFrom ?? "";
+  const toIso = line.spanTo ?? line.effectiveTo ?? "";
+  return { fromIso, toIso, label: `${fromIso} – ${toIso}` };
 }
 
-/** The span lines overlapping a window. */
+/**
+ * The span lines overlapping a window, one per series. A series' versions
+ * are one stretch with one amount (Baby furniture $3,500 Nov 1 – May 31,
+ * paid for by 2026 RSUs until Dec 31 and 2027 RSUs after): spending counts
+ * over the whole stretch, the amount is the latest version's, and the rest
+ * (what funds it, notes) is the version in force in the window.
+ */
 export function spanLinesFor(lines: BudgetLine[], window: DateRange): BudgetLine[] {
-  return lines.filter((l) => l.active !== false && isSpanLine(l) && l.effectiveFrom! <= window.toIso && l.effectiveTo! >= window.fromIso);
+  const bySeries = new Map<string, BudgetLine[]>();
+  for (const l of lines) {
+    if (l.active === false || !isSpanLine(l)) continue;
+    const key = l.seriesId || l.id;
+    if (!bySeries.has(key)) bySeries.set(key, []);
+    bySeries.get(key)!.push(l);
+  }
+  const out: BudgetLine[] = [];
+  for (const versions of bySeries.values()) {
+    versions.sort((a, b) => a.effectiveFrom!.localeCompare(b.effectiveFrom!));
+    const from = versions[0].effectiveFrom!;
+    const to = versions.reduce((m, v) => (v.effectiveTo! > m ? v.effectiveTo! : m), versions[0].effectiveTo!);
+    if (from > window.toIso || to < window.fromIso) continue;
+    if (versions.length === 1) {
+      out.push(versions[0]);
+      continue;
+    }
+    // The version in force in the window: the last one starting by its end.
+    const shown = [...versions].reverse().find((v) => v.effectiveFrom! <= window.toIso && v.effectiveTo! >= window.fromIso) ?? [...versions].reverse().find((v) => v.effectiveFrom! <= window.toIso) ?? versions[0];
+    out.push({ ...shown, amount: versions[versions.length - 1].amount, spanFrom: from, spanTo: to });
+  }
+  return out;
 }
 
 /** The transactions a window's budget needs: the window, stretched to cover the span lines shown in it. */
@@ -142,8 +179,9 @@ export function budgetTxRange(lines: BudgetLine[], window: DateRange): { fromIso
   let fromIso = window.fromIso;
   let toIso = window.toIso;
   for (const l of spanLinesFor(lines, window)) {
-    if (l.effectiveFrom! < fromIso) fromIso = l.effectiveFrom!;
-    if (l.effectiveTo! > toIso) toIso = l.effectiveTo!;
+    const r = spanRange(l);
+    if (r.fromIso < fromIso) fromIso = r.fromIso;
+    if (r.toIso > toIso) toIso = r.toIso;
   }
   return { fromIso, toIso };
 }

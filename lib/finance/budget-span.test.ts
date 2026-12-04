@@ -83,3 +83,26 @@ describe("a line that changes inside the window", () => {
     expect(at("2027-06-01", "2027-06-30")[0]).toBeCloseTo(12500 / 3);
   });
 });
+
+describe("a stretch whose funding changes partway", () => {
+  // Saved as two versions of one series: Nov–Dec paid by 2026 RSUs, Jan–May by 2027's.
+  const v1 = line({ id: "v1", seriesId: "s", name: "Furniture", categories: ["Baby: Furniture"], amount: 3500, period: "ONCE", effectiveFrom: "2026-11-01", effectiveTo: "2026-12-31", fundedBy: "rsu26" });
+  const v2 = line({ id: "v2", seriesId: "s", name: "Furniture", categories: ["Baby: Furniture"], amount: 3500, period: "ONCE", effectiveFrom: "2027-01-01", effectiveTo: "2027-05-31", fundedBy: "rsu27" });
+  const jan = { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" };
+  const txs = [tx({ date: "2026-11-20", amount: -1700, category: "Baby: Furniture" }), tx({ date: "2027-01-10", amount: -300, category: "Baby: Furniture" })];
+
+  it("is one amount over the whole stretch, whichever month is shown", () => {
+    for (const w of [dec, jan]) {
+      const v = householdBudget([v1, v2], txs, [], w, "2027-01-15");
+      expect(v.spanViews).toHaveLength(1);
+      expect(v.spanViews[0].budgeted).toBe(3500);
+      expect(v.spanViews[0].spent).toBe(2000);
+    }
+    expect(budgetTxRange([v1, v2], jan)).toEqual({ fromIso: "2026-11-01", toIso: "2027-05-31" });
+  });
+
+  it("shows (and edits) the version in force: what pays for it changes with the month", () => {
+    expect(householdBudget([v1, v2], txs, [], dec, "2026-12-15").spanViews[0].line).toMatchObject({ id: "v1", fundedBy: "rsu26", effectiveTo: "2026-12-31", spanTo: "2027-05-31" });
+    expect(householdBudget([v1, v2], txs, [], jan, "2027-01-15").spanViews[0].line).toMatchObject({ id: "v2", fundedBy: "rsu27", effectiveFrom: "2027-01-01", spanFrom: "2026-11-01" });
+  });
+});

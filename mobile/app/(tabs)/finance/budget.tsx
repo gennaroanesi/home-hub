@@ -320,7 +320,7 @@ export default function FinanceBudget() {
                           {showCats ? ` · ${l.categories.join(", ")}` : ""}
                         </Text>
                       </Pressable>
-                      <Pressable onPress={() => setEditing({ ...l, period: "ONCE", span: { from: l.from, to: l.to } })} hitSlop={10}>
+                      <Pressable onPress={() => setEditing({ ...l, period: "ONCE", span: { from: l.versionFrom ?? l.from, to: l.versionTo ?? l.to } })} hitSlop={10}>
                         <Ionicons name="pencil" size={16} color={ACCENT} />
                       </Pressable>
                     </View>

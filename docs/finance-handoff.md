@@ -180,6 +180,15 @@ monthly pacing.
   kept out of the period's totals (allocated, spent on lines, overspend).
   Over = spent past the amount; there's no pace. A one-off line without an
   end date still belongs to the period it starts in.
+- A span series with several versions (its funding changed from Jan 1:
+  2026 RSUs until Dec 31, 2027 RSUs after) is still **one stretch**:
+  `spanLinesFor` returns one line per series with `spanFrom` / `spanTo` =
+  first start to last end (`spanRange` reads them), the latest version's
+  amount, and otherwise the version in force in the window (its `fundedBy`,
+  `id` and own dates, which the editors use: `get_finance_budget` spans give
+  `versionFrom` / `versionTo` for that). Spending counts over the whole
+  stretch in every month it's shown; paid-directly counts on the funding of
+  the version in force that month.
 - Callers must load transactions back to the start of the span lines shown:
   `budgetTxRange(lines, window)`. Everything else in the budget filters to
   the window itself, so the extra rows don't leak into the month.
