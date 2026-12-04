@@ -3,20 +3,26 @@
 // Tap one to edit it or mark it paid by hand (save_finance_schedule
 // markPaid rolls the due date one step); + adds one (ScheduleFormModal).
 // The search box filters by description, category, account, person or
-// amount (scheduleMatches, shared with the web page).
+// amount (scheduleMatches, shared with the web page); the chips below it
+// filter by whose budget, type and autopay, plus categories from a link
+// (a budget line's "scheduled" opens this with ?ledger=&cat=&type=), the
+// same scheduleFilterMatches the web pane uses.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useLocalSearchParams } from "expo-router";
 
 import { callOp } from "../../../lib/ops";
 import { ScheduleFormModal, type FinanceSchedule } from "../../../components/finance/ScheduleFormModal";
 import { ScheduleHistorySheet } from "../../../components/finance/ScheduleHistorySheet";
 import { useLinkParam } from "../../../components/useLinkParam";
-import { Card, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
+import { Card, Chip, DANGER, FinanceHeader, HeaderButton, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
 import { addDays, occurrencesBetween, CADENCE_LABELS, fmtCurrency, fmtDate, todayIso, type Cadence } from "../../../../lib/finance/dates";
 import { isScheduleLive, nextDueAfterPaid } from "../../../../lib/finance/recurring";
-import { scheduleMatches } from "../../../../lib/finance/schedule-search";
+import { NO_SCHEDULE_FILTERS, scheduleFilterCount, scheduleFilterMatches, scheduleMatches, type ScheduleFilters } from "../../../../lib/finance/schedule-search";
+import { ledgerPeople } from "../../../../lib/finance/ledger";
+import { usePeople } from "../../../lib/use-people";
 import { useHideAmounts } from "../../../components/finance/hide-amounts";
 
 type Result = OpResultOf<"list_finance_schedules">;
@@ -31,6 +37,23 @@ export default function FinanceScheduled() {
   // The schedule whose payments are open (also from a /finance/scheduled?schedule= link).
   const [historyFor, setHistoryFor] = useState<FinanceSchedule | null>(null);
   const [query, setQuery] = useState("");
+  const params = useLocalSearchParams<{ ledger?: string; cat?: string; type?: string; pays?: string }>();
+  const list = (v?: string) => (v ? v.split(",").filter(Boolean) : []);
+  const [filters, setFilters] = useState<ScheduleFilters>(() => ({
+    ...NO_SCHEDULE_FILTERS,
+    ledger: params.ledger ?? "",
+    cats: list(params.cat),
+    types: list(params.type),
+    pays: params.pays === "auto" || params.pays === "manual" ? params.pays : "",
+  }));
+  // A later link into the screen while it's open replaces the filters.
+  useEffect(() => {
+    if (params.ledger == null && params.cat == null && params.type == null && params.pays == null) return;
+    setFilters({ ...NO_SCHEDULE_FILTERS, ledger: params.ledger ?? "", cats: list(params.cat), types: list(params.type), pays: params.pays === "auto" || params.pays === "manual" ? params.pays : "" });
+  }, [params.ledger, params.cat, params.type, params.pays]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { people } = usePeople();
+  const owners = useMemo(() => ledgerPeople(people as any[]), [people]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const ledgers = useMemo(() => [{ key: "household", name: "Household" }, ...owners.map((p) => ({ key: p.id, name: p.name }))], [owners]);
   const today = todayIso();
 
   const load = useCallback(async () => {
@@ -60,7 +83,9 @@ export default function FinanceScheduled() {
 
   const groups = useMemo(() => {
     const toName = (id: string | null) => (id ? accounts.find((a) => a.id === id)?.name : null);
-    const rows = (data?.schedules ?? []).filter((s) => scheduleMatches(s, query, [s.account, s.person, toName(s.toAccountId)]));
+    const rows = (data?.schedules ?? []).filter(
+      (s) => scheduleMatches(s, query, [s.account, s.person, toName(s.toAccountId)]) && scheduleFilterMatches(s, filters, s.ledger || "household"),
+    );
     const horizon = addDays(today, 30);
     // Same split as the web page: a past-due active one stays "live" until paid.
     const live = rows.filter((s) => isScheduleLive(s as any, today) || (s.active && s.nextDate && s.nextDate < today));
@@ -78,7 +103,7 @@ export default function FinanceScheduled() {
       later: live.filter((s) => !s.nextDate || s.nextDate > horizon),
       inactive: rows.filter((s) => !liveIds.has(s.id)),
     };
-  }, [data, today, query, accounts]);
+  }, [data, today, query, accounts, filters]);
 
   function act(s: FinanceSchedule) {
     const next = s.active ? nextDueAfterPaid(s) : null;
@@ -126,8 +151,42 @@ export default function FinanceScheduled() {
               style={{ backgroundColor: "#fff", borderWidth: 1, borderColor: "#e5e5e5", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, color: "#111" }}
             />
           )}
-          {query.trim() !== "" && !groups.upcoming.length && !groups.later.length && !groups.inactive.length && (
-            <Text style={fs.empty}>Nothing scheduled matches “{query.trim()}”.</Text>
+          {data.schedules.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {filters.cats.map((c) => (
+                <Chip key={`cat-${c}`} label={`${c} ✕`} on onPress={() => setFilters({ ...filters, cats: filters.cats.filter((x) => x !== c) })} />
+              ))}
+              {owners.length > 0 &&
+                ledgers.map((l) => (
+                  <Chip key={`l-${l.key}`} label={l.name} on={filters.ledger === l.key} onPress={() => setFilters({ ...filters, ledger: filters.ledger === l.key ? "" : l.key })} />
+                ))}
+              {(
+                [
+                  ["EXPENSE", "Spending"],
+                  ["INCOME", "Income"],
+                  ["TRANSFER", "Transfers"],
+                ] as const
+              ).map(([t, label]) => (
+                <Chip
+                  key={t}
+                  label={label}
+                  on={filters.types.includes(t)}
+                  onPress={() => setFilters({ ...filters, types: filters.types.includes(t) ? filters.types.filter((x) => x !== t) : [...filters.types, t] })}
+                />
+              ))}
+              {(
+                [
+                  ["auto", "Autopay"],
+                  ["manual", "By hand"],
+                ] as const
+              ).map(([p, label]) => (
+                <Chip key={p} label={label} on={filters.pays === p} onPress={() => setFilters({ ...filters, pays: filters.pays === p ? "" : p })} />
+              ))}
+              {scheduleFilterCount(filters) > 0 && <Chip label="Clear" onPress={() => setFilters(NO_SCHEDULE_FILTERS)} />}
+            </ScrollView>
+          )}
+          {(query.trim() !== "" || scheduleFilterCount(filters) > 0) && !groups.upcoming.length && !groups.later.length && !groups.inactive.length && (
+            <Text style={fs.empty}>Nothing scheduled matches{query.trim() ? ` “${query.trim()}”` : " these filters"}.</Text>
           )}
           {data.schedules.length === 0 && <Text style={fs.empty}>Nothing scheduled yet. Tap + to add the mortgage, a utility or a contribution.</Text>}
           {groups.upcoming.length > 0 && (

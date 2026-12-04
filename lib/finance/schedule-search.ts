@@ -58,3 +58,16 @@ export function scheduleFilterMatches(
   if (f.pays === "manual" && s.autopay !== false) return false;
   return true;
 }
+
+/**
+ * The Scheduled page filtered to what a budget line counts: its budget, its
+ * categories (none for an "everything else" line) and spending only. Web
+ * path; the phone reads the same query params (lib/deep-link.ts).
+ */
+export function scheduledHref(ledger: string | null | undefined, categories: string[] = [], opts: { type?: string; anyBudget?: boolean } = {}): string {
+  const params = new URLSearchParams();
+  if (!opts.anyBudget) params.set("ledger", ledger?.trim() || "household");
+  if (categories.length) params.set("cat", categories.join(","));
+  params.set("type", opts.type ?? "EXPENSE");
+  return `/finance/scheduled?${params.toString()}`;
+}

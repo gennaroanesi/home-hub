@@ -25,3 +25,13 @@ describe("scheduleFilterMatches", () => {
     expect(scheduleFilterMatches(s, { ...NO_SCHEDULE_FILTERS, pays: "auto" }, "household")).toBe(false);
   });
 });
+
+import { scheduledHref } from "./schedule-search";
+
+describe("scheduledHref", () => {
+  it("links a budget line to its budget, categories and spending", () => {
+    expect(scheduledHref("p1", ["Travel", "Baby: Gear"])).toBe("/finance/scheduled?ledger=p1&cat=Travel%2CBaby%3A+Gear&type=EXPENSE");
+    expect(scheduledHref(null, [])).toBe("/finance/scheduled?ledger=household&type=EXPENSE");
+    expect(scheduledHref(null, ["Travel"], { anyBudget: true })).toBe("/finance/scheduled?cat=Travel&type=EXPENSE");
+  });
+});

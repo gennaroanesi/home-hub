@@ -66,7 +66,8 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
         });
       }
       if (b === "invoices") return withQuery("/finance/invoices", { invoice: q("invoice") });
-      if (b === "scheduled") return withQuery("/finance/scheduled", { schedule: q("schedule") });
+      if (b === "scheduled")
+        return withQuery("/finance/scheduled", { schedule: q("schedule"), ledger: q("ledger"), cat: q("cat"), type: q("type"), pays: q("pays") });
       if (b === "groups") return withQuery("/finance/groups", { id: q("group") });
       if (b === "accounts" && parts[2]) return withQuery("/finance/account", { id: parts[2] });
       if (b === "loans" && parts[2]) return withQuery("/finance/loan", { id: parts[2] });

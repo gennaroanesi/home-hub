@@ -275,10 +275,24 @@ export default function FinanceBudget() {
                       {[
                         l.pace != null && b.elapsed < 1 ? `${l.pace.toFixed(1)}× pace` : null,
                         l.share != null ? `${l.share > 0 && l.share < 0.01 ? "<1" : Math.round(l.share * 100)}% of total` : null,
-                        l.scheduled > 0 ? `${fmtCurrency(l.scheduled, { cents: false })} scheduled` : null,
                       ]
                         .filter(Boolean)
                         .join(" · ")}
+                      {l.scheduled > 0 && ((l.pace != null && b.elapsed < 1) || l.share != null) ? " · " : ""}
+                      {l.scheduled > 0 && (
+                        <Text
+                          style={{ color: ACCENT }}
+                          onPress={() =>
+                            openFinance("scheduled", {
+                              ledger: l.ledger || "household",
+                              type: "EXPENSE",
+                              ...(l.categories.length ? { cat: l.categories.join(",") } : {}),
+                            })
+                          }
+                        >
+                          {fmtCurrency(l.scheduled, { cents: false })} scheduled ›
+                        </Text>
+                      )}
                     </Text>
                   </View>
                 );

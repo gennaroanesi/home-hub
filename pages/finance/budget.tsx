@@ -50,6 +50,7 @@ import { listBudgetLines, listSchedules, listTransactions } from "@/lib/finance/
 import { ALL_LEDGERS, HOUSEHOLD, accountLedger, allLedgersBudget, filterLedgerView, ledgerBudget, ledgerLabel, linesForLedger, paidDirectlyOnLine, schedulesInOtherBudgets, txsForLedger } from "@/lib/finance/ledger";
 import { LedgerTabs, useLedger } from "@/components/finance/ledger-tabs";
 import { SearchSelect } from "@/components/search-select";
+import { scheduledHref } from "@/lib/finance/schedule-search";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -825,6 +826,7 @@ function ExpenseRow({
   onEnd: () => void;
 }) {
   const cats = bucketCategories(v.line);
+  const schedHref = scheduledHref(v.line.ledger, cats);
   const shareText = share != null ? `${share < 0.01 && share > 0 ? "<1" : Math.round(share * 100)}% of total` : null;
   const paceText = v.pace != null && v.elapsed < 1 ? `${v.pace.toFixed(1)}× pace` : null;
   const paceClass = v.status === "over" ? "text-danger-500" : "text-default-400";
@@ -877,9 +879,9 @@ function ExpenseRow({
           {paceText && <span className={paceClass}>{paceText}</span>}
           {shareText && <span>{shareText}</span>}
           {v.committed > 0 && (
-            <span>
+            <NextLink href={schedHref} className="hover:underline" title="See these scheduled payments">
               <Money value={v.committed} cents={false} /> scheduled
-            </span>
+            </NextLink>
           )}
         </div>
       </div>
@@ -891,7 +893,15 @@ function ExpenseRow({
           <Money value={v.budgeted} cents={false} />
           {shareText && <span className="block text-xs text-default-400">{shareText}</span>}
         </span>
-        <span className="text-right text-default-500">{v.committed ? <Money value={v.committed} cents={false} /> : "—"}</span>
+        <span className="text-right text-default-500">
+          {v.committed ? (
+            <NextLink href={schedHref} className="hover:underline" title="See these scheduled payments">
+              <Money value={v.committed} cents={false} />
+            </NextLink>
+          ) : (
+            "—"
+          )}
+        </span>
         <span className="text-right">
           <Money value={v.spent} />
           {paceText && (
@@ -908,7 +918,7 @@ function ExpenseRow({
         <LineActions line={v.line} onEdit={onEdit} onEnd={onEnd} />
       </div>
       {elsewhere.length > 0 && (
-        <NextLink href="/finance/scheduled" className="block text-xs text-warning-600 mt-1 ml-5 hover:underline">
+        <NextLink href={scheduledHref(null, cats, { anyBudget: true })} className="block text-xs text-warning-600 mt-1 ml-5 hover:underline">
           {elsewhere.map((e) => `${e.description} (${e.countsIn}'s budget)`).join(", ")} {elsewhere.length === 1 ? "is" : "are"} scheduled for this but count in another budget: set
           &ldquo;Counts in&rdquo; on {elsewhere.length === 1 ? "it" : "them"} to show here.
         </NextLink>
