@@ -33,6 +33,7 @@ export const KIND_LABEL: Record<ReviewKind, string> = {
 export const GUESS_LABEL: Record<PositionGuess, string> = {
   BUY: "Bought",
   SELL: "Sold",
+  REINVEST: "Dividend reinvested",
   CONTRIBUTION: "Contribution",
   EXCHANGE: "Fund switch",
   SHARES_IN: "Shares in, no cash",
@@ -140,4 +141,15 @@ export function groupByDay<T extends { toDate: string; account?: string; holding
       open: list.filter(isOpen).length,
       changes: list.sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || (a.account ?? "").localeCompare(b.account ?? "") || a.holdingKey.localeCompare(b.holdingKey)),
     }));
+}
+
+/** A day's bulk answer: when it has two or more open changes going the same way, they can all be marked at once. */
+export function dayBulkAnswers<T extends { delta: number; guess: PositionGuess; review?: { kind?: string | null } | null }>(changes: T[]): Array<{ kind: ReviewKind; label: string; changes: T[] }> {
+  const open = changes.filter(isOpen);
+  const outs = open.filter((c) => c.delta < 0);
+  const ins = open.filter((c) => c.delta > 0);
+  return [
+    ...(outs.length >= 2 ? [{ kind: "SELL" as const, label: `Mark all ${outs.length} sold`, changes: outs }] : []),
+    ...(ins.length >= 2 ? [{ kind: "BUY" as const, label: `Mark all ${ins.length} bought`, changes: ins }] : []),
+  ];
 }

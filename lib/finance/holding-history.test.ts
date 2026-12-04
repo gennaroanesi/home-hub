@@ -152,3 +152,14 @@ describe("explainPositionChanges: dust, fund switches, contributions, missing ca
     expect(out).toMatchObject([{ holdingKey: "AAA", guess: "SHARES_IN", cashHistory: false }]);
   });
 });
+
+describe("explainPositionChanges: reinvested dividends", () => {
+  it("calls a fraction of a share under $100 with no cash a reinvested dividend, but not a whole-share arrival", () => {
+    const s = (date: string, holdingKey: string, quantity: number, price: number) => ({ accountId: "b", date, holdingKey, ticker: holdingKey, quantity, price });
+    const out = explainPositionChanges(positionChanges([s("2026-07-10", "XYZ", 90, 55), s("2026-07-10", "BIG", 10, 500), s("2026-07-11", "XYZ", 90.6487, 55), s("2026-07-11", "BIG", 10.5, 500)]), []);
+    expect(out.map((c) => [c.holdingKey, c.guess])).toEqual([
+      ["BIG", "SHARES_IN"],
+      ["XYZ", "REINVEST"],
+    ]);
+  });
+});

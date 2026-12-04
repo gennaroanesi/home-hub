@@ -130,11 +130,13 @@ export type CashRow = { id: string; date: string; amount: number; description?: 
  * or money in). CONTRIBUTION: shares arriving in a retirement account with
  * no cash (payroll contributions buy straight into the fund). EXCHANGE: one
  * position out and another in on the same day for about the same value
- * (a fund switch). SHARES_IN / SHARES_OUT: shares arrived or left with
+ * (a fund switch). REINVEST: a fraction of a share worth under $100
+ * arriving with no cash (a dividend reinvested; trades are whole shares).
+ * SHARES_IN / SHARES_OUT: shares arrived or left with
  * nothing to explain them (an RSU vest, shares moved between accounts, or a
  * trade whose cash rows SimpleFIN never sent), for the person to say.
  */
-export type PositionGuess = "BUY" | "SELL" | "CONTRIBUTION" | "EXCHANGE" | "SHARES_IN" | "SHARES_OUT";
+export type PositionGuess = "BUY" | "SELL" | "REINVEST" | "CONTRIBUTION" | "EXCHANGE" | "SHARES_IN" | "SHARES_OUT";
 
 /** Guesses that need the person to say what happened. */
 export function needsReview(guess: PositionGuess): boolean {
@@ -161,6 +163,8 @@ const PRICE_TOLERANCE = 0.15;
 const EXCHANGE_TOLERANCE = 0.05;
 /** Changes worth less than this are rounding or dividend dust and aren't listed. */
 export const DUST_VALUE = 1;
+/** A reinvested dividend: under a share, and worth less than this. */
+const REINVEST_VALUE = 100;
 /** Cash posts on the settlement date, a business day or two after the trade (more over a holiday). */
 const DAYS_AFTER = 4;
 /** Schwab's $0 "shares deposited" rows can be dated a day or two before the position shows. */
@@ -246,6 +250,10 @@ export function explainPositionChanges(changes: PositionChange[], rows: Array<Ca
     o1.exchangedWith = match.holdingKey;
     match.exchangedWith = o1.holdingKey;
   }
-  for (const c of out) if (c.guess === "SHARES_IN" && o.retirementAccountIds?.has(c.accountId)) c.guess = "CONTRIBUTION";
+  for (const c of out) {
+    if (c.guess !== "SHARES_IN") continue;
+    if (o.retirementAccountIds?.has(c.accountId)) c.guess = "CONTRIBUTION";
+    else if (Math.abs(c.delta) < 1 && c.value != null && c.value < REINVEST_VALUE) c.guess = "REINVEST";
+  }
   return out;
 }

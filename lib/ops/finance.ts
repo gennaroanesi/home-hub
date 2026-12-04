@@ -1813,7 +1813,7 @@ const POSITION_CHANGE = z.object({
   delta: z.number(),
   price: z.number().nullable().describe("That day's price (value / shares as the brokerage reported)"),
   value: z.number().nullable(),
-  guess: z.enum(["BUY", "SELL", "CONTRIBUTION", "EXCHANGE", "SHARES_IN", "SHARES_OUT"]),
+  guess: z.enum(["BUY", "SELL", "REINVEST", "CONTRIBUTION", "EXCHANGE", "SHARES_IN", "SHARES_OUT"]),
   exchangedWith: z.string().nullable().describe("EXCHANGE: the other fund"),
   cashHistory: z.boolean().describe("False: before the account's first cash row, so nothing could explain it"),
   cash: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number(), description: z.string().nullable(), category: z.string().nullable() })),
@@ -1876,7 +1876,7 @@ export const listFinancePositionChanges = defineOp({
   domain: "finance",
   access: "read",
   description:
-    "Changes in shares held in investment accounts, found by comparing their daily position history, each with a guess: BUY / SELL (cash in the account matches shares × that day's price), CONTRIBUTION (shares arriving in a 401k/IRA with no cash: payroll), EXCHANGE (a same-day fund switch), SHARES_IN / SHARES_OUT (nothing explains it: an RSU vest, shares moved, or a trade SimpleFIN never sent). `open` ones need the person's answer (review_finance_position_change). Answers 'did my RSUs vest?', 'what happened to my META shares?', 'what's left to review in investments?'.",
+    "Changes in shares held in investment accounts, found by comparing their daily position history, each with a guess: BUY / SELL (cash in the account matches shares × that day's price), REINVEST (a fraction of a share under $100: a dividend reinvested), CONTRIBUTION (shares arriving in a 401k/IRA with no cash: payroll), EXCHANGE (a same-day fund switch), SHARES_IN / SHARES_OUT (nothing explains it: an RSU vest, shares moved, or a trade SimpleFIN never sent). `open` ones need the person's answer (review_finance_position_change). Answers 'did my RSUs vest?', 'what happened to my META shares?', 'what's left to review in investments?'.",
   input: z.object({
     accountId: z.string().optional(),
     accountName: z.string().optional(),

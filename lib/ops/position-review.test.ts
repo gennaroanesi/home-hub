@@ -120,3 +120,11 @@ describe("investment review", () => {
     await expect(run("review_finance_position_change", { ...KEY, date: "2026-11-15", kind: "VEST" })).rejects.toThrow(/No change in ACME on 2026-11-15/);
   });
 });
+
+describe("dayBulkAnswers", () => {
+  it("offers 'all sold' for two or more open changes going out the same day", async () => {
+    const { dayBulkAnswers } = await import("../finance/position-review");
+    const c = (delta: number, guess: any, review: any = null) => ({ delta, guess, review });
+    expect(dayBulkAnswers([c(-5, "SHARES_OUT"), c(-50, "SHARES_OUT"), c(3, "SHARES_IN"), c(-2, "SELL"), c(-1, "SHARES_OUT", { kind: "IGNORE" })]).map((b) => [b.kind, b.label, b.changes.length])).toEqual([["SELL", "Mark all 2 sold", 2]]);
+  });
+});

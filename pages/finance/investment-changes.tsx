@@ -26,7 +26,7 @@ import { EmptyState, Money } from "@/components/finance/ui";
 import { useUrlState } from "@/components/use-url-state";
 import { callOp } from "@/lib/ops-client";
 import { addDays, fmtCurrency, fmtDate, todayIso } from "@/lib/finance/dates";
-import { GUESS_LABEL, KIND_LABEL, groupByDay, kindsFor, type ReviewKind } from "@/lib/finance/position-review";
+import { GUESS_LABEL, KIND_LABEL, dayBulkAnswers, groupByDay, kindsFor, type ReviewKind } from "@/lib/finance/position-review";
 import type { OpOutput } from "@/lib/ops/registry";
 
 type Change = OpOutput<"list_finance_position_changes">["changes"][number];
@@ -78,6 +78,19 @@ export default function InvestmentChangesPage() {
       const moved = r.result.salesRetagged.length;
       addToast({ title: `RSU vest recorded: ${fmtCurrency(r.result.value)} as income`, description: moved ? `${moved} sale${moved === 1 ? "" : "s"} after it no longer count as income` : undefined, color: "success" });
     }
+    await load();
+  }
+
+  async function answerAll(list: Change[], kind: ReviewKind) {
+    setBusy("bulk");
+    for (const c of list) {
+      const r = await callOp(financeClient, "review_finance_position_change", { accountId: c.accountId, holdingKey: c.holdingKey, date: c.toDate, kind });
+      if ("error" in r) {
+        addToast({ title: `Couldn't save ${c.ticker ?? c.holdingKey}`, description: r.error, color: "danger" });
+        break;
+      }
+    }
+    setBusy(null);
     await load();
   }
 
@@ -143,11 +156,18 @@ export default function InvestmentChangesPage() {
             <Card key={d.date}>
               <CardHeader className="flex items-center justify-between pb-1">
                 <span className="font-semibold">{fmtDate(d.date)}</span>
-                {d.open > 0 && (
-                  <Chip size="sm" color="warning" variant="flat">
-                    {d.open} to review
-                  </Chip>
-                )}
+                <div className="flex items-center gap-2">
+                  {dayBulkAnswers(d.changes).map((b) => (
+                    <Button key={b.kind} size="sm" variant="flat" isDisabled={!!busy} isLoading={busy === "bulk"} onPress={() => void answerAll(b.changes, b.kind)}>
+                      {b.label}
+                    </Button>
+                  ))}
+                  {d.open > 0 && (
+                    <Chip size="sm" color="warning" variant="flat">
+                      {d.open} to review
+                    </Chip>
+                  )}
+                </div>
               </CardHeader>
               <CardBody className="pt-1 divide-y divide-default-100">
                 {d.changes.map((c) => (

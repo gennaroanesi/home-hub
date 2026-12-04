@@ -15,7 +15,7 @@ import { Card, Chip, FinanceHeader, GOOD, DANGER, WARN, ACCENT, Money, fs, type 
 import { Input } from "../../../components/finance/form";
 import { useHideAmounts } from "../../../components/finance/hide-amounts";
 import { addDays, fmtCurrency, fmtDate, todayIso } from "../../../../lib/finance/dates";
-import { GUESS_LABEL, KIND_LABEL, groupByDay, kindsFor, type ReviewKind } from "../../../../lib/finance/position-review";
+import { GUESS_LABEL, KIND_LABEL, dayBulkAnswers, groupByDay, kindsFor, type ReviewKind } from "../../../../lib/finance/position-review";
 
 type Change = OpResultOf<"list_finance_position_changes">["changes"][number];
 
@@ -62,6 +62,19 @@ export default function InvestmentChanges() {
     await load();
   }
 
+  async function answerAll(list: Change[], kind: ReviewKind) {
+    setBusy("bulk");
+    for (const c of list) {
+      const r = await callOp("review_finance_position_change", { accountId: c.accountId, holdingKey: c.holdingKey, date: c.toDate, kind });
+      if ("error" in r) {
+        Alert.alert(`Couldn't save ${c.ticker ?? c.holdingKey}`, r.error);
+        break;
+      }
+    }
+    setBusy(null);
+    await load();
+  }
+
   async function undo(c: Change) {
     setBusy(keyOf(c));
     const r = await callOp("clear_finance_position_review", { accountId: c.accountId, holdingKey: c.holdingKey, date: c.toDate });
@@ -100,6 +113,13 @@ export default function InvestmentChanges() {
                 <Text style={fs.cardTitle}>{fmtDate(d.date, { month: "short", day: "numeric", year: "numeric" })}</Text>
                 {d.open > 0 && <Text style={[fs.muted, { color: WARN, fontWeight: "600" }]}>{d.open} to review</Text>}
               </View>
+              {dayBulkAnswers(d.changes).length > 0 && (
+                <View style={[fs.chipRow, { marginBottom: 6 }]}>
+                  {dayBulkAnswers(d.changes).map((b) => (
+                    <Chip key={b.kind} label={busy === "bulk" ? "Saving…" : b.label} onPress={busy ? undefined : () => void answerAll(b.changes, b.kind)} />
+                  ))}
+                </View>
+              )}
               {d.changes.map((c, i) => (
                 <View key={keyOf(c)}>
                   {i > 0 && <View style={[fs.divider, { marginVertical: 8 }]} />}
