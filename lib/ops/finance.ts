@@ -8,6 +8,7 @@ import { listAllPages } from "../list-all";
 import {
   BUDGET_PERIODS,
   fundingUse,
+  spreadNote,
   householdBudget,
   bucketCategories,
   defaultChangeEnd,
@@ -377,6 +378,7 @@ const PlanLineOut = z.object({
   fundingDefault: z.boolean().describe("Income lines with categories: also the person's default line (takes their untagged money)"),
   effectiveFrom: z.string().nullable().describe("The shown version's first day"),
   effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
+  spread: z.string().nullable().describe("When the line's amount is spread over this shorter period: \"1/3 of $25,000 a quarter\""),
 });
 
 export const getFinanceBudget = defineOp({
@@ -448,6 +450,7 @@ export const getFinanceBudget = defineOp({
         fundedByName: z.string().nullable().describe("The name of the line that pays for it"),
         effectiveFrom: z.string().nullable().describe("The shown version's first day"),
         effectiveTo: z.string().nullable().describe("The shown version's last day (null = open)"),
+        spread: z.string().nullable().describe("When the line's amount is spread over this shorter period: \"1/3 of $7,000 a year\""),
       }),
     ),
     spans: z
@@ -463,8 +466,10 @@ export const getFinanceBudget = defineOp({
           versionFrom: z.string().describe("The shown version's own dates: edit with these (a later version can change what pays for it)"),
           versionTo: z.string(),
           amount: z.number().describe("The whole budget for those dates"),
-          periodBudgeted: z.number().describe("What it counts in this period's totals: what's left of it when the period starts (amount − spent before)"),
+          periodBudgeted: z.number().describe("What it counts in this period's totals: what's left of it when the period starts (amount − spent before), spread evenly over the days to its end when it ends after the period"),
           periodSpent: z.number().describe("Spent in it inside this period (counts in the period's spent)"),
+          periodLeft: z.number().describe("What was left of it when the period started"),
+          spreadTo: z.string().nullable().describe("When periodBudgeted is periodLeft spread evenly over the days to this date (the stretch ends after the period); null = all of it counts in this period"),
           spent: z.number().describe("Spent in its categories (and their sub-categories) from `from` up to today"),
           remaining: z.number(),
           status: z.enum(["under", "over"]),
@@ -513,6 +518,7 @@ export const getFinanceBudget = defineOp({
       fundingDefault: !!v.line.fundingDefault,
       effectiveFrom: v.line.effectiveFrom ?? null,
       effectiveTo: v.line.effectiveTo ?? null,
+      spread: spreadNote(v.line, range),
     });
     const elapsed = view.expenseViews[0]?.elapsed ?? view.incomeViews[0]?.elapsed ?? view.savingsViews[0]?.elapsed ?? 0;
     return {
@@ -580,6 +586,7 @@ export const getFinanceBudget = defineOp({
         fundedByName: fundingName(v.line.fundedBy),
         effectiveFrom: v.line.effectiveFrom ?? null,
         effectiveTo: v.line.effectiveTo ?? null,
+        spread: spreadNote(v.line, range),
       })),
       spans: view.spanViews.map((v) => ({
         seriesId: v.line.seriesId,
@@ -594,6 +601,8 @@ export const getFinanceBudget = defineOp({
         amount: r2(v.budgeted),
         periodBudgeted: r2(v.inWindow?.budgeted ?? 0),
         periodSpent: r2(v.inWindow?.spent ?? 0),
+        periodLeft: r2(v.inWindow?.left ?? v.inWindow?.budgeted ?? 0),
+        spreadTo: v.inWindow?.spreadTo ?? null,
         spent: r2(v.spent),
         remaining: r2(v.remaining),
         status: v.status === "over" ? ("over" as const) : ("under" as const),

@@ -36,6 +36,8 @@ import {
   balanceChanges,
   fundingUse,
   fundingUseText,
+  spanSpreadNote,
+  spreadNote,
   savingsAccounts,
   householdBudget,
   listBudgetSeries,
@@ -356,6 +358,7 @@ export default function BudgetPage() {
                     <PlanRow
                       key={v.line.id}
                       v={v}
+                      spread={spreadNote(v.line, range)}
                       tag={
                         <span className="flex flex-wrap items-center gap-2">
                           <PersonChip personId={v.line.personId} people={refs.people} />
@@ -437,6 +440,7 @@ export default function BudgetPage() {
                   <PlanRow
                     key={v.line.id}
                     v={v}
+                    spread={spreadNote(v.line, range)}
                     tag={
                       <span className="text-xs text-default-400">
                         {savingsAccounts(v.line).length
@@ -481,6 +485,7 @@ export default function BudgetPage() {
                     <ExpenseRow
                       key={v.line.id}
                       v={v}
+                      spread={spreadNote(v.line, range)}
                       share={view.allocated > 0 ? v.budgeted / view.allocated : null}
                       open={expanded === v.line.seriesId}
                       onToggle={() => setExpanded(expanded === v.line.seriesId ? null : v.line.seriesId)}
@@ -517,7 +522,7 @@ export default function BudgetPage() {
             <Card>
               <CardHeader className="font-semibold flex flex-col items-start gap-0.5">
                 <span>For a stretch of dates</span>
-                <span className="text-xs text-default-500 font-normal">Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started.</span>
+                <span className="text-xs text-default-500 font-normal">Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started, spread evenly over the days to its end.</span>
               </CardHeader>
               <CardBody className="pt-0">
                 <div className="flex flex-col divide-y divide-default-100">
@@ -791,7 +796,7 @@ function LineActions({ onEdit, onEnd }: { line: BudgetLine; onEdit: () => void; 
  * A contribution or savings line: its name with the person / account, what
  * came in of what's planned, and the bar. Stacks on phones.
  */
-function PlanRow({ v, tag, onEdit, onEnd }: { v: BudgetLineView; tag: React.ReactNode; onEdit: () => void; onEnd: () => void }) {
+function PlanRow({ v, tag, spread, onEdit, onEnd }: { v: BudgetLineView; tag: React.ReactNode; spread?: string | null; onEdit: () => void; onEnd: () => void }) {
   const period = (v.line.period ?? "MONTHLY") as BudgetPeriod;
   return (
     <div className="flex flex-col gap-1.5 md:grid md:grid-cols-[16rem_1fr_12rem_4rem] md:items-center md:gap-3">
@@ -802,6 +807,7 @@ function PlanRow({ v, tag, onEdit, onEnd }: { v: BudgetLineView; tag: React.Reac
             {period !== "MONTHLY" && <span className="text-xs text-default-400 font-normal ml-1">· {BUDGET_PERIOD_LABELS[period].toLowerCase()}</span>}
           </div>
           <div className="mt-0.5">{tag}</div>
+          {spread && <div className="text-xs text-default-400 mt-0.5">This period: {spread}</div>}
           <NotesText content={v.line.notes} clamp className="text-xs mt-0.5" />
         </div>
         <span className="md:hidden">
@@ -831,8 +837,11 @@ function ExpenseRow({
   share,
   owner,
   elsewhere = [],
+  spread,
 }: {
   v: BudgetLineView;
+  /** spreadNote: its amount spread over this shorter period. */
+  spread?: string | null;
   /** Schedules this line covers that count in another budget (schedulesInOtherBudgets). */
   elsewhere?: Array<{ description: string; countsIn: string }>;
   /** Whose budget, on the Everything view. */
@@ -875,6 +884,7 @@ function ExpenseRow({
   const titleWithNotes = (
     <div className="min-w-0">
       {title}
+      {spread && <span className="block text-xs text-default-400">This period: {spread}</span>}
       <NotesText content={v.line.notes} clamp className="text-xs mt-0.5" />
     </div>
   );
@@ -988,7 +998,7 @@ function SpanRow({ v, open, onToggle, list, onEdit, owner }: { v: BudgetLineView
       <BudgetBar spent={v.spent} budgeted={v.budgeted} />
       {v.inWindow && v.inWindow.budgeted !== v.budgeted && (
         <span className="text-xs text-default-400">
-          This period: <Money value={v.inWindow.budgeted} cents={false} /> left when it started · <Money value={v.inWindow.spent} /> spent in it
+          This period: {spanSpreadNote(v.inWindow, d) ?? <><Money value={v.inWindow.budgeted} cents={false} /> left when it started</>} · <Money value={v.inWindow.spent} /> spent in it
         </span>
       )}
       {open && <div className="mt-1 ml-4">{list}</div>}

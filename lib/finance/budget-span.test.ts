@@ -48,7 +48,9 @@ describe("one-off lines for a stretch of dates", () => {
     const v = householdBudget([furniture, groceries], txs, [], dec, "2026-12-15");
     expect(v.expenseViews.map((e) => e.line.name)).toEqual(["Groceries"]);
     expect(v.spanViews.map((e) => [e.line.name, e.budgeted, e.spent, e.remaining, e.pace, e.status])).toEqual([["Furniture", 3000, 1200, 1800, null, "under"]]);
-    expect(v.allocated).toBe(900 + 2200); // $3,000 − $800 spent before December
+    // $3,000 − $800 spent before December = $2,200 left, spread evenly over the 178 days to May 27: December's 31.
+    expect(v.allocated).toBeCloseTo(900 + (2200 * 31) / 178, 6);
+    expect(v.spanViews[0].inWindow).toMatchObject({ left: 2200, spreadTo: "2027-05-27" });
     expect(v.spentBudgeted).toBe(100 + 400);
     // This month's furniture spending is covered, not "not budgeted".
     expect(v.unassigned).toEqual([]);
@@ -119,14 +121,17 @@ describe("a stretch in the period's totals", () => {
     const y = householdBudget([v1, v2], txs, [], y2027, "2027-02-15");
     expect(y.spanViews[0].budgeted).toBe(4000); // the version in force: raised in Feb
     expect(y.spanViews[0].spent).toBe(2000); // the whole stretch
-    expect(y.spanViews[0].inWindow).toEqual({ budgeted: 2300, spent: 300 });
+    expect(y.spanViews[0].inWindow).toEqual({ budgeted: 2300, spent: 300, left: 2300 }); // the year reaches its end: all of it
     expect(y.allocated).toBe(2300);
     expect(y.spentBudgeted).toBe(300);
     const before = householdBudget([v1, v2], txs, [], y2026, "2026-12-15");
-    expect(before.spanViews[0].inWindow).toEqual({ budgeted: 3500, spent: 1700 });
-    expect(before.allocated).toBe(3500);
-    // January (still $3,500): $1,800 left, nothing spent.
-    expect(householdBudget([v1, v2], txs, [], { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" }, "2027-01-15").spanViews[0].inWindow).toEqual({ budgeted: 1800, spent: 0 });
+    // 2026 has 61 of its 212 days (Nov 1 – May 31).
+    expect(before.spanViews[0].inWindow).toMatchObject({ spent: 1700, left: 3500, spreadTo: "2027-05-31" });
+    expect(before.allocated).toBeCloseTo((3500 * 61) / 212, 6);
+    // January (still $3,500): $1,800 left over the 151 days to May 31, nothing spent.
+    const jan = householdBudget([v1, v2], txs, [], { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" }, "2027-01-15").spanViews[0].inWindow!;
+    expect(jan.budgeted).toBeCloseTo((1800 * 31) / 151, 6);
+    expect(jan).toMatchObject({ spent: 0, left: 1800, spreadTo: "2027-05-31" });
   });
 });
 
@@ -195,5 +200,22 @@ describe("what an income line's funded lines used", () => {
     // A category tag only one line counts goes to that line.
     const one = fundingUse({ ...view, incomeViews: [v(rsus, 1, 1), v(salaryG, 1, 1)] });
     expect(one.get("sg")?.lines).toEqual(["Mortgage"]);
+  });
+});
+
+describe("spread notes", () => {
+  it("says when a longer line is spread over a shorter period", async () => {
+    const { spreadNote, spanSpreadNote } = await import("./budget");
+    const jan = { fromIso: "2027-01-01", toIso: "2027-01-31", label: "" };
+    const q1 = { fromIso: "2027-01-01", toIso: "2027-03-31", label: "" };
+    const h1 = { fromIso: "2027-01-01", toIso: "2027-06-30", label: "" };
+    expect(spreadNote(line({ amount: 25000, period: "QUARTERLY" }), jan)).toBe("1/3 of $25,000 a quarter");
+    expect(spreadNote(line({ amount: 7000, period: "ANNUALLY" }), q1)).toBe("1/4 of $7,000 a year");
+    expect(spreadNote(line({ amount: 7000, period: "ANNUALLY" }), h1)).toBe("1/2 of $7,000 a year");
+    expect(spreadNote(line({ amount: 9000, period: "SEMIANNUALLY" }), jan)).toBe("1/6 of $9,000 a half-year");
+    expect(spreadNote(line({ amount: 25000, period: "QUARTERLY" }), q1)).toBeNull();
+    expect(spreadNote(line({ amount: 900 }), jan)).toBeNull();
+    expect(spanSpreadNote({ budgeted: 600, spent: 0, left: 2967, spreadTo: "2027-05-31" }, (d) => d)).toBe("$600 of $2,967 left, spread evenly to 2027-05-31");
+    expect(spanSpreadNote({ budgeted: 2300, spent: 0, left: 2300 }, (d) => d)).toBeNull();
   });
 });

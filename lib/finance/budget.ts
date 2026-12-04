@@ -517,6 +517,35 @@ export function monthsInRange(range: DateRange): number {
   return (daysBetween(range.fromIso, range.toIso) + 1) / 30.44;
 }
 
+const PERIOD_WORD: Record<Exclude<BudgetPeriod, "ONCE" | "MONTHLY">, string> = { QUARTERLY: "a quarter", SEMIANNUALLY: "a half-year", ANNUALLY: "a year" };
+
+/**
+ * When a line's amount is spread over a window shorter than its period (a
+ * quarterly line in a month, a yearly one in a quarter), says so: "1/3 of
+ * $25,000 a quarter". Null when nothing is spread. Same text on web and phone.
+ */
+export function spreadNote(line: BudgetLine, window: DateRange): string | null {
+  const period = (line.period ?? "MONTHLY") as BudgetPeriod;
+  if (period === "ONCE" || period === "MONTHLY") return null;
+  const per = PERIOD_MONTHS[period];
+  const months = monthsInRange(window);
+  if (months >= per - 1e-9) return null;
+  const amount = fmtCurrency(Math.abs(line.amount ?? 0), { cents: false });
+  const whole = Math.round(months);
+  if (Math.abs(months - whole) < 1e-9 && whole > 0) {
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+    const g = gcd(whole, per);
+    return `${whole / g}/${per / g} of ${amount} ${PERIOD_WORD[period]}`;
+  }
+  return `about ${Math.round((months / per) * 100)}% of ${amount} ${PERIOD_WORD[period]}`;
+}
+
+/** A stretch line's part of the window, when it's spread: "$608 of $2,967 left, spread evenly to May 31, 2027". */
+export function spanSpreadNote(inWindow: BudgetLineView["inWindow"], fmtDay: (iso: string) => string): string | null {
+  if (!inWindow?.spreadTo || inWindow.left == null) return null;
+  return `${fmtCurrency(inWindow.budgeted, { cents: false })} of ${fmtCurrency(inWindow.left, { cents: false })} left, spread evenly to ${fmtDay(inWindow.spreadTo)}`;
+}
+
 /** What a line budgets for a range. ONCE belongs wholly to the range containing its start. */
 export function budgetedForRange(line: BudgetLine, range: DateRange): number {
   // A series that changes inside the range: each version over its own days in it.
@@ -739,7 +768,14 @@ export type BudgetLineView = {
    * it spent inside the window. The line's own budgeted / spent stay the
    * whole stretch's.
    */
-  inWindow?: { budgeted: number; spent: number };
+  inWindow?: {
+    budgeted: number;
+    spent: number;
+    /** What was left of the stretch when the window started. */
+    left?: number;
+    /** `budgeted` is `left` spread evenly over the days from the window's start to the stretch's end. */
+    spreadTo?: string;
+  };
 };
 
 /** What the span lines add to a window's totals (BudgetLineView.inWindow). */
@@ -828,7 +864,18 @@ export function spanLineView(line: BudgetLine, txs: TxLike[], rules: RecurringLi
     const from = window.fromIso > range.fromIso ? window.fromIso : range.fromIso;
     const to = window.toIso < range.toIso ? window.toIso : range.toIso;
     const before = from > range.fromIso ? pick(spendByCategory(txs, { fromIso: range.fromIso, toIso: addDays(from, -1), label: "" })) : 0;
-    inWindow = { budgeted: Math.max(0, budgeted - before), spent: from <= to ? pick(spendByCategory(txs, { fromIso: from, toIso: to, label: "" })) : 0 };
+    const left = Math.max(0, budgeted - before);
+    // What's left is spread evenly over the days to the stretch's end, like a
+    // quarterly line in a month: the window gets its days' part of it.
+    const daysLeft = from <= range.toIso ? daysBetween(from, range.toIso) + 1 : 0;
+    const daysIn = from <= to ? daysBetween(from, to) + 1 : 0;
+    const part = daysLeft > 0 ? left * (daysIn / daysLeft) : 0;
+    inWindow = {
+      budgeted: part,
+      spent: from <= to ? pick(spendByCategory(txs, { fromIso: from, toIso: to, label: "" })) : 0,
+      left,
+      ...(daysIn < daysLeft ? { spreadTo: range.toIso } : {}),
+    };
   }
   const committed = pick(committedByCategory(rules, range));
   const elapsed = elapsedFraction(range, todayIso);

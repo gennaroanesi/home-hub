@@ -197,8 +197,15 @@ monthly pacing.
   was left of it when the period started** (amount − spent before) and what
   the period spent (`inWindow`, `spanWindowTotals`; spans' `periodBudgeted`
   / `periodSpent`): $4,000 for Nov–May with $1,700 spent in 2026 puts
-  $2,300 in 2027's totals. No share of the amount is spread by days; a
-  month in the middle counts all that's left, since it could all go then.
+  $2,300 in 2027's totals. A period that ends before the stretch does gets
+  its days' part of what's left, spread evenly over the days to the end
+  (`inWindow.left` / `spreadTo`; spans' `periodLeft` / `spreadTo`): January
+  with $2,967 left to May 31 counts $609. The user chose this (it matches
+  how a quarterly or yearly line counts in a shorter view), and every
+  spread amount says so on the page: `spanSpreadNote` ("$609 of $2,967 left,
+  spread evenly to May 31"), and for longer lines `spreadNote` ("1/3 of
+  $25,000 a quarter"; `get_finance_budget` lines' `spread`). The phone
+  builds both notes itself so hidden amounts stay hidden.
   Over = spent past the amount; there's no pace. A one-off line without an
   end date still belongs to the period it starts in.
 - A span series with several versions (its funding changed from Jan 1:

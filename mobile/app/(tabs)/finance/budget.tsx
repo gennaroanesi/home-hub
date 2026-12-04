@@ -20,7 +20,7 @@ import { BudgetLineModal, type BudgetLineRef } from "../../../components/finance
 import { NotesText } from "../../../components/NotesField";
 import { NewBudgetLineModal } from "../../../components/finance/NewBudgetLineModal";
 import { ACCENT, BudgetBar, Card, Chip, DANGER, FinanceHeader, HeaderButton, WARN, fs, openFinance, type OpResultOf } from "../../../components/finance/ui";
-import { BUDGET_PERIODS, fundingUseText, type BudgetPeriod } from "../../../../lib/finance/budget";
+import { BUDGET_PERIODS, fundingUseText, spanSpreadNote, spreadNote, type BudgetLine, type BudgetPeriod } from "../../../../lib/finance/budget";
 import { fmtCurrency, fmtDate, monthStart, todayIso } from "../../../../lib/finance/dates";
 import { periodContaining, periodRange, periodToParam, shiftPeriod, switchKind, type Period, type PeriodKind } from "../../../../lib/finance/periods";
 import { paidDirectlyOnLine } from "../../../../lib/finance/ledger";
@@ -38,6 +38,8 @@ const CADENCE_LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUART
 
 export default function FinanceBudget() {
   useHideAmounts(); // redraw when the eye hides / shows amounts
+  // Built here, not taken from the server, so hidden amounts stay hidden.
+  const spreadOf = (l: { period: string; amount: number }) => (b ? spreadNote({ period: l.period, amount: l.amount } as BudgetLine, { fromIso: b.fromIso, toIso: b.toIso, label: "" }) : null);
   const today = todayIso();
   const [period, setPeriod] = useState<Period>(() => periodContaining("month", today));
   // null = the period kind's default lines (the op decides, like the web).
@@ -202,7 +204,7 @@ export default function FinanceBudget() {
                 // Only what lands on this line: by funding source, the rest on their default line.
                 const direct = pd ? (pd.bySource?.length ? paidDirectlyOnLine(c, b.contributions, pd.bySource.map((x) => [x.source, x.amount])) : pd.amount) : 0;
                 const tag = [c.person, c.fundingDefault ? "default" : null, Math.abs(direct) >= 0.01 ? `${direct > 0 ? "incl." : "less"} ${fmtCurrency(Math.abs(direct))} ${direct > 0 ? "paid directly" : "personal from joint"}` : null].filter(Boolean).join(" · ");
-                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} sub={c.funds ? fundingUseText(c.funds, c.spent) : null} onEdit={() => setEditing(c)} />;
+                return <PlanRow key={c.id} name={c.name} tag={tag || null} period={c.period} spent={c.spent} budgeted={c.budgeted} notes={c.notes} sub={[spreadOf(c) ? `This period: ${spreadOf(c)}` : null, c.funds ? fundingUseText(c.funds, c.spent) : null].filter(Boolean).join("\n") || null} onEdit={() => setEditing(c)} />;
               })
             )}
           </Card>
@@ -226,7 +228,7 @@ export default function FinanceBudget() {
           {(b.savings.length > 0 || b.savingsPlanned > 0) && (
             <Card title="Savings">
               {b.savings.map((v) => (
-                <PlanRow key={v.id} name={v.name} tag={[v.account, v.fundedByName ? `from ${v.fundedByName}` : null].filter(Boolean).join(" · ") || null} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} onEdit={() => setEditing(v)} />
+                <PlanRow key={v.id} name={v.name} tag={[v.account, v.fundedByName ? `from ${v.fundedByName}` : null].filter(Boolean).join(" · ") || null} period={v.period} spent={v.spent} budgeted={v.budgeted} notes={v.notes} sub={spreadOf(v) ? `This period: ${spreadOf(v)}` : null} onEdit={() => setEditing(v)} />
               ))}
             </Card>
           )}
@@ -271,6 +273,7 @@ export default function FinanceBudget() {
                     <Pressable onPress={() => openTransactions(l.name, l.categories, { ledger: l.ledger || "household", except: otherCats(l.ledger, l.categories) })}>
                       <BudgetBar spent={l.spent} budgeted={l.budgeted} elapsed={b.elapsed} />
                     </Pressable>
+                    {spreadOf(l) ? <Text style={fs.muted}>This period: {spreadOf(l)}</Text> : null}
                     <NotesText content={l.notes} />
                     <Text style={fs.muted}>
                       {[
@@ -303,7 +306,7 @@ export default function FinanceBudget() {
 
           {b.spans.length > 0 && (
             <Card title="For a stretch of dates">
-              <Text style={fs.muted}>Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started.</Text>
+              <Text style={fs.muted}>Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started, spread evenly over the days to its end.</Text>
               {b.spans.map((l, i) => {
                 const showCats = l.categories.length > 1 || l.categories[0] !== l.name;
                 const d = (iso: string) => fmtDate(iso, { month: "short", day: "numeric", year: "numeric" });
@@ -338,7 +341,7 @@ export default function FinanceBudget() {
                     <BudgetBar spent={l.spent} budgeted={l.amount} />
                     {l.periodBudgeted !== l.amount && (
                       <Text style={fs.muted}>
-                        This period: {fmtCurrency(l.periodBudgeted, { cents: false })} left when it started · {fmtCurrency(l.periodSpent)} spent in it
+                        This period: {spanSpreadNote({ budgeted: l.periodBudgeted, spent: l.periodSpent, left: l.periodLeft, spreadTo: l.spreadTo ?? undefined }, d) ?? `${fmtCurrency(l.periodBudgeted, { cents: false })} left when it started`} · {fmtCurrency(l.periodSpent)} spent in it
                       </Text>
                     )}
                   </View>
