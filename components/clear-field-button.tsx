@@ -1,7 +1,15 @@
-// An optional end date: a date Input with a ✕ that empties it (native date
-// pickers have no clear of their own) and, given `min` (the start), refuses
+// An optional end date: a date Input with a "✕ Clear" under it that empties it
+// (native date pickers have no clear of their own) and, given `min` (the start), refuses
 // a day before it: the picker greys those days out and the field says why.
 import { Input } from "@heroui/input";
+
+function ClearLink({ onClear }: { onClear: () => void }) {
+  return (
+    <button type="button" className="text-primary hover:underline" onClick={onClear}>
+      ✕ Clear
+    </button>
+  );
+}
 
 export function ClearFieldButton({ show, onClear, label = "Clear" }: { show: boolean; onClear: () => void; label?: string }) {
   if (!show) return null;
@@ -44,11 +52,28 @@ export function EndDateInput({
       min={min ?? undefined}
       onValueChange={onChange}
       isInvalid={invalid}
-      errorMessage={invalid ? "Must be on or after the start date" : undefined}
-      description={description}
-      // Safari gives date inputs a wide minimum; let it shrink so the ✕ stays in the box.
-      classNames={{ input: "min-w-0", innerWrapper: "min-w-0" }}
-      endContent={<ClearFieldButton show={!!value} label="Clear the date" onClear={() => onChange("")} />}
+      errorMessage={
+        invalid ? (
+          <span>
+            Must be on or after the start date · <ClearLink onClear={() => onChange("")} />
+          </span>
+        ) : undefined
+      }
+      // The clear sits under the field, not inside it: Safari's date input
+      // hides anything placed in the box beside it.
+      description={
+        value || description ? (
+          <span>
+            {description}
+            {value ? (
+              <>
+                {description ? " · " : ""}
+                <ClearLink onClear={() => onChange("")} />
+              </>
+            ) : null}
+          </span>
+        ) : undefined
+      }
     />
   );
 }
