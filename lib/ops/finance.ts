@@ -24,7 +24,7 @@ import {
 import { filterTransactions, sortTransactions, txTotals, TX_SORTS } from "../finance/tx-filter";
 import { allCategories, CATEGORY_RULES, classify, effectiveCategory, parseLineItems, patternMatches, rulesFromDbRows, UNCATEGORIZED, isIncomeCategory } from "../finance/categories";
 import { addDays, CADENCE_MONTHLY_FACTOR, CADENCES, monthEnd, monthRange, monthStart, normalizeAmountSign, todayIso, type Cadence } from "../finance/dates";
-import { listAccountTransactions, listAccounts, listBudgetLines, listCategoryRules, listGoalMilestones, listGoals, listHoldingSnapshots, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
+import { listAccountTransactions, listAccounts, listBudgetLines, listPaychecks, listCategoryRules, listGoalMilestones, listGoals, listHoldingSnapshots, listHoldings, listSchedules, listSpendGroups, listTransactions, scheduleTransactions, txIndexQuery } from "../finance/data";
 import { goalAccountIds, goalProgress, milestoneViews } from "../finance/goals";
 import { accountTypeLabel, budgetAccounts, budgetRows, householdAccounts, isInvested, isOutsideCashFlow } from "../finance/accounts";
 import { isScheduleLive, lowestPoint, nextDueAfterPaid, planScheduleLinks, projectBalance, upcomingEvents } from "../finance/recurring";
@@ -2295,10 +2295,119 @@ export const purgeFinanceBudgetTrash = defineOp({
   },
 });
 
+// ── list_paychecks ───────────────────────────────────────────────────────────
+
+const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
+
+export const listPaychecksOp = defineOp({
+  name: "list_paychecks",
+  domain: "finance",
+  access: "read",
+  description:
+    "The household's paychecks (pay stubs, homePaycheck), newest first: pay date, person, employer, cash gross, net (take-home), withholding (federal, state, Social Security, Medicare), 401k / Roth / after-tax 401k, HSA / FSA, insurance, and the supplemental wages kept out of gross (bonusGross, rsuGross: RSU vests run through payroll). Filter by year and person. Answers 'what did I make in 2026?', 'how much was my bonus?', 'how much do we take home per paycheck?'. With totals: per person, the sums over the rows returned.",
+  input: z.object({
+    year: z.number().int().optional().describe("Only this calendar year's pay dates"),
+    personId: z.string().optional(),
+    personName: z.string().optional(),
+    limit: z.number().int().min(1).max(500).optional().describe("Default 200"),
+  }),
+  output: z.object({
+    paychecks: z.array(
+      z.object({
+        id: z.string(),
+        payDate: z.string(),
+        personId: z.string(),
+        person: z.string().nullable(),
+        employer: z.string().nullable(),
+        periodStart: z.string().nullable(),
+        periodEnd: z.string().nullable(),
+        gross: z.number().describe("Cash gross, without bonus / RSU supplemental wages"),
+        net: z.number(),
+        bonusGross: z.number().nullable(),
+        rsuGross: z.number().nullable(),
+        taxableWage: z.number().nullable(),
+        fedWh: z.number().nullable(),
+        supplementalFedWh: z.number().nullable(),
+        stateWh: z.number().nullable(),
+        oasdi: z.number().nullable(),
+        medicare: z.number().nullable(),
+        contrib401k: z.number().nullable(),
+        contribRoth401k: z.number().nullable(),
+        contribAfterTax401k: z.number().nullable(),
+        hsa: z.number().nullable(),
+        fsa: z.number().nullable(),
+        medical: z.number().nullable(),
+        dental: z.number().nullable(),
+        vision: z.number().nullable(),
+        notes: z.string().nullable(),
+      }),
+    ),
+    totals: z.array(
+      z.object({
+        personId: z.string(),
+        person: z.string().nullable(),
+        count: z.number(),
+        gross: z.number(),
+        net: z.number(),
+        bonusGross: z.number(),
+        rsuGross: z.number(),
+      }),
+    ),
+  }),
+  async run(ctx, input) {
+    const personId = await personRef(ctx, input);
+    const [rows, folks] = await Promise.all([listPaychecks(ctx.client, input.year), people(ctx)]);
+    const nameOf = (id: string) => folks.find((p) => p.id === id)?.name ?? null;
+    const picked = rows.filter((r) => !personId || r.personId === personId).slice(0, input.limit ?? 200);
+    const totals = new Map<string, { personId: string; person: string | null; count: number; gross: number; net: number; bonusGross: number; rsuGross: number }>();
+    for (const r of picked) {
+      const t = totals.get(r.personId) ?? { personId: r.personId, person: nameOf(r.personId), count: 0, gross: 0, net: 0, bonusGross: 0, rsuGross: 0 };
+      t.count += 1;
+      t.gross += Number(r.gross ?? 0);
+      t.net += Number(r.net ?? 0);
+      t.bonusGross += Number(r.bonusGross ?? 0);
+      t.rsuGross += Number(r.rsuGross ?? 0);
+      totals.set(r.personId, t);
+    }
+    return {
+      paychecks: picked.map((r) => ({
+        id: r.id,
+        payDate: r.payDate,
+        personId: r.personId,
+        person: nameOf(r.personId),
+        employer: r.employer ?? null,
+        periodStart: r.periodStart ?? null,
+        periodEnd: r.periodEnd ?? null,
+        gross: Number(r.gross ?? 0),
+        net: Number(r.net ?? 0),
+        bonusGross: num(r.bonusGross),
+        rsuGross: num(r.rsuGross),
+        taxableWage: num(r.taxableWage),
+        fedWh: num(r.fedWh),
+        supplementalFedWh: num(r.supplementalFedWh),
+        stateWh: num(r.stateWh),
+        oasdi: num(r.oasdi),
+        medicare: num(r.medicare),
+        contrib401k: num(r.contrib401k),
+        contribRoth401k: num(r.contribRoth401k),
+        contribAfterTax401k: num(r.contribAfterTax401k),
+        hsa: num(r.hsa),
+        fsa: num(r.fsa),
+        medical: num(r.medical),
+        dental: num(r.dental),
+        vision: num(r.vision),
+        notes: r.notes ?? null,
+      })),
+      totals: [...totals.values()].map((t) => ({ ...t, gross: r2(t.gross), net: r2(t.net), bonusGross: r2(t.bonusGross), rsuGross: r2(t.rsuGross) })),
+    };
+  },
+});
+
 export const financeOps = [
   getFinanceSummary,
   getFinanceBudget,
   listFinanceGoals,
+  listPaychecksOp,
   listFinanceHoldings,
   listFinancePositionChanges,
   reviewFinancePositionChange,
