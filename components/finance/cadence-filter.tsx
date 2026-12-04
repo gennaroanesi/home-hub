@@ -14,7 +14,7 @@ import { Select, SelectItem } from "@heroui/select";
 import { BUDGET_PERIODS, type BudgetPeriod } from "@/lib/finance/budget";
 import { defaultCadences, type Period } from "@/lib/finance/periods";
 
-const LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", ANNUALLY: "Yearly", ONCE: "One-time" };
+const LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", SEMIANNUALLY: "Half-yearly", ANNUALLY: "Yearly", ONCE: "One-time" };
 
 /** What a period kind shows when nothing was picked (shared with the get_finance_budget op). */
 export { defaultCadences };

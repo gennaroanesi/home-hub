@@ -13,17 +13,18 @@ import type { RecurringLike, TxLike } from "./types";
 export const BUDGET_KINDS = ["INCOME", "SAVINGS", "EXPENSE"] as const;
 export type BudgetKind = (typeof BUDGET_KINDS)[number];
 
-export const BUDGET_PERIODS = ["MONTHLY", "QUARTERLY", "ANNUALLY", "ONCE"] as const;
+export const BUDGET_PERIODS = ["MONTHLY", "QUARTERLY", "SEMIANNUALLY", "ANNUALLY", "ONCE"] as const;
 export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 
 export const BUDGET_PERIOD_LABELS: Record<BudgetPeriod, string> = {
   MONTHLY: "Month",
   QUARTERLY: "Quarter",
+  SEMIANNUALLY: "Half year",
   ANNUALLY: "Year",
   ONCE: "One-off",
 };
 
-const PERIOD_MONTHS: Record<Exclude<BudgetPeriod, "ONCE">, number> = { MONTHLY: 1, QUARTERLY: 3, ANNUALLY: 12 };
+const PERIOD_MONTHS: Record<Exclude<BudgetPeriod, "ONCE">, number> = { MONTHLY: 1, QUARTERLY: 3, SEMIANNUALLY: 6, ANNUALLY: 12 };
 
 /** The fields of a homeFinanceBudget row this module needs. */
 export type BudgetLine = {

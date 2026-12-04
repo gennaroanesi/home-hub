@@ -23,11 +23,12 @@ type Kind = "EXPENSE" | "INCOME" | "SAVINGS";
 /** A savings line with no account: what's kept (RSUs held, cash left over). */
 const KEEP = "__keep__";
 
-type How = "MONTHLY" | "QUARTERLY" | "ANNUALLY" | "ONCE" | "SPAN";
+type How = "MONTHLY" | "QUARTERLY" | "SEMIANNUALLY" | "ANNUALLY" | "ONCE" | "SPAN";
 const HOWS: Array<{ key: How; label: string }> = [
   { key: "SPAN", label: "For these dates" },
   { key: "MONTHLY", label: "Monthly" },
   { key: "QUARTERLY", label: "Quarterly" },
+  { key: "SEMIANNUALLY", label: "Half-yearly" },
   { key: "ANNUALLY", label: "Yearly" },
   { key: "ONCE", label: "One-off (a month)" },
 ];

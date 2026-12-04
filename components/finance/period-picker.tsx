@@ -1,7 +1,7 @@
 "use client";
 
 // Period selection shared by the finance pages (Budget, Review): month /
-// quarter / year / last 3 months, prev/next, and Today. usePeriod keeps the
+// quarter / half / year / last 3 months, prev/next, and Today. usePeriod keeps the
 // choice in the URL (?period=2026-11 | 2026-Q3 | 2026 | last3) so a reload
 // or a shared link lands on the same period. Model: lib/finance/periods.ts.
 
@@ -118,6 +118,15 @@ export function PeriodPicker({
               {[1, 2, 3, 4].map((q) => (
                 <option key={q} value={q} disabled={!allowFuture && `${value.year}-${String((q - 1) * 3 + 1).padStart(2, "0")}-01` > today}>
                   Q{q}
+                </option>
+              ))}
+            </select>
+          )}
+          {value.kind === "half" && (
+            <select aria-label="Half" className={selectCls} value={value.half} onChange={(e) => onChange({ ...value, half: Number(e.target.value) })}>
+              {[1, 2].map((h) => (
+                <option key={h} value={h} disabled={!allowFuture && `${value.year}-${h === 1 ? "01" : "07"}-01` > today}>
+                  H{h}
                 </option>
               ))}
             </select>

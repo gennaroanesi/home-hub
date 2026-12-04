@@ -35,7 +35,7 @@ describe("defaultCadences", () => {
   it("adds the period's own cadence to monthly and one-time lines", () => {
     expect([...defaultCadences("month")].sort()).toEqual(["MONTHLY", "ONCE"]);
     expect([...defaultCadences("quarter")].sort()).toEqual(["MONTHLY", "ONCE", "QUARTERLY"]);
-    expect([...defaultCadences("year")].sort()).toEqual(["ANNUALLY", "MONTHLY", "ONCE", "QUARTERLY"]);
+    expect([...defaultCadences("year")].sort()).toEqual(["ANNUALLY", "MONTHLY", "ONCE", "QUARTERLY", "SEMIANNUALLY"]);
   });
 });
 
@@ -46,5 +46,29 @@ describe("describeSyncResult", () => {
     expect(describeSyncResult({ ok: true, accountsChecked: 0 })).toMatchObject({ ok: true, title: "No accounts linked to SimpleFIN yet" });
     expect(describeSyncResult({ ok: false, errors: ["bridge down"] })).toEqual({ ok: false, title: "Sync failed", detail: "bridge down" });
     expect(describeSyncResult(null, "Unauthorized")).toMatchObject({ ok: false, detail: "Unauthorized" });
+  });
+});
+
+describe("half-year periods", () => {
+  it("covers Jan–Jun / Jul–Dec, moves by halves and round-trips the URL form", () => {
+    const today = "2026-12-04";
+    expect(periodRange({ kind: "half", year: 2027, half: 1 }, today)).toMatchObject({ fromIso: "2027-01-01", toIso: "2027-06-30", label: "H1 2027" });
+    expect(periodRange({ kind: "half", year: 2026, half: 2 }, today)).toMatchObject({ fromIso: "2026-07-01", toIso: "2026-12-31" });
+    expect(periodContaining("half", today)).toEqual({ kind: "half", year: 2026, half: 2 });
+    expect(shiftPeriod({ kind: "half", year: 2026, half: 2 }, 1)).toEqual({ kind: "half", year: 2027, half: 1 });
+    expect(shiftPeriod({ kind: "half", year: 2026, half: 1 }, -1)).toEqual({ kind: "half", year: 2025, half: 2 });
+    expect(periodToParam({ kind: "half", year: 2027, half: 2 })).toBe("2027-H2");
+    expect(periodFromParam("2027-h1")).toEqual({ kind: "half", year: 2027, half: 1 });
+    expect(switchKind({ kind: "month", year: 2027, month: 8 }, "half", today)).toEqual({ kind: "half", year: 2027, half: 2 });
+    expect([...defaultCadences("half")].sort()).toEqual(["MONTHLY", "ONCE", "QUARTERLY", "SEMIANNUALLY"]);
+    expect(defaultCadences("year").has("SEMIANNUALLY")).toBe(true);
+  });
+
+  it("budgets a half-yearly line per half: whole in a half, double in a year, a sixth in a month", async () => {
+    const { budgetedForRange } = await import("./budget");
+    const line = { id: "b", seriesId: "b", name: "Bonus", kind: "INCOME", amount: 12000, period: "SEMIANNUALLY", effectiveFrom: "2027-01-01" } as any;
+    expect(budgetedForRange(line, { fromIso: "2027-01-01", toIso: "2027-06-30", label: "" })).toBe(12000);
+    expect(budgetedForRange(line, { fromIso: "2027-01-01", toIso: "2027-12-31", label: "" })).toBe(24000);
+    expect(budgetedForRange(line, { fromIso: "2027-03-01", toIso: "2027-03-31", label: "" })).toBe(2000);
   });
 });

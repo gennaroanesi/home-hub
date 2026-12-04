@@ -188,7 +188,7 @@ export const getFinanceSummary = defineOp({
           remaining: z.number(),
           scheduled: z.number().describe("Part of the line already committed by scheduled transactions"),
           status: z.enum(["under", "on", "over"]).describe("Pace vs the elapsed part of the month"),
-          period: z.string().describe("How often the line repeats: MONTHLY, QUARTERLY, ANNUALLY, ONCE"),
+          period: z.string().describe("How often the line repeats: MONTHLY, QUARTERLY, SEMIANNUALLY (every half year), ANNUALLY, ONCE"),
         }),
       ),
       unbudgeted: z.array(z.object({ category: z.string(), spent: z.number() })),
@@ -356,8 +356,8 @@ async function latestSync(ctx: OpContext): Promise<{ status: string | null; at: 
 
 const PERIOD_PARAM = z
   .string()
-  .refine((s) => periodFromParam(s) != null, "YYYY-MM, YYYY-Qn, YYYY or last3")
-  .describe("YYYY-MM (a month), YYYY-Qn (a quarter), YYYY (a year) or last3 (the 3 months ending today). Default: this month.");
+  .refine((s) => periodFromParam(s) != null, "YYYY-MM, YYYY-Qn, YYYY-Hn, YYYY or last3")
+  .describe("YYYY-MM (a month), YYYY-Qn (a quarter), YYYY-Hn (a half: H1 Jan–Jun, H2 Jul–Dec), YYYY (a year) or last3 (the 3 months ending today). Default: this month.");
 
 const PlanLineOut = z.object({
   seriesId: z.string(),
@@ -919,7 +919,7 @@ export const saveFinanceBudget = defineOp({
     accountIds: z.array(z.string()).nullable().optional().describe("SAVINGS: every account it measures (ids or names), brokerage and retirement included; replaces accountId. Saved = how much their balances grew over the period (daily snapshots: money kept, and market moves too). [] or null = a Keep line."),
     categories: z.array(z.string()).optional().describe("EXPENSE: categories the line covers ('Baby' also covers 'Baby: Furniture'). A new sub-category is created just by naming it here."),
     amount: z.number().positive().optional(),
-    period: z.enum(["MONTHLY", "QUARTERLY", "ANNUALLY", "ONCE"]).optional().describe("Default MONTHLY."),
+    period: z.enum(BUDGET_PERIODS).optional().describe("Default MONTHLY."),
     effectiveFrom: DATE.optional().describe("First day of the change. Default: the start of versionId, else the 1st of this month."),
     effectiveTo: DATE.nullable().optional().describe("Last day of the change. Leave out to run until the next existing version (later versions keep theirs); null = open-ended, replacing everything after."),
     versionId: z.string().optional().describe("A version (id from the series' versions) to change; with no dates it's corrected in place."),

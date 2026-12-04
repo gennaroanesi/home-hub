@@ -31,9 +31,10 @@ type Budget = OpResultOf<"get_finance_budget">;
 const KINDS: Array<{ kind: PeriodKind; label: string }> = [
   { kind: "month", label: "Month" },
   { kind: "quarter", label: "Quarter" },
+  { kind: "half", label: "Half" },
   { kind: "year", label: "Year" },
 ];
-const CADENCE_LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", ANNUALLY: "Yearly", ONCE: "One-time" };
+const CADENCE_LABELS: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", SEMIANNUALLY: "Half-yearly", ANNUALLY: "Yearly", ONCE: "One-time" };
 
 export default function FinanceBudget() {
   useHideAmounts(); // redraw when the eye hides / shows amounts

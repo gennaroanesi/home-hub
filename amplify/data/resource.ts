@@ -1282,7 +1282,7 @@ const schema = a
         accountId: a.id(), // SAVINGS: the account the money goes into
         categories: a.string().array(),
         amount: a.float().required(), // positive magnitude per period
-        period: a.enum(["MONTHLY", "QUARTERLY", "ANNUALLY", "ONCE"]),
+        period: a.enum(["MONTHLY", "QUARTERLY", "SEMIANNUALLY", "ANNUALLY", "ONCE"]),
         rollover: a.boolean().default(false),
         effectiveFrom: a.date().required(),
         effectiveTo: a.date(), // null = open-ended

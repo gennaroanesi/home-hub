@@ -24,7 +24,7 @@ import { ACCENT, Chip, fs, useFinanceAccounts } from "./ui";
 type Kind = "EXPENSE" | "INCOME" | "SAVINGS";
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
 const KEEP = "__keep__";
-const PER: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", ANNUALLY: "Yearly", ONCE: "One-off" };
+const PER: Record<BudgetPeriod, string> = { MONTHLY: "Monthly", QUARTERLY: "Quarterly", SEMIANNUALLY: "Half-yearly", ANNUALLY: "Yearly", ONCE: "One-off" };
 
 export type BudgetLineRef = {
   seriesId: string;
