@@ -455,7 +455,8 @@ export function EventFormModal({
             style={styles.input}
             value={locationText}
             onChangeText={setLocationText}
-            placeholder="City or place"
+            placeholder="Address, place or city"
+            multiline
             placeholderTextColor="#999"
             editable={!formDisabled}
           />

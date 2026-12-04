@@ -252,8 +252,14 @@ export function patchEventIcs(ics: string, e: SyncedFields, now = new Date(), tz
     const seq = seqLine ? parseInt(seqLine.split(":").pop() ?? "0", 10) || 0 : 0;
     const kept: string[] = [];
     let sub = 0;
+    // Apple's map pin (X-APPLE-STRUCTURED-LOCATION) belongs to the old
+    // location text: drop it when the app changed the location.
+    const oldLocation = block.find((l) => propName(l) === "LOCATION");
+    const newLocation = e.location?.city?.trim() ? `LOCATION:${escapeText(e.location.city.trim())}` : null;
+    const locationChanged = (oldLocation?.replace(/^LOCATION[^:]*:/i, "LOCATION:") ?? null) !== newLocation;
     for (const l of block.slice(1, -1)) {
       if (/^BEGIN:/i.test(l)) sub++;
+      if (sub === 0 && locationChanged && propName(l) === "X-APPLE-STRUCTURED-LOCATION") continue;
       if (sub === 0 && OWNED.has(propName(l))) {
         if (/^END:/i.test(l)) sub--;
         continue;

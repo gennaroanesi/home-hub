@@ -150,6 +150,19 @@ describe("patchEventIcs", () => {
     expect(syncHashOf(back)).toBe(syncHashOf(edited));
   });
 
+  it("keeps Apple's map pin while the location text is the same, drops it when the app changes it", () => {
+    const withPin = APPLE.replace(
+      "SUMMARY:Swim class\r\n",
+      "SUMMARY:Swim class\r\nLOCATION:Banfield\\n1335 E Whitestone Blvd\\, Cedar Park\r\nX-APPLE-STRUCTURED-LOCATION;VALUE=URI;X-TITLE=Banfield:geo:30.52,-97.82\r\n",
+    );
+    const pulled = eventPayloadFromVevent(vevents(withPin)[0])!;
+    expect(pulled.location?.city).toBe("Banfield\n1335 E Whitestone Blvd, Cedar Park");
+    expect(patchEventIcs(withPin, { ...pulled, title: "Vet" }, NOW)).toContain("X-APPLE-STRUCTURED-LOCATION");
+    const moved = patchEventIcs(withPin, { ...pulled, location: { city: "Austin" } }, NOW);
+    expect(moved).not.toContain("X-APPLE-STRUCTURED-LOCATION");
+    expect(moved).toContain("LOCATION:Austin");
+  });
+
   it("drops the RRULE when the app clears the recurrence", () => {
     const pulled = eventPayloadFromVevent(vevents(APPLE)[0])!;
     const out = patchEventIcs(APPLE, { ...pulled, recurrence: null }, NOW);
