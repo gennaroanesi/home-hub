@@ -1,6 +1,8 @@
 // An optional end date: a date Input with a "✕ Clear" under it that empties it
 // (native date pickers have no clear of their own) and, given `min` (the start), refuses
 // a day before it: the picker greys those days out and the field says why.
+// Empty, Safari still draws today's date in the box as if it were set, so an
+// empty field hides its text until it's focused and says "No end date".
 import { Input } from "@heroui/input";
 
 function ClearLink({ onClear }: { onClear: () => void }) {
@@ -31,6 +33,7 @@ export function EndDateInput({
   onChange,
   min,
   description,
+  emptyDescription,
   size,
 }: {
   label: string;
@@ -39,6 +42,8 @@ export function EndDateInput({
   /** The start: an end before it is refused. */
   min?: string | null;
   description?: string;
+  /** Under the field while it's empty (default "No end date" + description). */
+  emptyDescription?: string;
   size?: "sm" | "md" | "lg";
 }) {
   const invalid = endsBeforeStart(min, value);
@@ -51,6 +56,7 @@ export function EndDateInput({
       value={value}
       min={min ?? undefined}
       onValueChange={onChange}
+      classNames={value ? undefined : { input: "text-transparent focus:text-default-400" }}
       isInvalid={invalid}
       errorMessage={
         invalid ? (
@@ -62,17 +68,15 @@ export function EndDateInput({
       // The clear sits under the field, not inside it: Safari's date input
       // hides anything placed in the box beside it.
       description={
-        value || description ? (
+        value ? (
           <span>
             {description}
-            {value ? (
-              <>
-                {description ? " · " : ""}
-                <ClearLink onClear={() => onChange("")} />
-              </>
-            ) : null}
+            {description ? " · " : ""}
+            <ClearLink onClear={() => onChange("")} />
           </span>
-        ) : undefined
+        ) : (
+          (emptyDescription ?? `No end date${description ? ` · ${description}` : ""}`)
+        )
       }
     />
   );

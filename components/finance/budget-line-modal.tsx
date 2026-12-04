@@ -364,7 +364,7 @@ export function BudgetLineModal({
                 value={d.effectiveTo}
                 min={d.effectiveFrom}
                 onChange={(effectiveTo) => set({ effectiveTo })}
-                description={editing ? "Blank: until the next version starts" : "Blank: open-ended"}
+                emptyDescription={editing ? "No end date: it runs until the next version starts" : "No end date: open-ended"}
               />
             </div>
           )}
