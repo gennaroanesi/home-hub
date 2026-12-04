@@ -40,7 +40,8 @@ import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 import { saveScheduleLinks } from "../finance/schedule-links";
 import { cashForecast } from "../finance/cash-forecast";
-import { explainPositionChanges, positionChanges } from "../finance/holding-history";
+import { explainPositionChanges, positionChanges, type ExplainedChange } from "../finance/holding-history";
+import { isOpen, KIND_LABEL, kindsFor, parseRetagged, REVIEW_KINDS, reviewId, SALE_CATEGORY, salesAfterVest, VEST_CATEGORY, vestDescription, vestNumbers, vestTransactionId, type Retagged, type ReviewRow } from "../finance/position-review";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -1798,67 +1799,114 @@ export const listFinanceHoldings = defineOp({
   },
 });
 
-// ── list_finance_position_changes ─────────────────────────────────────────────
+// ── Investment changes: list, review, undo ────────────────────────────────────
+
+const POSITION_CHANGE = z.object({
+  account: z.string(),
+  accountId: z.string(),
+  ticker: z.string().nullable(),
+  holdingKey: z.string(),
+  fromDate: z.string().describe("Last day seen before the change"),
+  toDate: z.string().describe("Day the new quantity showed (the change's date; review it by this)"),
+  before: z.number(),
+  after: z.number(),
+  delta: z.number(),
+  price: z.number().nullable().describe("That day's price (value / shares as the brokerage reported)"),
+  value: z.number().nullable(),
+  guess: z.enum(["BUY", "SELL", "CONTRIBUTION", "EXCHANGE", "SHARES_IN", "SHARES_OUT"]),
+  exchangedWith: z.string().nullable().describe("EXCHANGE: the other fund"),
+  cashHistory: z.boolean().describe("False: before the account's first cash row, so nothing could explain it"),
+  cash: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number(), description: z.string().nullable(), category: z.string().nullable() })),
+  noCashRows: z.array(z.object({ id: z.string(), date: z.string(), description: z.string().nullable() })),
+  open: z.boolean().describe("Needs an answer: shares in/out nothing explained, not reviewed"),
+  review: z
+    .object({
+      kind: z.enum(REVIEW_KINDS),
+      shares: z.number().nullable(),
+      price: z.number().nullable(),
+      value: z.number().nullable(),
+      transactionId: z.string().nullable(),
+      salesRetagged: z.number(),
+      notes: z.string().nullable(),
+      reviewedBy: z.string().nullable(),
+    })
+    .nullable(),
+});
+
+function investedAccountsFor(accounts: any[], input: { accountId?: string; accountName?: string }) {
+  const want = input.accountName?.trim().toLowerCase();
+  const invested = accounts.filter((a) => a.active !== false && isInvested(a.type) && (!input.accountId || a.id === input.accountId) && (!want || a.name.toLowerCase() === want));
+  if ((input.accountId || want) && !invested.length) {
+    throw new OpError(`No investment account ${input.accountId ?? input.accountName}. Investment accounts: ${accounts.filter((a) => isInvested(a.type)).map((a) => a.name).join(", ") || "none"}`);
+  }
+  return invested;
+}
+
+/** One account's explained changes from `from` (a week of history before it, so the first change has a day to compare with) to `to`. */
+async function accountPositionChanges(ctx: OpContext, a: any, from: string, to: string) {
+  const snaps = (await listHoldingSnapshots(ctx.client, a.id)).filter((s) => s.date >= addDays(from, -7) && s.date <= to);
+  if (!snaps.length) return { changes: [] as ExplainedChange[], days: [] as string[] };
+  // Every cash row the account has (it's small): the first one says where cash history starts.
+  const [txs, holdings] = await Promise.all([listAccountTransactions(ctx.client, a.id), listHoldings(ctx.client, a.id)]);
+  const descriptions = new Map<string, string | null>([...snaps, ...holdings].filter((h) => h.description).map((h) => [`${a.id}|${h.holdingKey}`, h.description]));
+  const changes = explainPositionChanges(
+    positionChanges(snaps),
+    txs.map((t) => ({ id: t.id, date: t.date, amount: t.amount ?? 0, description: t.description ?? null, category: t.category ?? null, status: t.status ?? null })),
+    { descriptions, retirementAccountIds: new Set(a.type === "RETIREMENT" ? [a.id] : []) },
+  );
+  return { changes, days: [...new Set(snaps.filter((s) => s.date >= from).map((s) => s.date as string))] };
+}
+
+function reviewView(r: ReviewRow | undefined) {
+  if (!r?.kind) return null;
+  return {
+    kind: r.kind,
+    shares: r.shares ?? null,
+    price: r.price ?? null,
+    value: r.value ?? null,
+    transactionId: r.transactionId ?? null,
+    salesRetagged: parseRetagged(r.retaggedJson).length,
+    notes: r.notes ?? null,
+    reviewedBy: r.reviewedBy ?? null,
+  };
+}
 
 export const listFinancePositionChanges = defineOp({
   name: "list_finance_position_changes",
   domain: "finance",
   access: "read",
   description:
-    "Changes in shares held in an investment account, found by comparing its daily position history, each with a guess from the account's cash rows: BUY / SELL (cash that matches shares × that day's price), SHARES_IN / SHARES_OUT (shares arrived or left with no cash: an RSU vest, or shares moved between accounts; for the person to say which). Answers 'did my RSUs vest?', 'what happened to my META shares?'.",
+    "Changes in shares held in investment accounts, found by comparing their daily position history, each with a guess: BUY / SELL (cash in the account matches shares × that day's price), CONTRIBUTION (shares arriving in a 401k/IRA with no cash: payroll), EXCHANGE (a same-day fund switch), SHARES_IN / SHARES_OUT (nothing explains it: an RSU vest, shares moved, or a trade SimpleFIN never sent). `open` ones need the person's answer (review_finance_position_change). Answers 'did my RSUs vest?', 'what happened to my META shares?', 'what's left to review in investments?'.",
   input: z.object({
     accountId: z.string().optional(),
     accountName: z.string().optional(),
     from: z.string().optional().describe("YYYY-MM-DD; default 90 days ago"),
     to: z.string().optional().describe("YYYY-MM-DD; default today"),
-    onlyUnexplained: z.boolean().optional().describe("Only SHARES_IN / SHARES_OUT"),
+    onlyOpen: z.boolean().optional().describe("Only changes that still need an answer"),
+    onlyUnexplained: z.boolean().optional().describe("Same as onlyOpen (older name)"),
   }),
   output: z.object({
     days: z.number().describe("Days of position history in the range, across the accounts"),
     firstDay: z.string().nullable(),
     lastDay: z.string().nullable(),
-    changes: z.array(
-      z.object({
-        account: z.string(),
-        accountId: z.string(),
-        ticker: z.string().nullable(),
-        holdingKey: z.string(),
-        fromDate: z.string(),
-        toDate: z.string(),
-        before: z.number(),
-        after: z.number(),
-        delta: z.number(),
-        price: z.number().nullable(),
-        value: z.number().nullable(),
-        guess: z.enum(["BUY", "SELL", "SHARES_IN", "SHARES_OUT"]),
-        cash: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number(), description: z.string().nullable() })),
-        noCashRows: z.array(z.object({ id: z.string(), date: z.string(), description: z.string().nullable() })),
-      }),
-    ),
+    open: z.number().describe("Changes still needing an answer"),
+    changes: z.array(POSITION_CHANGE),
   }),
   async run(ctx, input) {
-    const accounts = await listAccounts(ctx.client);
-    const want = input.accountName?.trim().toLowerCase();
-    const invested = accounts.filter((a) => a.active !== false && isInvested(a.type) && (!input.accountId || a.id === input.accountId) && (!want || a.name.toLowerCase() === want));
-    if ((input.accountId || want) && !invested.length) {
-      throw new OpError(`No investment account ${input.accountId ?? input.accountName}. Investment accounts: ${accounts.filter((a) => isInvested(a.type)).map((a) => a.name).join(", ") || "none"}`);
-    }
+    const invested = investedAccountsFor(await listAccounts(ctx.client), input);
     const to = input.to ?? todayIso();
     const from = input.from ?? addDays(to, -90);
-    const out = [];
+    const reviews = new Map((await listAllPages<ReviewRow>(ctx.client.models.homeFinancePositionReview)).map((r) => [r.id, r]));
+    const out: z.infer<typeof POSITION_CHANGE>[] = [];
     const days = new Set<string>();
     for (const a of invested) {
-      const snaps = (await listHoldingSnapshots(ctx.client, a.id)).filter(
-        (s) => s.date >= addDays(from, -7) && s.date <= to,
-      );
-      if (!snaps.length) continue;
-      for (const s of snaps) if (s.date >= from) days.add(`${a.id}|${s.date}`);
-      const [txs, holdings] = await Promise.all([listAccountTransactions(ctx.client, a.id, { fromIso: addDays(from, -7), toIso: addDays(to, 5) }), listHoldings(ctx.client, a.id)]);
-      const descriptions = new Map<string, string | null>([...snaps, ...holdings].map((h) => [`${a.id}|${h.holdingKey}`, h.description ?? null]));
-      const explained = explainPositionChanges(positionChanges(snaps), txs.map((t) => ({ id: t.id, date: t.date, amount: t.amount ?? 0, description: t.description ?? null, category: t.category ?? null, status: t.status ?? null })), descriptions);
-      for (const c of explained) {
+      const res = await accountPositionChanges(ctx, a, from, to);
+      for (const d of res.days) days.add(d);
+      for (const c of res.changes) {
         if (c.toDate < from) continue;
-        if (input.onlyUnexplained && (c.guess === "BUY" || c.guess === "SELL")) continue;
+        const review = reviewView(reviews.get(reviewId(a.id, c.holdingKey, c.toDate)));
+        const open = isOpen({ guess: c.guess, review });
+        if ((input.onlyOpen || input.onlyUnexplained) && !open) continue;
         out.push({
           account: a.name,
           accountId: a.id,
@@ -1872,13 +1920,166 @@ export const listFinancePositionChanges = defineOp({
           price: c.price,
           value: c.value,
           guess: c.guess,
-          cash: c.cash.map((r) => ({ id: r.id, date: r.date, amount: r2(r.amount), description: r.description ?? null })),
+          exchangedWith: c.exchangedWith,
+          cashHistory: c.cashHistory,
+          cash: c.cash.map((r) => ({ id: r.id, date: r.date, amount: r2(r.amount), description: r.description ?? null, category: r.category ?? null })),
           noCashRows: c.noCashRows.map((r) => ({ id: r.id, date: r.date, description: r.description ?? null })),
+          open,
+          review,
         });
       }
     }
-    const dates = [...days].map((k) => k.split("|")[1]).sort();
-    return { days: dates.length, firstDay: dates[0] ?? null, lastDay: dates.at(-1) ?? null, changes: out.sort((x, y) => x.toDate.localeCompare(y.toDate) || x.account.localeCompare(y.account)) };
+    const dates = [...days].sort();
+    return {
+      days: dates.length,
+      firstDay: dates[0] ?? null,
+      lastDay: dates.at(-1) ?? null,
+      open: out.filter((c) => c.open).length,
+      changes: out.sort((x, y) => y.toDate.localeCompare(x.toDate) || x.account.localeCompare(y.account) || x.holdingKey.localeCompare(y.holdingKey)),
+    };
+  },
+});
+
+/** Put the rows a vest moved off income back, where nobody has changed them since. */
+async function restoreRetagged(ctx: OpContext, json: string | null | undefined): Promise<number> {
+  let n = 0;
+  for (const r of parseRetagged(json)) {
+    const { data: tx } = await ctx.client.models.homeFinanceTransaction.get({ id: r.id });
+    if (!tx || tx.category !== SALE_CATEGORY) continue;
+    const { errors } = await ctx.client.models.homeFinanceTransaction.update({ id: r.id, category: r.category, categorySource: r.categorySource });
+    if (errors?.length) throw new OpError(`Couldn't restore ${r.id}: ${errors[0].message}`);
+    n++;
+  }
+  return n;
+}
+
+export const reviewFinancePositionChange = defineOp({
+  name: "review_finance_position_change",
+  domain: "finance",
+  access: "write",
+  description:
+    "Say what a change in shares was (from list_finance_position_changes: accountId, holdingKey and its toDate as date). VEST (RSU vest) records it as income: a money-in row 'Income: RSUs' in the account for its value (give value from the statement, or price per share; else shares × that day's price), and the sales matched after it stop counting as income ('Investments: Sale', retagSales false keeps them), so what vested counts once. BUY, SELL, CONTRIBUTION, EXCHANGE, MOVED_IN, MOVED_OUT and IGNORE only record the answer. Answering again replaces the earlier answer (a vest's row is updated, not duplicated).",
+  input: z.object({
+    accountId: z.string(),
+    holdingKey: z.string().describe("The change's holdingKey (the ticker for stocks)"),
+    date: z.string().describe("The change's toDate"),
+    kind: z.enum(REVIEW_KINDS),
+    shares: z.number().optional().describe("VEST: shares received (default: the change's)"),
+    price: z.number().optional().describe("VEST: price per share (the vest's FMV, from the statement)"),
+    value: z.number().optional().describe("VEST: total value (wins over price)"),
+    retagSales: z.boolean().optional().describe("VEST: move the matched sales after it off income (default true)"),
+    notes: z.string().optional(),
+  }),
+  output: z.object({
+    id: z.string(),
+    kind: z.enum(REVIEW_KINDS),
+    transactionId: z.string().nullable(),
+    value: z.number().nullable(),
+    salesRetagged: z.array(z.object({ id: z.string(), date: z.string(), amount: z.number() })),
+    newCategories: z.array(z.string()),
+  }),
+  async run(ctx, input) {
+    const { data: account } = await ctx.client.models.homeFinanceAccount.get({ id: input.accountId });
+    if (!account || !isInvested(account.type)) throw new OpError(`No investment account ${input.accountId}`);
+    const { changes } = await accountPositionChanges(ctx, account, addDays(input.date, -1), todayIso());
+    const change = changes.find((c) => c.holdingKey === input.holdingKey && c.toDate === input.date);
+    if (!change) throw new OpError(`No change in ${input.holdingKey} on ${input.date} in ${account.name}. Use list_finance_position_changes for the holdingKey and toDate.`);
+    if (!kindsFor(change.delta).includes(input.kind)) throw new OpError(`${KIND_LABEL[input.kind]} doesn't fit ${change.delta > 0 ? "shares coming in" : "shares going out"}: use ${kindsFor(change.delta).join(", ")}`);
+
+    const id = reviewId(account.id, change.holdingKey, change.toDate);
+    const { data: prior } = await ctx.client.models.homeFinancePositionReview.get({ id });
+    const vestTxId = vestTransactionId(account.id, change.holdingKey, change.toDate);
+    let transactionId: string | null = null;
+    let numbers: { shares: number; price: number; value: number } | null = null;
+    let retagged: Retagged[] = prior?.kind === "VEST" ? parseRetagged(prior.retaggedJson) : [];
+    const salesRetagged: Array<{ id: string; date: string; amount: number }> = [];
+    let newCategories: string[] = [];
+
+    if (input.kind === "VEST") {
+      try {
+        numbers = vestNumbers(change, input);
+      } catch (e) {
+        throw new OpError(e instanceof Error ? e.message : String(e));
+      }
+      const row = {
+        id: vestTxId,
+        accountId: account.id,
+        amount: numbers.value,
+        type: "INCOME" as const,
+        date: change.toDate,
+        description: vestDescription(change.ticker, change.holdingKey, numbers),
+        category: VEST_CATEGORY,
+        categorySource: "MANUAL" as const,
+        status: "POSTED" as const,
+        notes: "Shares received (no cash): recorded from the investment review",
+      };
+      const { data: existing } = await ctx.client.models.homeFinanceTransaction.get({ id: vestTxId });
+      const res = existing ? await ctx.client.models.homeFinanceTransaction.update(row) : await ctx.client.models.homeFinanceTransaction.create(row);
+      if (res.errors?.length) throw new OpError(`Couldn't save the vest: ${res.errors[0].message}`);
+      transactionId = vestTxId;
+      if (input.retagSales !== false) {
+        for (const r of salesAfterVest(changes, change)) {
+          const { data: current } = await ctx.client.models.homeFinanceTransaction.get({ id: r.id });
+          const before = { category: current?.category ?? r.category ?? null, categorySource: current?.categorySource ?? null };
+          const { errors } = await ctx.client.models.homeFinanceTransaction.update({ id: r.id, category: SALE_CATEGORY, categorySource: "MANUAL" });
+          if (errors?.length) throw new OpError(`Couldn't move sale ${r.id} off income: ${errors[0].message}`);
+          if (!retagged.some((x) => x.id === r.id)) retagged.push({ id: r.id, ...before });
+          salesRetagged.push({ id: r.id, date: r.date, amount: r2(r.amount) });
+        }
+        if (salesRetagged.length) newCategories = await rememberCategories(ctx.client, [SALE_CATEGORY]);
+      }
+      newCategories = [...newCategories, ...(await rememberCategories(ctx.client, [VEST_CATEGORY]))];
+    } else {
+      // No longer a vest: its income row goes, and the sales count as before.
+      if (prior?.kind === "VEST") {
+        await restoreRetagged(ctx, prior.retaggedJson);
+        retagged = [];
+        await ctx.client.models.homeFinanceTransaction.delete({ id: vestTxId });
+      }
+    }
+
+    const row = {
+      id,
+      accountId: account.id,
+      holdingKey: change.holdingKey,
+      ticker: change.ticker,
+      date: change.toDate,
+      delta: change.delta,
+      kind: input.kind,
+      shares: numbers?.shares ?? Math.abs(change.delta),
+      price: numbers?.price ?? change.price,
+      value: numbers?.value ?? change.value,
+      transactionId,
+      retaggedJson: retagged.length ? JSON.stringify(retagged) : null,
+      notes: input.notes ?? prior?.notes ?? null,
+      reviewedBy: ctx.actor.personName ?? ctx.actor.username ?? null,
+    };
+    const saved = prior ? await ctx.client.models.homeFinancePositionReview.update(row) : await ctx.client.models.homeFinancePositionReview.create(row);
+    if (saved.errors?.length) throw new OpError(`Couldn't save the answer: ${saved.errors[0].message}`);
+    return { id, kind: input.kind, transactionId, value: row.value ?? null, salesRetagged, newCategories };
+  },
+});
+
+export const clearFinancePositionReview = defineOp({
+  name: "clear_finance_position_review",
+  domain: "finance",
+  access: "write",
+  description:
+    "Undo the answer to a change in shares (review_finance_position_change), so it's open again. For a vest: its 'Income: RSUs' row is deleted and the sales it moved off income go back to their old category (unless changed since).",
+  input: z.object({ accountId: z.string(), holdingKey: z.string(), date: z.string() }),
+  output: z.object({ cleared: z.boolean(), salesRestored: z.number() }),
+  async run(ctx, input) {
+    const id = reviewId(input.accountId, input.holdingKey, input.date);
+    const { data: prior } = await ctx.client.models.homeFinancePositionReview.get({ id });
+    if (!prior) return { cleared: false, salesRestored: 0 };
+    let salesRestored = 0;
+    if (prior.kind === "VEST") {
+      salesRestored = await restoreRetagged(ctx, prior.retaggedJson);
+      if (prior.transactionId) await ctx.client.models.homeFinanceTransaction.delete({ id: prior.transactionId });
+    }
+    const { errors } = await ctx.client.models.homeFinancePositionReview.delete({ id });
+    if (errors?.length) throw new OpError(`Couldn't clear it: ${errors[0].message}`);
+    return { cleared: true, salesRestored };
   },
 });
 
@@ -2043,6 +2244,8 @@ export const financeOps = [
   listFinanceGoals,
   listFinanceHoldings,
   listFinancePositionChanges,
+  reviewFinancePositionChange,
+  clearFinancePositionReview,
   listFinanceTransactions,
   updateFinanceTransaction,
   saveFinanceBudget,

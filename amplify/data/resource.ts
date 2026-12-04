@@ -1462,6 +1462,31 @@ const schema = a
       .identifier(["accountId", "date", "holdingKey"])
       .authorization((allow) => [allow.group("home-users")]),
 
+    // What a change in shares was, as the person said on the investment
+    // review (lib/finance/position-review.ts): one row per change, id
+    // "<accountId>|<holdingKey>|<date>" (the day the new quantity showed).
+    // A VEST adds a money-in row "Income: RSUs" in the account for its value
+    // (transactionId) and moves the sale rows the detector matched after it
+    // off income ("Investments: Sale"; their old categories kept in
+    // retaggedJson for undo). Other kinds only record the answer.
+    homeFinancePositionReview: a
+      .model({
+        accountId: a.id().required(),
+        holdingKey: a.string().required(),
+        ticker: a.string(),
+        date: a.date().required(),
+        delta: a.float().required(),
+        kind: a.enum(["VEST", "BUY", "SELL", "CONTRIBUTION", "EXCHANGE", "MOVED_IN", "MOVED_OUT", "IGNORE"]),
+        shares: a.float(),
+        price: a.float(),
+        value: a.float(),
+        transactionId: a.id(),
+        retaggedJson: a.string(), // [{ id, category, categorySource }]
+        notes: a.string(),
+        reviewedBy: a.string(),
+      })
+      .authorization((allow) => [allow.group("home-users")]),
+
     // ── Paychecks ───────────────────────────────────────────────────────
     // One row per paystub per household member, moved here from
     // gennaroanesi.com (its financePaycheck, with person ME/SPOUSE → personId).

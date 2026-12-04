@@ -41,7 +41,10 @@ const GROUPS = [
   },
   {
     name: "Net worth",
-    items: [{ label: "Net worth", icon: "trending-up-outline", route: "net-worth" }],
+    items: [
+      { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
+      { label: "Investment changes", icon: "swap-vertical-outline", route: "investment-changes" },
+    ],
   },
   {
     name: "Income & tax",

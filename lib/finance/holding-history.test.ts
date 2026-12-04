@@ -117,3 +117,38 @@ describe("explainPositionChanges (a month shaped like a brokerage statement)", (
     expect(c).toMatchObject({ guess: "SHARES_OUT", value: 6500, cash: [] });
   });
 });
+
+describe("explainPositionChanges: dust, fund switches, contributions, missing cash", () => {
+  const s = (accountId: string, date: string, holdingKey: string, quantity: number, price: number) => ({ accountId, date, holdingKey, ticker: holdingKey, quantity, price });
+
+  it("drops changes worth under a dollar (rounding in the reported shares)", () => {
+    const out = explainPositionChanges(positionChanges([s("b", "2026-07-21", "IDX", 1335.6429, 19.33), s("b", "2026-07-22", "IDX", 1335.642, 19.33)]), []);
+    expect(out).toEqual([]);
+  });
+
+  it("pairs a same-day fund switch in a 401(k) and calls the rest contributions", () => {
+    const snaps = [
+      s("k", "2026-07-15", "OLDFUND", 1000, 160),
+      s("k", "2026-07-16", "OLDFUND", 1010, 160),
+      s("k", "2026-07-21", "NEWFUND", 1005, 161),
+      s("k", "2026-08-01", "NEWFUND", 1015, 161),
+    ];
+    const out = explainPositionChanges(positionChanges(snaps), [], { retirementAccountIds: new Set(["k"]) });
+    expect(out.map((c) => [c.holdingKey, c.toDate, c.guess, c.exchangedWith])).toEqual([
+      ["OLDFUND", "2026-07-16", "CONTRIBUTION", null],
+      ["NEWFUND", "2026-07-21", "EXCHANGE", "OLDFUND"],
+      ["OLDFUND", "2026-07-21", "EXCHANGE", "NEWFUND"],
+      ["NEWFUND", "2026-08-01", "CONTRIBUTION", null],
+    ]);
+  });
+
+  it("doesn't pair an out and an in of different values, and leaves a brokerage's shares in for review", () => {
+    const out = explainPositionChanges(positionChanges([s("b", "2026-06-16", "AAA", 4, 220), s("b", "2026-06-17", "BBB", 25, 69)]), []);
+    expect(out.map((c) => c.guess).sort()).toEqual(["SHARES_IN", "SHARES_OUT"]);
+  });
+
+  it("says when a change is before the account's first cash row", () => {
+    const out = explainPositionChanges(positionChanges([s("b", "2026-08-17", "AAA", 0, 1), s("b", "2026-08-17", "CCC", 1, 10), s("b", "2026-08-18", "AAA", 79, 540), s("b", "2026-08-18", "CCC", 1, 10)]), [{ id: "x", date: "2026-09-01", amount: -5, description: "SOMETHING" }]);
+    expect(out).toMatchObject([{ holdingKey: "AAA", guess: "SHARES_IN", cashHistory: false }]);
+  });
+});

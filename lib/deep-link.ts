@@ -16,6 +16,7 @@ const FINANCE_SCREENS = new Set([
   "categories",
   "goals",
   "groups",
+  "investment-changes",
   "invoices",
   "net-worth",
   "paychecks",

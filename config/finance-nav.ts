@@ -45,7 +45,10 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     key: "worth",
     name: "Net worth",
     icon: FaChartLine,
-    pages: [{ name: "Net worth", href: "/finance/net-worth" }],
+    pages: [
+      { name: "Net worth", href: "/finance/net-worth" },
+      { name: "Investment changes", href: "/finance/investment-changes" },
+    ],
     also: ["/finance/loans"],
   },
   {

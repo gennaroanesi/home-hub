@@ -108,6 +108,7 @@ export type FinanceRoute =
   | "goals"
   | "accounts"
   | "net-worth"
+  | "investment-changes"
   // Detail screens: params { id }.
   | "account"
   | "loan"
