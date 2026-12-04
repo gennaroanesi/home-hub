@@ -496,7 +496,7 @@ export default function BudgetPage() {
             <Card>
               <CardHeader className="font-semibold flex flex-col items-start gap-0.5">
                 <span>For a stretch of dates</span>
-                <span className="text-xs text-default-500 font-normal">Everything spent over each line&apos;s dates, against one amount. Not in this period&apos;s totals.</span>
+                <span className="text-xs text-default-500 font-normal">Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started.</span>
               </CardHeader>
               <CardBody className="pt-0">
                 <div className="flex flex-col divide-y divide-default-100">
@@ -965,6 +965,11 @@ function SpanRow({ v, open, onToggle, list, onEdit, owner }: { v: BudgetLineView
         </span>
       </div>
       <BudgetBar spent={v.spent} budgeted={v.budgeted} />
+      {v.inWindow && v.inWindow.budgeted !== v.budgeted && (
+        <span className="text-xs text-default-400">
+          This period: <Money value={v.inWindow.budgeted} cents={false} /> left when it started · <Money value={v.inWindow.spent} /> spent in it
+        </span>
+      )}
       {open && <div className="mt-1 ml-4">{list}</div>}
     </div>
   );

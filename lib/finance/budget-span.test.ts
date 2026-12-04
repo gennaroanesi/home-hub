@@ -43,13 +43,13 @@ describe("one-off lines for a stretch of dates", () => {
     tx({ date: "2026-12-04", amount: -100, category: "Groceries" }),
   ];
 
-  it("is measured over its own dates in any month it overlaps, outside the month's totals", () => {
+  it("is measured over its own dates in any month it overlaps; the month's totals count what was left of it", () => {
     expect(isSpanLine(furniture)).toBe(true);
     const v = householdBudget([furniture, groceries], txs, [], dec, "2026-12-15");
     expect(v.expenseViews.map((e) => e.line.name)).toEqual(["Groceries"]);
     expect(v.spanViews.map((e) => [e.line.name, e.budgeted, e.spent, e.remaining, e.pace, e.status])).toEqual([["Furniture", 3000, 1200, 1800, null, "under"]]);
-    expect(v.allocated).toBe(900);
-    expect(v.spentBudgeted).toBe(100);
+    expect(v.allocated).toBe(900 + 2200); // $3,000 − $800 spent before December
+    expect(v.spentBudgeted).toBe(100 + 400);
     // This month's furniture spending is covered, not "not budgeted".
     expect(v.unassigned).toEqual([]);
   });
@@ -104,5 +104,28 @@ describe("a stretch whose funding changes partway", () => {
   it("shows (and edits) the version in force: what pays for it changes with the month", () => {
     expect(householdBudget([v1, v2], txs, [], dec, "2026-12-15").spanViews[0].line).toMatchObject({ id: "v1", fundedBy: "rsu26", effectiveTo: "2026-12-31", spanTo: "2027-05-31" });
     expect(householdBudget([v1, v2], txs, [], jan, "2027-01-15").spanViews[0].line).toMatchObject({ id: "v2", fundedBy: "rsu27", effectiveFrom: "2027-01-01", spanFrom: "2026-11-01" });
+  });
+});
+
+describe("a stretch in the period's totals", () => {
+  // $3,500 Nov 1 – May 31, raised to $4,000 from Feb; $1,700 spent in Nov, $300 in Feb.
+  const v1 = line({ id: "v1", seriesId: "s", name: "Furniture", categories: ["Baby: Furniture"], amount: 3500, period: "ONCE", effectiveFrom: "2026-11-01", effectiveTo: "2027-01-31" });
+  const v2 = line({ id: "v2", seriesId: "s", name: "Furniture", categories: ["Baby: Furniture"], amount: 4000, period: "ONCE", effectiveFrom: "2027-02-01", effectiveTo: "2027-05-31" });
+  const txs = [tx({ date: "2026-11-20", amount: -1700, category: "Baby: Furniture" }), tx({ date: "2027-02-10", amount: -300, category: "Baby: Furniture" })];
+  const y2027 = { fromIso: "2027-01-01", toIso: "2027-12-31", label: "2027" };
+  const y2026 = { fromIso: "2026-01-01", toIso: "2026-12-31", label: "2026" };
+
+  it("counts what's left of it when the period starts, and what the period spent", () => {
+    const y = householdBudget([v1, v2], txs, [], y2027, "2027-02-15");
+    expect(y.spanViews[0].budgeted).toBe(4000); // the version in force: raised in Feb
+    expect(y.spanViews[0].spent).toBe(2000); // the whole stretch
+    expect(y.spanViews[0].inWindow).toEqual({ budgeted: 2300, spent: 300 });
+    expect(y.allocated).toBe(2300);
+    expect(y.spentBudgeted).toBe(300);
+    const before = householdBudget([v1, v2], txs, [], y2026, "2026-12-15");
+    expect(before.spanViews[0].inWindow).toEqual({ budgeted: 3500, spent: 1700 });
+    expect(before.allocated).toBe(3500);
+    // January (still $3,500): $1,800 left, nothing spent.
+    expect(householdBudget([v1, v2], txs, [], { fromIso: "2027-01-01", toIso: "2027-01-31", label: "Jan" }, "2027-01-15").spanViews[0].inWindow).toEqual({ budgeted: 1800, spent: 0 });
   });
 });

@@ -21,7 +21,7 @@
 //   they're left out of it.
 
 import { CONTRIBUTION_CATEGORY, categoryParts, coveringCategory, effectiveCategory, isExcludedFromBudget, isRefundableCategory, parseLineItems, isIncomeCategory, TRANSFER_CATEGORY, type LineItem } from "./categories";
-import { applyKeepLines, budgetKind, bucketCategories, filterBudgetView, householdBudget, linesForWindow, receivedByPerson, spanLinesFor, type BudgetLine, type HouseholdBudgetView } from "./budget";
+import { applyKeepLines, budgetKind, bucketCategories, filterBudgetView, householdBudget, linesForWindow, receivedByPerson, spanLinesFor, spanWindowTotals, type BudgetLine, type HouseholdBudgetView } from "./budget";
 import type { DateRange } from "./dates";
 import type { RecurringLike, TxLike } from "./types";
 import { isHouseholdMember } from "../household";
@@ -474,7 +474,8 @@ export function allLedgersBudget(
   for (const v of views) for (const u of v.unassigned) unassigned.set(u.category, (unassigned.get(u.category) ?? 0) + u.spent);
   const sum = <V>(vs: V[], f: (v: V) => number) => vs.reduce((s, v) => s + f(v), 0);
   const planned = sum(incomeViews, (v) => v.budgeted);
-  const allocated = sum(expenseViews, (v) => v.budgeted);
+  const spans = spanWindowTotals(spanViews);
+  const allocated = sum(expenseViews, (v) => v.budgeted) + spans.allocated;
   const savingsPlanned = sum(savingsViews, (v) => v.budgeted);
   return {
     window,
@@ -485,9 +486,9 @@ export function allLedgersBudget(
     allocated,
     savingsPlanned,
     saved: sum(savingsViews, (v) => v.spent),
-    spentBudgeted: sum(expenseViews, (v) => v.spent),
+    spentBudgeted: sum(expenseViews, (v) => v.spent) + spans.spent,
     spentTotal: sum(views, (v) => v.spentTotal),
-    overspend: sum(expenseViews, (v) => Math.max(0, v.spent - v.budgeted)),
+    overspend: sum(expenseViews, (v) => Math.max(0, v.spent - v.budgeted)) + spans.overspend,
     unallocated: planned - allocated - savingsPlanned,
     incomeViews,
     savingsViews,

@@ -146,8 +146,8 @@ export function spanRange(line: BudgetLine): DateRange {
  * The span lines overlapping a window, one per series. A series' versions
  * are one stretch with one amount (Baby furniture $3,500 Nov 1 – May 31,
  * paid for by 2026 RSUs until Dec 31 and 2027 RSUs after): spending counts
- * over the whole stretch, the amount is the latest version's, and the rest
- * (what funds it, notes) is the version in force in the window.
+ * over the whole stretch; the amount, what funds it and the notes are the
+ * version in force in the window (raised to $4,000 from Feb: $4,000 from then).
  */
 export function spanLinesFor(lines: BudgetLine[], window: DateRange): BudgetLine[] {
   const bySeries = new Map<string, BudgetLine[]>();
@@ -169,7 +169,7 @@ export function spanLinesFor(lines: BudgetLine[], window: DateRange): BudgetLine
     }
     // The version in force in the window: the last one starting by its end.
     const shown = [...versions].reverse().find((v) => v.effectiveFrom! <= window.toIso && v.effectiveTo! >= window.fromIso) ?? [...versions].reverse().find((v) => v.effectiveFrom! <= window.toIso) ?? versions[0];
-    out.push({ ...shown, amount: versions[versions.length - 1].amount, spanFrom: from, spanTo: to });
+    out.push({ ...shown, spanFrom: from, spanTo: to });
   }
   return out;
 }
@@ -684,7 +684,29 @@ export type BudgetLineView = {
   status: BudgetStatus;
   /** Spend per remaining day that lands exactly on budget. */
   safeDailyRemaining: number;
+  /**
+   * Span lines only: their part of the shown window, which is what the
+   * header totals count. `budgeted` = what's left of the stretch when the
+   * window starts (its amount − what it spent before then), `spent` = what
+   * it spent inside the window. The line's own budgeted / spent stay the
+   * whole stretch's.
+   */
+  inWindow?: { budgeted: number; spent: number };
 };
+
+/** What the span lines add to a window's totals (BudgetLineView.inWindow). */
+export function spanWindowTotals(spans: BudgetLineView[] | undefined): { allocated: number; spent: number; overspend: number } {
+  let allocated = 0;
+  let spent = 0;
+  let overspend = 0;
+  for (const v of spans ?? []) {
+    if (!v.inWindow) continue;
+    allocated += v.inWindow.budgeted;
+    spent += v.inWindow.spent;
+    overspend += Math.max(0, v.inWindow.spent - v.inWindow.budgeted);
+  }
+  return { allocated, spent, overspend };
+}
 
 const PACE_TOLERANCE = 0.05;
 
@@ -744,12 +766,20 @@ export function computeLineView(
  * categories (and their sub-categories) between them against the one amount.
  * No pace: it's over only once the spending passes the amount.
  */
-export function spanLineView(line: BudgetLine, txs: TxLike[], rules: RecurringLike[], todayIso: string): BudgetLineView {
+export function spanLineView(line: BudgetLine, txs: TxLike[], rules: RecurringLike[], todayIso: string, window?: DateRange): BudgetLineView {
   const range = spanRange(line);
   const cats = bucketCategories(line);
   const pick = (m: Map<string, number>) => [...m].reduce((s, [c, n]) => s + (coveringCategory(c, cats) != null ? n : 0), 0);
   const budgeted = Math.abs(line.amount ?? 0);
   const spent = pick(spendByCategory(txs, range));
+  // Its part of the window: what's left when the window starts, and what the window spent.
+  let inWindow: BudgetLineView["inWindow"];
+  if (window) {
+    const from = window.fromIso > range.fromIso ? window.fromIso : range.fromIso;
+    const to = window.toIso < range.toIso ? window.toIso : range.toIso;
+    const before = from > range.fromIso ? pick(spendByCategory(txs, { fromIso: range.fromIso, toIso: addDays(from, -1), label: "" })) : 0;
+    inWindow = { budgeted: Math.max(0, budgeted - before), spent: from <= to ? pick(spendByCategory(txs, { fromIso: from, toIso: to, label: "" })) : 0 };
+  }
   const committed = pick(committedByCategory(rules, range));
   const elapsed = elapsedFraction(range, todayIso);
   const remaining = budgeted - spent;
@@ -766,6 +796,7 @@ export function spanLineView(line: BudgetLine, txs: TxLike[], rules: RecurringLi
     pace: null,
     status: spent > budgeted ? "over" : "under",
     safeDailyRemaining: remaining > 0 && daysLeft > 0 ? remaining / daysLeft : 0,
+    inWindow,
   };
 }
 
@@ -820,8 +851,10 @@ export function filterBudgetView(view: HouseholdBudgetView, periods: ReadonlySet
   const savingsViews = view.savingsViews.filter(keep);
   const expenseViews = view.expenseViews.filter(keep);
   const sum = (vs: BudgetLineView[], f: (v: BudgetLineView) => number) => vs.reduce((s, v) => s + f(v), 0);
+  // Stretches are one-off lines: in the totals only when one-offs are shown.
+  const spans = spanWindowTotals(periods.has("ONCE") ? view.spanViews : []);
   const planned = sum(incomeViews, (v) => v.budgeted);
-  const allocated = sum(expenseViews, (v) => v.budgeted);
+  const allocated = sum(expenseViews, (v) => v.budgeted) + spans.allocated;
   const savingsPlanned = sum(savingsViews, (v) => v.budgeted);
   return {
     ...view,
@@ -830,8 +863,8 @@ export function filterBudgetView(view: HouseholdBudgetView, periods: ReadonlySet
     allocated,
     savingsPlanned,
     saved: sum(savingsViews, (v) => v.spent),
-    spentBudgeted: sum(expenseViews, (v) => v.spent),
-    overspend: sum(expenseViews, (v) => Math.max(0, v.spent - v.budgeted)),
+    spentBudgeted: sum(expenseViews, (v) => v.spent) + spans.spent,
+    overspend: sum(expenseViews, (v) => Math.max(0, v.spent - v.budgeted)) + spans.overspend,
     unallocated: planned - allocated - savingsPlanned,
     incomeViews,
     savingsViews,
@@ -932,7 +965,8 @@ export function householdBudget(
   const incomeViews = views.filter((v) => budgetKind(v.line) === "INCOME").sort((a, b) => a.line.name.localeCompare(b.line.name));
   const savingsViews = views.filter((v) => budgetKind(v.line) === "SAVINGS").sort((a, b) => a.line.name.localeCompare(b.line.name));
   const expenseViews = views.filter((v) => budgetKind(v.line) === "EXPENSE").sort((a, b) => b.budgeted - a.budgeted);
-  const spanViews = spans.map((l) => spanLineView(l, txs, rules, todayIso)).sort((a, b) => b.budgeted - a.budgeted);
+  const spanViews = spans.map((l) => spanLineView(l, txs, rules, todayIso, window)).sort((a, b) => b.budgeted - a.budgeted);
+  const spanTotals = spanWindowTotals(spanViews);
   const covered = [...lineCats, ...spans.flatMap(bucketCategories)];
   // An "everything else" line takes all of it.
   const hasCatchAll = inForce.some(isCatchAllLine);
@@ -941,7 +975,8 @@ export function householdBudget(
     .map(([category, spent]) => ({ category, spent }))
     .sort((a, b) => b.spent - a.spent);
   const planned = incomeViews.reduce((s, v) => s + v.budgeted, 0);
-  const allocated = expenseViews.reduce((s, v) => s + v.budgeted, 0);
+  // A stretch counts what's left of it when the window starts (spanWindowTotals).
+  const allocated = expenseViews.reduce((s, v) => s + v.budgeted, 0) + spanTotals.allocated;
   const savingsPlanned = savingsViews.reduce((s, v) => s + v.budgeted, 0);
   return applyKeepLines({
     window,
@@ -951,9 +986,9 @@ export function householdBudget(
     allocated,
     savingsPlanned,
     saved: savingsViews.reduce((s, v) => s + v.spent, 0),
-    spentBudgeted: expenseViews.reduce((s, v) => s + v.spent, 0),
+    spentBudgeted: expenseViews.reduce((s, v) => s + v.spent, 0) + spanTotals.spent,
     spentTotal: totalOutflow(txs, window),
-    overspend: expenseViews.reduce((s, v) => s + Math.max(0, v.spent - v.budgeted), 0),
+    overspend: expenseViews.reduce((s, v) => s + Math.max(0, v.spent - v.budgeted), 0) + spanTotals.overspend,
     unallocated: planned - allocated - savingsPlanned,
     incomeViews,
     savingsViews,
@@ -986,6 +1021,7 @@ export function applyKeepLines(view: HouseholdBudgetView, todayIso: string, also
   const leftOf = (tag: string) =>
     view.incomeViews.filter((v) => fundedLine(tag)(v.line)).reduce((s, v) => s + v.spent, 0) -
     view.expenseViews.filter((v) => tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0) -
+    (view.spanViews ?? []).filter((v) => tagOf(v.line) === tag).reduce((s, v) => s + (v.inWindow?.spent ?? 0), 0) -
     view.savingsViews.filter((v) => !!v.line.accountId && tagOf(v.line) === tag).reduce((s, v) => s + v.spent, 0);
   const keptBySource = new Map(keep.filter((v) => tagOf(v.line)).map((v) => [v.line.seriesId, leftOf(tagOf(v.line))]));
   const rest = left - [...keptBySource.values()].reduce((s, n) => s + n, 0);

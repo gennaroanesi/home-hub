@@ -176,19 +176,25 @@ monthly pacing.
   line (`isSpanLine`, lib/finance/budget.ts): one amount for those dates,
   measured against everything spent in its categories between them
   (`spanLineView`). It shows in every period it overlaps, under "For a
-  stretch of dates" (`spanViews`; `get_finance_budget`'s `spans`), and is
-  kept out of the period's totals (allocated, spent on lines, overspend).
+  stretch of dates" (`spanViews`; `get_finance_budget`'s `spans`). In the
+  period's totals (allocated, spent on lines, overspend) it counts **what
+  was left of it when the period started** (amount − spent before) and what
+  the period spent (`inWindow`, `spanWindowTotals`; spans' `periodBudgeted`
+  / `periodSpent`): $4,000 for Nov–May with $1,700 spent in 2026 puts
+  $2,300 in 2027's totals. No share of the amount is spread by days; a
+  month in the middle counts all that's left, since it could all go then.
   Over = spent past the amount; there's no pace. A one-off line without an
   end date still belongs to the period it starts in.
 - A span series with several versions (its funding changed from Jan 1:
   2026 RSUs until Dec 31, 2027 RSUs after) is still **one stretch**:
   `spanLinesFor` returns one line per series with `spanFrom` / `spanTo` =
-  first start to last end (`spanRange` reads them), the latest version's
-  amount, and otherwise the version in force in the window (its `fundedBy`,
+  first start to last end (`spanRange` reads them), and otherwise the
+  version in force in the window (its `fundedBy`,
   `id` and own dates, which the editors use: `get_finance_budget` spans give
   `versionFrom` / `versionTo` for that). Spending counts over the whole
   stretch in every month it's shown; paid-directly counts on the funding of
-  the version in force that month.
+  the version in force that month. The amount is the version in force too
+  (raised to $4,000 from Feb: $3,500 in January's view, $4,000 from Feb).
 - Callers must load transactions back to the start of the span lines shown:
   `budgetTxRange(lines, window)`. Everything else in the budget filters to
   the window itself, so the extra rows don't leak into the month.

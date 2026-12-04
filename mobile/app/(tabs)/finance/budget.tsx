@@ -302,7 +302,7 @@ export default function FinanceBudget() {
 
           {b.spans.length > 0 && (
             <Card title="For a stretch of dates">
-              <Text style={fs.muted}>Everything spent over each line&apos;s dates, against one amount. Not in this period&apos;s totals.</Text>
+              <Text style={fs.muted}>Everything spent over each line&apos;s dates, against one amount. This period&apos;s totals count what was left of it when the period started.</Text>
               {b.spans.map((l, i) => {
                 const showCats = l.categories.length > 1 || l.categories[0] !== l.name;
                 const d = (iso: string) => fmtDate(iso, { month: "short", day: "numeric", year: "numeric" });
@@ -335,6 +335,11 @@ export default function FinanceBudget() {
                     </View>
                     <NotesText content={l.notes} />
                     <BudgetBar spent={l.spent} budgeted={l.amount} />
+                    {l.periodBudgeted !== l.amount && (
+                      <Text style={fs.muted}>
+                        This period: {fmtCurrency(l.periodBudgeted, { cents: false })} left when it started · {fmtCurrency(l.periodSpent)} spent in it
+                      </Text>
+                    )}
                   </View>
                 );
               })}
