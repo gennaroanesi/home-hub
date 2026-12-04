@@ -38,6 +38,7 @@ import { SearchSelect } from "@/components/search-select";
 import { ScheduleHistoryModal } from "@/components/finance/schedule-history-modal";
 import { useUrlList, useUrlState } from "@/components/use-url-state";
 import { NotesField } from "@/components/notes-field";
+import { ClearFieldButton } from "@/components/clear-field-button";
 
 type Schedule = any;
 const ACCOUNT_LEDGER = "__account";
@@ -538,10 +539,10 @@ export default function ScheduledPage() {
                       ))}
                     </Select>
                   ) : (
-                    <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} />
+                    <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} endContent={<ClearFieldButton show={!!form.endDate} label="Clear the end date" onClear={() => setForm({ ...form, endDate: "" })} />} />
                   )}
                   <FreeCombobox label="Category" value={form.category} onValueChange={(v) => setForm({ ...form, category: v })} options={refs.categories} />
-                  {form.type !== "EXPENSE" && <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} />}
+                  {form.type !== "EXPENSE" && <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} endContent={<ClearFieldButton show={!!form.endDate} label="Clear the end date" onClear={() => setForm({ ...form, endDate: "" })} />} />}
                   {form.type !== "TRANSFER" && (
                     <Select
                       label="Counts in"

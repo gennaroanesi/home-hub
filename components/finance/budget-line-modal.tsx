@@ -25,6 +25,7 @@ import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
 import { SearchMultiSelect } from "@/components/search-select";
 import { NotesField } from "@/components/notes-field";
 import { isIncomeCategory } from "@/lib/finance/categories";
+import { ClearFieldButton } from "@/components/clear-field-button";
 
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
 const KEEP = "__keep__";
@@ -364,6 +365,7 @@ export function BudgetLineModal({
                 placeholder=" "
                 value={d.effectiveTo}
                 onValueChange={(effectiveTo) => set({ effectiveTo })}
+                endContent={<ClearFieldButton show={!!d.effectiveTo} label="Clear the end date" onClear={() => set({ effectiveTo: "" })} />}
                 description={editing ? "Blank: until the next version starts" : "Blank: open-ended"}
               />
             </div>
