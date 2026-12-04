@@ -38,7 +38,7 @@ import { SearchSelect } from "@/components/search-select";
 import { ScheduleHistoryModal } from "@/components/finance/schedule-history-modal";
 import { useUrlList, useUrlState } from "@/components/use-url-state";
 import { NotesField } from "@/components/notes-field";
-import { ClearFieldButton } from "@/components/clear-field-button";
+import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
 
 type Schedule = any;
 const ACCOUNT_LEDGER = "__account";
@@ -245,6 +245,10 @@ export default function ScheduledPage() {
     const amount = Number(form.amount);
     if (!form.description.trim() || !Number.isFinite(amount) || amount <= 0 || !form.nextDate) {
       addToast({ title: "Description, a positive amount and the next date are required", color: "warning" });
+      return;
+    }
+    if (endsBeforeStart(form.nextDate, form.endDate)) {
+      addToast({ title: "It ends before its next date", color: "warning" });
       return;
     }
     setSaving(true);
@@ -539,10 +543,10 @@ export default function ScheduledPage() {
                       ))}
                     </Select>
                   ) : (
-                    <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} endContent={<ClearFieldButton show={!!form.endDate} label="Clear the end date" onClear={() => setForm({ ...form, endDate: "" })} />} />
+                    <EndDateInput label="Ends on (optional)" value={form.endDate} min={form.nextDate || null} onChange={(v) => setForm({ ...form, endDate: v })} />
                   )}
                   <FreeCombobox label="Category" value={form.category} onValueChange={(v) => setForm({ ...form, category: v })} options={refs.categories} />
-                  {form.type !== "EXPENSE" && <Input label="Ends on (optional)" type="date" value={form.endDate} onValueChange={(v) => setForm({ ...form, endDate: v })} endContent={<ClearFieldButton show={!!form.endDate} label="Clear the end date" onClear={() => setForm({ ...form, endDate: "" })} />} />}
+                  {form.type !== "EXPENSE" && <EndDateInput label="Ends on (optional)" value={form.endDate} min={form.nextDate || null} onChange={(v) => setForm({ ...form, endDate: v })} />}
                   {form.type !== "TRANSFER" && (
                     <Select
                       label="Counts in"

@@ -25,7 +25,7 @@ import { HOUSEHOLD, ledgerLabel } from "@/lib/finance/ledger";
 import { SearchMultiSelect } from "@/components/search-select";
 import { NotesField } from "@/components/notes-field";
 import { isIncomeCategory } from "@/lib/finance/categories";
-import { ClearFieldButton } from "@/components/clear-field-button";
+import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
 
 /** A savings line with no account: what's kept in the budget (RSUs held, cash left over). */
 const KEEP = "__keep__";
@@ -359,13 +359,11 @@ export function BudgetLineModal({
           {(!d.version || d.mode === "range") && (
             <div className="grid grid-cols-2 gap-3">
               <Input label={editing ? "From" : "Starts on"} type="date" placeholder=" " value={d.effectiveFrom} onValueChange={(effectiveFrom) => set({ effectiveFrom })} />
-              <Input
+              <EndDateInput
                 label="Until (optional)"
-                type="date"
-                placeholder=" "
                 value={d.effectiveTo}
-                onValueChange={(effectiveTo) => set({ effectiveTo })}
-                endContent={<ClearFieldButton show={!!d.effectiveTo} label="Clear the end date" onClear={() => set({ effectiveTo: "" })} />}
+                min={d.effectiveFrom}
+                onChange={(effectiveTo) => set({ effectiveTo })}
                 description={editing ? "Blank: until the next version starts" : "Blank: open-ended"}
               />
             </div>
@@ -377,7 +375,7 @@ export function BudgetLineModal({
           <Button variant="light" onPress={onClose}>
             Cancel
           </Button>
-          <Button color="primary" isLoading={saving} onPress={save}>
+          <Button color="primary" isLoading={saving} isDisabled={(!d.version || d.mode === "range") && endsBeforeStart(d.effectiveFrom, d.effectiveTo)} onPress={save}>
             Save
           </Button>
         </ModalFooter>

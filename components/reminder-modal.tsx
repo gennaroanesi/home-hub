@@ -33,7 +33,7 @@ import {
 import { callOp } from "@/lib/ops-client";
 import type { ReminderModalInitialValues, ReminderParentType } from "@/lib/reminder-defaults";
 import type { Schema } from "@/amplify/data/resource";
-import { ClearFieldButton } from "@/components/clear-field-button";
+import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -143,6 +143,10 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
       addToast({ title: "Pick a person", color: "warning" });
       return;
     }
+    if (endsBeforeStart(startDate, endDate)) {
+      addToast({ title: "The end date is before the start", color: "warning" });
+      return;
+    }
     const minutes = Math.round(Number(offsetAmount || 0) * Number(offsetUnit));
     const timed = timing === "TIME";
     const at = timed && !schedule.rrule && schedule.firesAt ? new Date(schedule.firesAt).toISOString() : null;
@@ -204,7 +208,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
                     {schedule.rrule && (
                       <div className="flex gap-2">
                         <Input size="sm" type="date" label="From (optional)" placeholder=" " value={startDate} onValueChange={setStartDate} />
-                        <Input size="sm" type="date" label="Until (optional)" placeholder=" " value={endDate} onValueChange={setEndDate} endContent={<ClearFieldButton show={!!endDate} label="Clear the end date" onClear={() => setEndDate("")} />} description="The last day it fires, e.g. the end of a course" />
+                        <EndDateInput size="sm" label="Until (optional)" value={endDate} min={startDate || null} onChange={setEndDate} description="The last day it fires, e.g. the end of a course" />
                       </div>
                     )}
                   </>
