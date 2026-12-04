@@ -42,6 +42,7 @@ import { listAllPages } from "../../lib/list-all";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
 import { PeoplePicker } from "./PeoplePicker";
+import { useChipSearch } from "./ChipSearch";
 import { callOp } from "../lib/ops";
 import type { Schema } from "../../amplify/data/resource";
 import { AttachmentSection } from "./AttachmentSection";
@@ -99,6 +100,24 @@ function startOfDay(d: Date): Date {
   return out;
 }
 
+type EventLocation = { city?: string | null; country?: string | null; latitude?: number | null; longitude?: number | null; timezone?: string | null; airportCode?: string | null } | null | undefined;
+
+/** "City, Country" as the web form shows it. */
+function locationLabel(loc: EventLocation): string {
+  if (!loc) return "";
+  const city = loc.city?.trim() ?? "";
+  const country = loc.country?.trim() ?? "";
+  return city && country && !city.includes(country) ? `${city}, ${country}` : city || country;
+}
+
+/** The typed text as the event's location; unchanged text keeps the saved one (its coordinates included). */
+function locationPayload(text: string, saved: EventLocation): EventLocation {
+  const t = text.trim();
+  if (!t) return null;
+  if (saved && t === locationLabel(saved)) return saved;
+  return { city: t, country: null, latitude: null, longitude: null };
+}
+
 function endOfDay(d: Date): Date {
   const out = new Date(d);
   out.setHours(23, 59, 0, 0);
@@ -123,6 +142,9 @@ export function EventFormModal({
   });
   const [assignedIds, setAssignedIds] = useState<string[]>([]);
   const [recurrence, setRecurrence] = useState("");
+  const [locationText, setLocationText] = useState("");
+  const [tripId, setTripId] = useState("");
+  const [trips, setTrips] = useState<{ id: string; name: string; startDate?: string | null }[]>([]);
   const [busy, setBusy] = useState(false);
   const { people: allPeople } = useAllPeople();
   const pickable = allPeople.length ? allPeople : people ?? [];
@@ -138,7 +160,12 @@ export function EventFormModal({
     listAllPages<Feed>(getClient().models.homeCalendarFeed)
       .then(setFeeds)
       .catch(() => setFeeds([]));
+    // Newest trips first, for "Linked trip".
+    listAllPages<any>(getClient().models.homeTrip)
+      .then((rows) => setTrips(rows.map((t) => ({ id: t.id, name: t.name, startDate: t.startDate })).sort((a, b) => (b.startDate ?? "").localeCompare(a.startDate ?? ""))))
+      .catch(() => setTrips([]));
   }, [visible]);
+  const tripSearch = useChipSearch(trips, (t) => t.name ?? "", (t) => t.id === tripId);
   const isImported = !!event?.feedId && !eventEditable(event, feeds);
   const eventFeed = event?.feedId ? feeds.find((f) => f.id === event.feedId) : null;
   const sharedFeed = eventFeed && isTwoWayFeed(eventFeed) ? eventFeed : null;
@@ -163,6 +190,8 @@ export function EventFormModal({
       );
       setRecurrence(event.recurrence ?? "");
       setPushTo((event as any).pushToFeedId ?? "");
+      setLocationText(locationLabel(event.location as any));
+      setTripId(event.tripId ?? "");
     } else {
       setTitle("");
       setDescription("");
@@ -173,6 +202,8 @@ export function EventFormModal({
       setAssignedIds([]);
       setRecurrence("");
       setPushTo("");
+      setLocationText("");
+      setTripId("");
     }
     setShowStartPicker(false);
     setShowEndPicker(false);
@@ -224,6 +255,8 @@ export function EventFormModal({
         isAllDay: allDay,
         assignedPersonIds: assignedIds.length > 0 ? assignedIds : null,
         recurrence: recurrence || null,
+        location: locationPayload(locationText, event?.location as any),
+        tripId: tripId || null,
         // Only an app event picks its calendar; a feed's event stays in its own.
         ...(event?.feedId || !targets.length ? {} : { pushToFeedId: pushTarget }),
       };
@@ -417,6 +450,16 @@ export function EventFormModal({
             </View>
           )}
 
+          <Text style={styles.label}>Location</Text>
+          <TextInput
+            style={styles.input}
+            value={locationText}
+            onChangeText={setLocationText}
+            placeholder="City or place"
+            placeholderTextColor="#999"
+            editable={!formDisabled}
+          />
+
           <Text style={styles.label}>Assigned to</Text>
           <PeoplePicker
             people={pickable}
@@ -428,6 +471,23 @@ export function EventFormModal({
             disabled={busy}
           />
           <Text style={styles.muted}>None selected = household event</Text>
+
+          {trips.length > 0 && (
+            <>
+              <Text style={styles.label}>Linked trip</Text>
+              {tripSearch.box}
+              <View style={styles.chipRow}>
+                {[{ id: "", name: "None" }, ...tripSearch.shown].map((t) => {
+                  const on = tripId === t.id;
+                  return (
+                    <Pressable key={t.id || "none"} onPress={() => setTripId(t.id)} style={[styles.chip, on && styles.chipOn]} disabled={formDisabled}>
+                      <Text style={[styles.chipText, on && styles.chipTextOn]}>{t.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          )}
 
           <Text style={styles.label}>Recurrence</Text>
           <View style={styles.chipRow}>
