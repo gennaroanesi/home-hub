@@ -326,7 +326,8 @@ export default function BudgetPage() {
                   // source to the line naming it; transfers, deposits and the rest of it are on
                   // their default line (no categories, else marked default; else their first line).
                   const all = ledger === HOUSEHOLD ? view.contributionParts?.get(v.line.personId ?? "") : undefined;
-                  const peers = view.incomeViews.filter((x) => x.line.personId === v.line.personId).map((x) => x.line);
+                  // Every line of theirs, shown or not: one hidden by Include still owns what it was paid for.
+                  const peers = fullView.incomeViews.filter((x) => x.line.personId === v.line.personId).map((x) => x.line);
                   const defaultLine = peers.find((l) => !bucketCategories(l).length) ?? peers.find((l) => l.fundingDefault) ?? peers[0];
                   const onDefault = defaultLine === v.line;
                   const direct = all ? (all.paidDirectlyBy ? paidDirectlyOnLine(v.line, peers, Object.entries(all.paidDirectlyBy)) : onDefault ? all.paidDirectly : 0) : 0;

@@ -557,7 +557,9 @@ type ContributionLineLike = { seriesId?: string; personId?: string | null; categ
  * How much of a person's paid-directly spending (by contribution line,
  * `paidDirectlyBy`: a seriesId, "" or null = their default line) lands on one
  * of their household contribution lines. For the "paid directly" note under
- * each line.
+ * each line. Pass every line of theirs in force: a line hidden by the
+ * Include filter still owns what was paid for it (it never falls back onto
+ * the default line).
  */
 export function paidDirectlyOnLine(line: ContributionLineLike, personLines: ContributionLineLike[], bySource: Array<[string | null, number]>): number {
   const mine = personLines.filter((l) => (l.personId ?? "") === (line.personId ?? ""));
@@ -565,7 +567,8 @@ export function paidDirectlyOnLine(line: ContributionLineLike, personLines: Cont
   const fallback = mine.find((l) => !hasCats(l)) ?? mine.find((l) => l.fundingDefault) ?? null;
   let total = 0;
   for (const [source, amount] of bySource) {
-    const owner = (source && mine.find((l) => l.seriesId === source)) || fallback;
+    // A source is that line's (even when it isn't shown: the Include filter); "" is the default line's.
+    const owner = source ? (mine.find((l) => l.seriesId === source) ?? null) : fallback;
     if (owner === line) total += amount;
   }
   return total;

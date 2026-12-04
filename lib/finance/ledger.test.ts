@@ -544,5 +544,7 @@ describe("funding sources", () => {
     const by: Array<[string | null, number]> = [["hh-rsus", 300], [null, 150]];
     expect(paidDirectlyOnLine(gRsus, [gSalary, gRsus], by)).toBe(300);
     expect(paidDirectlyOnLine(gSalary, [gSalary, gRsus], by)).toBe(150);
+    // The RSU line hidden (Include filter): its share doesn't fall onto the default line.
+    expect(paidDirectlyOnLine(gSalary, [gSalary], by)).toBe(150);
   });
 });
