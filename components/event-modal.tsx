@@ -12,6 +12,7 @@ import { Button } from "@heroui/button";
 import { Input, Textarea } from "@heroui/input";
 import { Checkbox } from "@heroui/checkbox";
 import { Chip } from "@heroui/chip";
+import { Select, SelectItem } from "@heroui/select";
 import {
   Modal,
   ModalContent,
@@ -30,7 +31,7 @@ import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForEvent } from "@/lib/reminder-defaults";
 import { cascadeDeleteRemindersFor } from "@/lib/reminder-parent";
 import { cascadeDeleteNotesFor } from "@/lib/note-parent";
-import { eventEditable, isTwoWayFeed, newEventsFeed } from "@/lib/calendar-feeds";
+import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeed, writableFeeds } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { ShareLinkButton } from "@/components/share-link";
@@ -83,6 +84,7 @@ export function EventModal({
     tripId: "",
     recurrence: "",
     feedId: "" as string, // non-empty = imported; form is read-only
+    pushToFeedId: "" as string, // an app event: the two-way calendar it's sent to, or APP_ONLY
   });
 
   useEffect(() => {
@@ -104,6 +106,7 @@ export function EventModal({
         tripId: "",
         recurrence: "",
         feedId: "",
+        pushToFeedId: newEventsFeed(feeds)?.id ?? APP_ONLY,
       });
       return;
     }
@@ -123,6 +126,7 @@ export function EventModal({
       tripId: event.tripId ?? "",
       recurrence: event.recurrence ?? "",
       feedId: event.feedId ?? "",
+      pushToFeedId: (event as any).pushToFeedId || (newEventsFeed(feeds)?.id ?? APP_ONLY),
     });
     // defaults only matter when the modal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,6 +177,8 @@ export function EventModal({
       assignedPersonIds: eventForm.assignedPersonIds,
       tripId: eventForm.tripId || null,
       recurrence: eventForm.recurrence || null,
+      // Only an app event picks its calendar; a feed's event stays in its own.
+      ...(eventForm.feedId ? {} : { pushToFeedId: eventForm.pushToFeedId || null }),
     };
     try {
       const result = eventForm.id
@@ -226,11 +232,9 @@ export function EventModal({
             ? feeds.find((f) => f.id === eventForm.feedId)
             : null;
           const readOnly = !eventEditable({ feedId: eventForm.feedId || null }, feeds);
-          const sharedFeed = importedFeed && isTwoWayFeed(importedFeed)
-            ? importedFeed
-            : !eventForm.feedId && !eventForm.id
-              ? newEventsFeed(feeds)
-              : null;
+          const sharedFeed = importedFeed && isTwoWayFeed(importedFeed) ? importedFeed : null;
+          // An app event can be sent to any two-way calendar, or stay here.
+          const targets = eventForm.feedId ? [] : writableFeeds(feeds);
           return (
           <>
             <ModalHeader className="flex items-center gap-2">
@@ -261,11 +265,19 @@ export function EventModal({
                 </div>
               )}
               {sharedFeed && (
-                <div className="text-xs text-default-500">
-                  {eventForm.feedId
-                    ? `Changes are saved to ${sharedFeed.name} too.`
-                    : `Also added to ${sharedFeed.name}.`}
-                </div>
+                <div className="text-xs text-default-500">Changes are saved to {sharedFeed.name} too.</div>
+              )}
+              {targets.length > 0 && (
+                <Select
+                  label="Calendar"
+                  size="sm"
+                  disallowEmptySelection
+                  selectedKeys={[eventForm.pushToFeedId || APP_ONLY]}
+                  onChange={(e) => e.target.value && setEventForm((f) => ({ ...f, pushToFeedId: e.target.value }))}
+                  description={eventForm.pushToFeedId && eventForm.pushToFeedId !== APP_ONLY ? "Also added to that calendar, and kept in step with it." : "Stays in Home Hub only."}
+                >
+                  {[...targets.map((f) => <SelectItem key={f.id}>{f.name}</SelectItem>), <SelectItem key={APP_ONLY}>Only in Home Hub</SelectItem>]}
+                </Select>
               )}
               <Input
                 label="Title"

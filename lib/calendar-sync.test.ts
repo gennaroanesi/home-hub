@@ -158,6 +158,21 @@ describe("two-way calendar sync", () => {
     expect(table.size).toBe(1);
   });
 
+  it("sends an app event to the calendar picked on it, or keeps it in the app", async () => {
+    const OTHER = "https://p1-caldav.icloud.com/1/calendars/home/";
+    const other = { id: "feed2", name: "Home", caldavUrl: OTHER, writeNewEvents: false, active: true };
+    const both = [feed, other];
+    await model.create({ title: "Vet", startAt: "2026-12-02T15:00:00.000Z", pushToFeedId: "feed2" });
+    await model.create({ title: "Private", startAt: "2026-12-02T17:00:00.000Z", pushToFeedId: "APP_ONLY" });
+    for (const [, id] of stream.splice(0)) await pushEvent(client, creds, table.get(id) as never, both);
+    const rows = [...table.values()];
+    const vet = rows.find((r) => r.title === "Vet")!;
+    expect(vet.feedId).toBe("feed2");
+    expect(server.has(OTHER + vet.id + ".ics")).toBe(true);
+    expect(server.has(CAL + vet.id + ".ics")).toBe(false);
+    expect(rows.find((r) => r.title === "Private")!.feedId).toBeUndefined();
+  });
+
   it("adopts the app's own event if the pull sees it before the row update lands", async () => {
     const id = "native1";
     table.set(id, { id, title: "Dentist", startAt: "2026-12-02T15:00:00.000Z" });

@@ -14,7 +14,7 @@
 import ical from "node-ical";
 import { listAllPages } from "./list-all";
 import { cascadeDeleteRemindersFor } from "./reminder-parent";
-import { duplicateFeedRows, isTwoWayFeed, newEventsFeed, type TwoWayFeed } from "./calendar-feeds";
+import { duplicateFeedRows, isTwoWayFeed, newEventTarget, writableFeeds, type TwoWayFeed } from "./calendar-feeds";
 import { buildEventIcs, patchEventIcs, PULL_DELETE_MARK, syncHashOf, type SyncedFields } from "./calendar-ics";
 import { CaldavError, deleteObject, fetchCalendarObjects, getObject, objectUrl, putObject, type CaldavCreds } from "./caldav";
 
@@ -23,6 +23,7 @@ type Client = { models: any }; // eslint-disable-line @typescript-eslint/no-expl
 export interface SyncEvent extends SyncedFields {
   id: string;
   feedId?: string | null;
+  pushToFeedId?: string | null;
   externalUid?: string | null;
   externalHref?: string | null;
   externalEtag?: string | null;
@@ -102,8 +103,9 @@ export type PushResult = "skipped" | "created" | "updated" | "recreated";
 const NATIVE_PAST_MS = 24 * 3600_000;
 
 /**
- * Send one row's change to its calendar. Native events go to the feed
- * marked writeNewEvents (unless they're long over) and become that feed's;
+ * Send one row's change to its calendar. Native events go to the calendar
+ * picked on them, else the feed marked writeNewEvents (`newEventTarget`;
+ * not when they're long over) and become that feed's;
  * a two-way feed's events are patched in place. No-op when nothing synced
  * changed.
  */
@@ -113,7 +115,7 @@ export async function pushEvent(c: Client, creds: CaldavCreds, row: SyncEvent, f
   if (row.syncHash === hash) return "skipped";
 
   if (!row.feedId) {
-    const target = newEventsFeed(feeds);
+    const target = newEventTarget(row, feeds);
     if (!target?.caldavUrl) return "skipped";
     const ends = new Date(row.endAt || row.startAt).getTime();
     if (Number.isFinite(ends) && ends < now.getTime() - NATIVE_PAST_MS) return "skipped";
@@ -266,7 +268,7 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
 
 /** Native events the app made while the push was down: send the recent ones. */
 export async function pushPendingNative(c: Client, creds: CaldavCreds, feeds: TwoWayFeed[], now = new Date()): Promise<number> {
-  if (!newEventsFeed(feeds)) return 0;
+  if (!writableFeeds(feeds).length) return 0;
   const since = new Date(now.getTime() - NATIVE_PAST_MS).toISOString();
   const rows = await listAllPages<SyncEvent>(c.models.homeCalendarEvent, { filter: { startAt: { ge: since } }, limit: 1000 });
   let n = 0;

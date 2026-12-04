@@ -1778,6 +1778,10 @@ const schema = a
         externalHref: a.string(),
         externalEtag: a.string(),
         syncHash: a.string(),
+        // An event made in the app: which two-way calendar it's sent to
+        // (a feed id), or APP_ONLY to keep it in the app. Null = the feed
+        // marked writeNewEvents (newEventTarget, lib/calendar-feeds.ts).
+        pushToFeedId: a.string(),
       })
       .secondaryIndexes((index) => [index("feedId")])
       .authorization((allow) => [

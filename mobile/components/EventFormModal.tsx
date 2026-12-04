@@ -37,7 +37,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
-import { eventEditable, isTwoWayFeed, newEventsFeed } from "../../lib/calendar-feeds";
+import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeed, writableFeeds } from "../../lib/calendar-feeds";
 import { listAllPages } from "../../lib/list-all";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
@@ -141,7 +141,11 @@ export function EventFormModal({
   }, [visible]);
   const isImported = !!event?.feedId && !eventEditable(event, feeds);
   const eventFeed = event?.feedId ? feeds.find((f) => f.id === event.feedId) : null;
-  const sharedFeed = eventFeed && isTwoWayFeed(eventFeed) ? eventFeed : !event ? newEventsFeed(feeds) : null;
+  const sharedFeed = eventFeed && isTwoWayFeed(eventFeed) ? eventFeed : null;
+  // An app event can be sent to any two-way calendar, or stay here ("" = not picked yet: the default one).
+  const [pushTo, setPushTo] = useState("");
+  const targets = event?.feedId ? [] : writableFeeds(feeds);
+  const pushTarget = pushTo || newEventsFeed(feeds)?.id || APP_ONLY;
 
   useEffect(() => {
     if (!visible) return;
@@ -158,6 +162,7 @@ export function EventFormModal({
         (event.assignedPersonIds ?? []).filter((id): id is string => !!id)
       );
       setRecurrence(event.recurrence ?? "");
+      setPushTo((event as any).pushToFeedId ?? "");
     } else {
       setTitle("");
       setDescription("");
@@ -167,6 +172,7 @@ export function EventFormModal({
       setEndAt(new Date(s.getTime() + 60 * 60 * 1000));
       setAssignedIds([]);
       setRecurrence("");
+      setPushTo("");
     }
     setShowStartPicker(false);
     setShowEndPicker(false);
@@ -218,6 +224,8 @@ export function EventFormModal({
         isAllDay: allDay,
         assignedPersonIds: assignedIds.length > 0 ? assignedIds : null,
         recurrence: recurrence || null,
+        // Only an app event picks its calendar; a feed's event stays in its own.
+        ...(event?.feedId || !targets.length ? {} : { pushToFeedId: pushTarget }),
       };
       const client = getClient();
       if (event) {
@@ -306,10 +314,21 @@ export function EventFormModal({
               </Text>
             </View>
           )}
-          {sharedFeed && (
-            <Text style={styles.sharedHint}>
-              {event ? `Changes are saved to ${sharedFeed.name} too.` : `Also added to ${sharedFeed.name}.`}
-            </Text>
+          {sharedFeed && <Text style={styles.sharedHint}>Changes are saved to {sharedFeed.name} too.</Text>}
+          {targets.length > 0 && (
+            <>
+              <Text style={styles.label}>Calendar</Text>
+              <View style={styles.chipRow}>
+                {[...targets.map((f) => ({ key: f.id, label: f.name })), { key: APP_ONLY, label: "Only in Home Hub" }].map((o) => {
+                  const on = pushTarget === o.key;
+                  return (
+                    <Pressable key={o.key} onPress={() => setPushTo(o.key)} style={[styles.chip, on && styles.chipOn]} disabled={busy}>
+                      <Text style={[styles.chipText, on && styles.chipTextOn]}>{o.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
           )}
 
           <Text style={styles.label}>Title</Text>

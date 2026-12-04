@@ -74,6 +74,26 @@ export function newEventsFeed<F extends TwoWayFeed>(feeds: F[]): F | null {
   return feeds.find((f) => f.active !== false && isTwoWayFeed(f) && f.writeNewEvents === true) ?? null;
 }
 
+/** `homeCalendarEvent.pushToFeedId` for "keep it in the app". */
+export const APP_ONLY = "APP_ONLY";
+
+/** The two-way calendars an event made in the app can be sent to. */
+export function writableFeeds<F extends TwoWayFeed>(feeds: F[]): F[] {
+  return feeds.filter((f) => f.active !== false && isTwoWayFeed(f));
+}
+
+/**
+ * Where an event made in the app goes: the calendar picked on it
+ * (`pushToFeedId`), none for APP_ONLY, else the feed marked writeNewEvents.
+ * A picked calendar that's gone or no longer two-way keeps it in the app.
+ */
+export function newEventTarget<F extends TwoWayFeed>(event: { pushToFeedId?: string | null }, feeds: F[]): F | null {
+  const picked = event.pushToFeedId?.trim();
+  if (!picked) return newEventsFeed(feeds);
+  if (picked === APP_ONLY) return null;
+  return writableFeeds(feeds).find((f) => f.id === picked) ?? null;
+}
+
 /** A feed with no `uses` saved predates the setting and is used everywhere. */
 export function feedUsedFor(feed: FeedSettings, use: FeedUse): boolean {
   const uses = (feed.uses ?? []).filter(Boolean);
