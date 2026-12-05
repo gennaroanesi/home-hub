@@ -48,6 +48,17 @@ describe("morning money brief", () => {
     expect(needsAttention(b)).toBe(true);
   });
 
+  it("follows the reminder's money options", () => {
+    const b = moneyBrief(summary, today, { due: false, lowWithinDays: 30, hotShare: 0.95 });
+    expect(b.due.map((d) => d.description)).toEqual(["Water bill"]);
+    expect(b.low?.date).toBe("2026-12-12");
+    expect(b.hot.map((h) => h.name)).toEqual(["Groceries"]);
+    const quiet = moneyBrief(summary, today, { late: false, due: false, lowBalance: false, hotLines: false });
+    expect(quiet).toEqual({ due: [], low: null, hot: [] });
+    expect(needsAttention(quiet)).toBe(false);
+    expect(moneyBrief(summary, today, { lowWithinDays: 3 }).low).toBeNull();
+  });
+
   it("writes the lines most urgent first", () => {
     const lines = moneyBriefLines(moneyBrief(summary, today), today);
     expect(lines[0]).toBe("⚠️ Joint Checking may drop to $650 Dec 12 after Car insurance (under its $1,000 buffer)");

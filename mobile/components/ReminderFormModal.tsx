@@ -40,6 +40,8 @@ import {
 } from "../../lib/reminders";
 import { buildScheduleRrule, scheduleModeOf, schedulePartsOf, type ScheduleMode } from "../../lib/reminder-schedule";
 import type { ReminderModalInitialValues, ReminderParentType } from "../../lib/reminder-defaults";
+import { fullOptionsPatch, type ReminderOptions } from "../../lib/reminder-options";
+import { MorningSummaryOptionsFields } from "./ReminderOptionsFields";
 
 /** A reminder as list_reminders returns it (what the phone lists and edits). */
 export type PhoneReminder = Extract<OpCallResult<"list_reminders">, { result: unknown }>["result"]["reminders"][number];
@@ -172,6 +174,7 @@ export function ReminderFormModal({
   const [message, setMessage] = useState("");
   const [contentKind, setContentKind] = useState<ContentKind | "">("");
   const [prompt, setPrompt] = useState("");
+  const [options, setOptions] = useState<ReminderOptions>({});
   const [personId, setPersonId] = useState("");
   const [toPerson, setToPerson] = useState(false);
   const [channels, setChannels] = useState<ReminderChannel[]>([]);
@@ -209,6 +212,7 @@ export function ReminderFormModal({
     setMessage(r?.message ?? iv?.message ?? "");
     setContentKind((r?.contentKind as ContentKind) ?? "");
     setPrompt(r?.prompt ?? "");
+    setOptions(r?.options ?? {});
     const pid = r ? r.personId ?? "" : iv?.targetKind === "PERSON" ? iv.personId ?? "" : "";
     setPersonId(pid);
     setToPerson(!!pid);
@@ -260,6 +264,11 @@ export function ReminderFormModal({
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
+      ...(contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind)
+        ? { options: fullOptionsPatch(options) }
+        : reminder?.optionsSummary
+          ? { options: null }
+          : {}),
       ...(timed
         ? rrule
           ? { rrule, startDate: startDate || null, endDate: endDate || null }
@@ -418,6 +427,7 @@ export function ReminderFormModal({
           ))}
         </View>
       </Field>
+      {contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind) && <MorningSummaryOptionsFields value={options} onChange={setOptions} />}
       <Field label="Ask Janet (optional)" hint="Janet answers this when it fires, looking up live data. She only reads; she can't change anything.">
         <Input value={prompt} onChangeText={setPrompt} placeholder="What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?" multiline />
       </Field>

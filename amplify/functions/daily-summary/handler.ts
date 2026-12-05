@@ -26,7 +26,8 @@ import { eventsFor, type FeedSettings } from "../../../lib/calendar-feeds.js";
 import { getFinanceSummary } from "../../../lib/ops/finance.js";
 import type { OpContext } from "../../../lib/ops/context.js";
 import { HOUSEHOLD, ledgerPeople } from "../../../lib/finance/ledger.js";
-import { moneyBrief, moneyBriefLines, moneySection, needsAttention, type MoneyBrief, type SummaryLike } from "../../../lib/finance/money-brief.js";
+import { moneyBrief, moneyBriefLines, moneySection, needsAttention, type MoneyBrief, type MoneyBriefOptions, type SummaryLike } from "../../../lib/finance/money-brief.js";
+import { moneyOptions, parseReminderOptions, sectionOn, type ReminderOptions } from "../../../lib/reminder-options.js";
 
 const PUSH_KIND = "daily_summary";
 const MONEY_PUSH_KIND = "finance_alert";
@@ -126,7 +127,7 @@ interface SummaryData {
   }[];
 }
 
-async function gatherData(): Promise<SummaryData> {
+async function gatherData(options: ReminderOptions = {}): Promise<SummaryData> {
   const now = new Date();
   const todayStr = isoDate(now);
   const day1Str = isoDate(addDays(now, 1));
@@ -256,18 +257,23 @@ async function gatherData(): Promise<SummaryData> {
       };
     });
 
+  // Sections the reminder's options leave out are empty, so the model omits
+  // them (home "available" with no devices = no Home section, no warning).
+  const on = (s: Parameters<typeof sectionOn>[1]) => sectionOn(options, s);
   return {
     today: todayStr,
-    todayTasks,
-    todayEvents,
-    todayDayStatuses,
-    upcomingTrips,
-    upcomingAllDayEvents,
-    upcomingMultiPersonEvents,
-    home: await gatherHomeState(),
-    weather: await gatherWeatherBriefing(allEvents ?? []),
-    todayReminders: await gatherTodayReminders(people ?? [], todayStr),
-    pregnancies: await gatherPregnancies(people ?? [], todayStr),
+    todayTasks: on("today") ? todayTasks : [],
+    todayEvents: on("today") ? todayEvents : [],
+    todayDayStatuses: on("today") ? todayDayStatuses : [],
+    upcomingTrips: on("comingUp") ? upcomingTrips : [],
+    upcomingAllDayEvents: on("comingUp") ? upcomingAllDayEvents : [],
+    upcomingMultiPersonEvents: on("comingUp") ? upcomingMultiPersonEvents : [],
+    home: on("home") ? await gatherHomeState() : { available: true, devices: [] },
+    weather: on("weather")
+      ? await gatherWeatherBriefing(allEvents ?? [])
+      : { available: false, icao: "", mode: "plain", metar: null, taf: null, flyingContext: { flying: false } },
+    todayReminders: on("reminders") ? await gatherTodayReminders(people ?? [], todayStr) : [],
+    pregnancies: on("baby") ? await gatherPregnancies(people ?? [], todayStr) : [],
   };
 }
 
@@ -738,21 +744,24 @@ function buildFallbackPushBody(data: SummaryData): string {
 
 // ── Main handler ─────────────────────────────────────────────────────────────
 
-export const handler: Handler = async (event?: { compose?: boolean; personalMoney?: boolean }) => {
+export const handler: Handler = async (event?: { compose?: boolean; personalMoney?: boolean; options?: unknown }) => {
   console.log("Daily summary — gathering data");
-  const data = await gatherData();
+  // The morning-summary reminder's options (lib/reminder-options.ts).
+  const options = parseReminderOptions(event?.options);
+  const money = moneyOptions(options);
+  const data = await gatherData(options);
   console.log("Daily summary data:", JSON.stringify(data));
 
   const composed = await composeSummary(data);
   // Money: the household's (joint accounts, household budget) goes in the
   // group message, written here rather than by the model so the figures are
   // exactly the app's; each person's own goes to them alone (sendPersonalMoney).
-  const household = await financeBrief(HOUSEHOLD, data.today);
+  const household = money.household ? await financeBrief(HOUSEHOLD, data.today, money) : null;
   const section = household ? moneySection(household, data.today) : null;
   if (section) composed.whatsappText = `${composed.whatsappText.trim()}\n\n${section}`;
   if (household && needsAttention(household) && composed.pushBody.length < 120) composed.pushBody = `${composed.pushBody} · ⚠️ Money`;
   console.log("Daily summary composed:", composed);
-  if (event?.personalMoney !== false) await sendPersonalMoney(data.today);
+  if (event?.personalMoney !== false && money.personal) await sendPersonalMoney(data.today, money);
   // The morning-summary reminder (reminder sweep) only wants the text: it
   // delivers on the reminder's own channels.
   if (event?.compose) return composed;
@@ -800,10 +809,10 @@ const opCtx: OpContext = {
   actor: { via: "api" },
 };
 
-async function financeBrief(ledger: string, today: string): Promise<MoneyBrief | null> {
+async function financeBrief(ledger: string, today: string, opts: MoneyBriefOptions): Promise<MoneyBrief | null> {
   try {
     const out = await getFinanceSummary.run(opCtx, getFinanceSummary.input.parse({ ledger, cashFlowOwnOnly: true }));
-    return moneyBrief(out as unknown as SummaryLike, today);
+    return moneyBrief(out as unknown as SummaryLike, today, opts);
   } catch (err) {
     console.warn(`Daily summary: money for ${ledger} failed:`, err);
     return null;
@@ -811,14 +820,14 @@ async function financeBrief(ledger: string, today: string): Promise<MoneyBrief |
 }
 
 /** Each adult's own accounts and budget, by push to them only, when something needs attention. */
-async function sendPersonalMoney(today: string): Promise<void> {
+async function sendPersonalMoney(today: string, opts: MoneyBriefOptions): Promise<void> {
   try {
     const people = await listAllPages<Schema["homePerson"]["type"]>(client.models.homePerson);
     const messages: ExpoPushMessage[] = [];
     for (const p of ledgerPeople(people as any[])) { // eslint-disable-line @typescript-eslint/no-explicit-any
       if (p.active === false || p.notifyPush === false) continue;
       if ((p.mutedPushKinds ?? []).includes(MONEY_PUSH_KIND)) continue;
-      const brief = await financeBrief(p.id, today);
+      const brief = await financeBrief(p.id, today, opts);
       if (!brief || !needsAttention(brief)) continue;
       const lines = moneyBriefLines(brief, today);
       let body = "";

@@ -645,6 +645,11 @@ names a stored URL sees.
   "not in yet" for money in), the first dip under a buffer in the next 14
   days, and monthly lines over, or at 90% with a third of the month left.
   Written in code, not by the model, so the figures are the app's.
+  All of it is set on the reminder (`homeReminder.options`,
+  lib/reminder-options.ts): household / personal on or off, which kinds of
+  item, the dip window (days) and the "running hot" share; plus which other
+  sections the message has. Edited in the reminder's web modal / phone form,
+  or by Janet (`save_reminder` `options`, a patch: null = default).
 - **Alerts** (the reason for the projection code; the low-balance and budget ones are the morning money above): a daily check that posts
   to the household WhatsApp via `homeOutboundMessage` when the projected
   balance dips under the buffer before a scheduled debit, a contribution is

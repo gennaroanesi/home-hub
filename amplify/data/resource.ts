@@ -2557,6 +2557,9 @@ const schema = a
         message: a.string(),
         contentKind: a.string(),
         prompt: a.string(),
+        // Settings for the built-in content (lib/reminder-options.ts): the
+        // morning summary's sections and money rules.
+        options: a.json(),
         channels: a.string().array(),
         rrule: a.string(),
         startDate: a.date(),

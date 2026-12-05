@@ -87,6 +87,29 @@ describe("save_reminder", () => {
   });
 });
 
+describe("morning summary options", () => {
+  const morning = { id: "m", name: "Morning summary", contentKind: "MORNING_SUMMARY", rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0", status: "PENDING", targetKind: "GROUP", scheduledAt: "2026-12-03T12:00:00Z" };
+
+  it("patches only the keys passed; null puts one back to its default", async () => {
+    const { ctx, rows } = setup([morning]);
+    let out: any = await runOp(ctx, "save_reminder", { reminderId: "m", options: { sections: { weather: false }, money: { personal: false, lowWithinDays: 7 } } });
+    expect(out.error).toBeUndefined();
+    expect(out.result.reminder.options).toEqual({ sections: { weather: false }, money: { personal: false, lowWithinDays: 7 } });
+    expect(out.result.reminder.optionsSummary).toBe("without Weather; money: personal off, dips within 7 days");
+    out = await runOp(ctx, "save_reminder", { reminderId: "m", options: { money: { personal: null } } });
+    expect(out.result.reminder.options).toEqual({ sections: { weather: false }, money: { lowWithinDays: 7 } });
+    out = await runOp(ctx, "save_reminder", { reminderId: "m", options: null });
+    expect(out.result.reminder.options).toEqual({});
+    expect(rows[0].options).toBeNull();
+  });
+
+  it("only the morning summary takes options", async () => {
+    const { ctx } = setup();
+    const out: any = await runOp(ctx, "save_reminder", { name: "x", message: "hi", rrule: "FREQ=DAILY", options: { sections: { weather: false } } });
+    expect(out.error).toMatch(/only for MORNING_SUMMARY/);
+  });
+});
+
 describe("pausing, resuming, deleting", () => {
   it("resuming skips what was missed while paused", async () => {
     const { ctx, rows } = setup([{ id: "v", name: "Vitamins", message: "Vitamins", rrule: "RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=0", status: "PAUSED", targetKind: "GROUP", scheduledAt: "2026-11-20T14:00:00Z" }]);

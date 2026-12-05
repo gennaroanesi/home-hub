@@ -22,6 +22,7 @@
 // that come due in the same sweep go out as one message (`bundleKey`).
 
 import { formatScheduleLabel, nextOccurrence } from "./reminder-schedule";
+import { describeOptions, parseReminderOptions } from "./reminder-options";
 
 export const REMINDER_CHANNELS = ["PUSH", "WHATSAPP", "EMAIL"] as const;
 export type ReminderChannel = (typeof REMINDER_CHANNELS)[number];
@@ -58,6 +59,8 @@ export type ReminderLike = {
   message?: string | null;
   contentKind?: string | null;
   prompt?: string | null;
+  /** Built-in content settings (lib/reminder-options.ts): stored JSON, or parsed by list_reminders. */
+  options?: unknown;
   channels?: (string | null)[] | null;
   targetKind?: string | null;
   personId?: string | null;
@@ -206,10 +209,12 @@ export function describeWhen(r: ReminderLike, tz: string): string {
 }
 
 /** What it sends, in a line or two: the message, the built-in, Janet's prompt. */
+const withOptions = (label: string, opts: string) => (opts ? `${label} (${opts})` : label);
+
 export function reminderSummary(r: ReminderLike): string {
   return [
     r.message?.trim() || null,
-    r.contentKind ? CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind : null,
+    r.contentKind ? withOptions(CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind, describeOptions(parseReminderOptions(r.options))) : null,
     r.prompt?.trim() ? `Janet: ${r.prompt.trim()}` : null,
   ]
     .filter(Boolean)

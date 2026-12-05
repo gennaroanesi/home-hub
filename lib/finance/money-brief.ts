@@ -46,15 +46,18 @@ export type MoneyBrief = {
   hot: { name: string; spent: number; budgeted: number; over: boolean }[];
 };
 
-export function moneyBrief(s: SummaryLike, today: string): MoneyBrief {
+/** What the brief includes (the morning-summary reminder's money options); missing = everything, defaults above. */
+export type MoneyBriefOptions = { due?: boolean; late?: boolean; lowBalance?: boolean; lowWithinDays?: number; hotLines?: boolean; hotShare?: number };
+
+export function moneyBrief(s: SummaryLike, today: string, opts: MoneyBriefOptions = {}): MoneyBrief {
   const tomorrow = addDays(today, 1);
   const rows = s.forecast?.rows ?? [];
   const due = rows
-    .filter((r) => r.overdue || r.date <= tomorrow)
+    .filter((r) => (r.overdue ? opts.late !== false : r.date <= tomorrow && opts.due !== false))
     .map((r) => ({ date: r.date, description: r.description, amount: Math.abs(r.scheduled), account: r.account, toAccount: r.toAccount ?? null, overdue: r.overdue, incoming: r.amount > 0 }));
 
-  const lowUntil = addDays(today, LOW_WITHIN_DAYS);
-  const dip = rows.find((r) => r.low && r.date <= lowUntil);
+  const lowUntil = addDays(today, opts.lowWithinDays ?? LOW_WITHIN_DAYS);
+  const dip = opts.lowBalance === false ? undefined : rows.find((r) => r.low && r.date <= lowUntil);
   const low = dip
     ? dip.lowAccount
       ? { date: dip.date, after: dip.description, account: dip.lowAccount.name, balance: dip.lowAccount.balance, min: dip.lowAccount.min }
@@ -62,9 +65,10 @@ export function moneyBrief(s: SummaryLike, today: string): MoneyBrief {
     : null;
 
   const elapsed = s.budget?.elapsed ?? 0;
-  const hot = (s.budget?.lines ?? [])
+  const hotShare = opts.hotShare ?? HOT_SHARE;
+  const hot = (opts.hotLines === false ? [] : s.budget?.lines ?? [])
     .filter((l) => l.period === "MONTHLY" && l.budgeted > 0)
-    .filter((l) => l.spent > l.budgeted || (l.spent >= HOT_SHARE * l.budgeted && elapsed < HOT_BEFORE_ELAPSED))
+    .filter((l) => l.spent > l.budgeted || (l.spent >= hotShare * l.budgeted && elapsed < HOT_BEFORE_ELAPSED))
     .map((l) => ({ name: l.name, spent: l.spent, budgeted: l.budgeted, over: l.spent > l.budgeted }))
     .sort((a, b) => b.spent / b.budgeted - a.spent / a.budgeted);
 

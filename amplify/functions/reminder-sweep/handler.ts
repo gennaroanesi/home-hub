@@ -44,6 +44,7 @@ import {
   relativeDue,
   timedDue,
 } from "../../../lib/reminders.js";
+import { parseReminderOptions } from "../../../lib/reminder-options.js";
 import { type DeliveryPerson, emailHtml, planDelivery } from "../../../lib/reminder-delivery.js";
 import { type LegRow, type ReservationRow, type TripRow, flightText, hotelText, reminderTargets } from "../../../lib/reminder-content.js";
 
@@ -137,7 +138,7 @@ async function builtIn(r: Reminder, target: ReminderTarget | null, data: TripDat
       return { title: "The week ahead", text: out.text, link: `${APP_URL}/week${out.weekStart ? `?week=${out.weekStart}` : ""}` };
     }
     case "MORNING_SUMMARY": {
-      const out = await invokeJson<{ whatsappText?: string; pushTitle?: string; pushBody?: string }>(process.env.DAILY_SUMMARY_FUNCTION, { compose: true });
+      const out = await invokeJson<{ whatsappText?: string; pushTitle?: string; pushBody?: string }>(process.env.DAILY_SUMMARY_FUNCTION, { compose: true, options: parseReminderOptions(r.options) });
       if (!out?.whatsappText) return undefined;
       return { title: out.pushTitle || "Good morning", text: out.whatsappText, pushText: out.pushBody, link: APP_URL };
     }
