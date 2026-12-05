@@ -62,3 +62,47 @@ export function resolveReminderTimezone(args: {
   }
   return args.householdTz ?? DEFAULT_HOUSEHOLD_TZ;
 }
+
+// ── Settings screens (web pages/admin/settings.tsx, phone more/settings.tsx) ──
+
+/** The household timezones offered first; anything else is typed in. */
+export const HOUSEHOLD_TIMEZONES = [
+  "America/Chicago",
+  "America/New_York",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Anchorage",
+  "America/Honolulu",
+  "America/Sao_Paulo",
+  "America/Mexico_City",
+  "Europe/London",
+  "Europe/Paris",
+  "Europe/Rome",
+  "Europe/Berlin",
+  "Europe/Madrid",
+  "Asia/Tokyo",
+  "Asia/Shanghai",
+  "Asia/Singapore",
+  "Australia/Sydney",
+  "UTC",
+];
+
+/** A real IANA zone ("America/Chigago" isn't). */
+export function isValidTimezone(tz: string): boolean {
+  if (!tz.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "Sat, Dec 5, 9:41 AM CST": the time there now, as feedback while picking. */
+export function timeInZoneLabel(tz: string, now = new Date()): string {
+  try {
+    return now.toLocaleString("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  } catch {
+    return "—";
+  }
+}

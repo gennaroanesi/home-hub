@@ -80,6 +80,7 @@ const FEATURE_ROWS: FeatureRow[] = [
 
 // The web sidebar's account links (config/nav.ts ACCOUNT_LINKS), shown to everyone like there.
 const SETTINGS_ROWS: FeatureRow[] = [
+  { label: "Settings", icon: "settings-outline", route: "/more/settings" },
   { label: "Calendar feeds", icon: "calendar-outline", route: "/more/calendar-feeds" },
 ];
 

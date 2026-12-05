@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentHealth, whatsappVerdict } from "./whatsapp-health";
+import { currentHealth, failedMessageLabel, householdGroupChoice, parseBotGroups, sinceLabel, whatsappVerdict } from "./whatsapp-health";
 
 const now = new Date("2026-12-02T18:00:00Z");
 const running = { configured: true, task: { lastStatus: "RUNNING", startedAt: null }, service: { desired: 1, running: 1, pending: 0, rolling: false } };
@@ -29,5 +29,25 @@ describe("whatsappVerdict", () => {
     expect(whatsappVerdict({ ...running, task: null }, empty, now).title).toMatch(/isn't running/);
     expect(whatsappVerdict({ ...running, task: { lastStatus: "PROVISIONING", startedAt: null } }, empty, now).level).toBe("warn");
     expect(whatsappVerdict({ ...running, health: null }, empty, now).title).toMatch(/isn't reporting/);
+  });
+});
+
+describe("the WhatsApp card's helpers", () => {
+  it("reads the bot's groups however deep the JSON string is", () => {
+    const groups = [{ id: "g1@g.us", subject: "Home" }];
+    expect(parseBotGroups(JSON.stringify(JSON.stringify(groups)))).toEqual(groups);
+    expect(parseBotGroups("not json")).toEqual([]);
+    expect(parseBotGroups(null)).toEqual([]);
+  });
+  it("offers the saved group when the bot listed none", () => {
+    expect(householdGroupChoice([], "g9", null)).toEqual({ options: [{ id: "g9", subject: "g9" }], selected: "g9" });
+    expect(householdGroupChoice([{ id: "g1", subject: "Home" }], null, "g1").selected).toBe("g1");
+    expect(householdGroupChoice([], null, null).options).toEqual([]);
+  });
+  it("says how long ago", () => {
+    expect(sinceLabel(null, now)).toBe("—");
+    expect(sinceLabel("2026-12-02T17:55:00Z", now)).toBe("5 min ago");
+    expect(sinceLabel("2026-12-02T15:00:00Z", now)).toBe("3 h ago");
+    expect(failedMessageLabel({ id: "m", text: "", createdAt: "2026-12-02T17:59:50Z", target: "PERSON", kind: "REMINDER" }, now)).toBe("just now · REMINDER to a person");
   });
 });

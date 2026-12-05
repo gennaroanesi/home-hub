@@ -82,6 +82,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "admin":
       if (b === "people") return withQuery("/more/household", { person: q("person") });
       if (b === "calendar-feeds") return "/more/calendar-feeds";
+      if (b === "settings") return "/more/settings";
       return null;
     case "checklists":
       return q("open") ? `/more/checklists/${enc(q("open")!)}` : withQuery("/more/checklists", { tab: q("tab") });
