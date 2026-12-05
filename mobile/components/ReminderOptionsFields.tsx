@@ -14,8 +14,13 @@ import {
   SUMMARY_SECTION_LABELS,
   moneyOptions,
   sectionOn,
+  WEEK_DECISION_KEYS,
+  WEEK_GLANCE_KEYS,
+  WEEK_OPTION_LABELS,
+  weekOptions,
   type MoneyOptions,
   type ReminderOptions,
+  type WeekOptions,
 } from "../../lib/reminder-options";
 
 const short = (label: string) => label.split(" (")[0];
@@ -68,6 +73,36 @@ export function MorningSummaryOptionsFields({ value, onChange }: { value: Remind
           />
         </Field>
       )}
+    </>
+  );
+}
+
+/** The week plan message (WEEK_PLAN): what it lists, and whether it still goes once the week is reviewed. Same as the web's WeekPlanOptionsEditor. */
+export function WeekPlanOptionsFields({ value, onChange }: { value: ReminderOptions; onChange: (next: ReminderOptions) => void }) {
+  const week = weekOptions(value);
+  const toggle = (k: keyof WeekOptions) => onChange({ ...value, week: { ...(value.week ?? {}), [k]: !week[k] } });
+  return (
+    <>
+      <Field label="The week at a glance" hint="Tap to leave something out of the week message.">
+        <View style={fs.chipRow}>
+          {WEEK_GLANCE_KEYS.map((k) => (
+            <Chip key={k} label={short(WEEK_OPTION_LABELS[k])} on={week[k]} onPress={() => toggle(k)} />
+          ))}
+        </View>
+      </Field>
+      <Field label="Needs a decision">
+        <View style={fs.chipRow}>
+          {WEEK_DECISION_KEYS.map((k) => (
+            <Chip key={k} label={WEEK_OPTION_LABELS[k]} on={week[k]} onPress={() => toggle(k)} />
+          ))}
+        </View>
+      </Field>
+      <Field label="Once the week is reviewed">
+        <View style={fs.chipRow}>
+          <Chip label="Skip it" on={!week.sendIfReviewed} onPress={() => week.sendIfReviewed && toggle("sendIfReviewed")} />
+          <Chip label="Send anyway" on={week.sendIfReviewed} onPress={() => !week.sendIfReviewed && toggle("sendIfReviewed")} />
+        </View>
+      </Field>
     </>
   );
 }

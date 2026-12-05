@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeOptions, fullOptionsPatch, mergeReminderOptions, moneyOptions, parseReminderOptions, sectionOn } from "./reminder-options";
+import { describeOptions, fullOptionsPatch, mergeReminderOptions, moneyOptions, parseReminderOptions, sectionOn, weekOptions } from "./reminder-options";
 
 describe("reminder options", () => {
   it("reads stored JSON (string or object) and falls back to defaults", () => {
@@ -32,5 +32,16 @@ describe("fullOptionsPatch", () => {
     const edited = { sections: { home: false }, money: { lowWithinDays: 7, hotShare: 0.8 } };
     expect(mergeReminderOptions(stored, fullOptionsPatch(edited))).toEqual(edited);
     expect(mergeReminderOptions(stored, fullOptionsPatch({}))).toEqual({});
+  });
+});
+
+describe("week plan options", () => {
+  it("parses, merges, describes and saves whole", () => {
+    const o = parseReminderOptions({ week: { pets: false, sendIfReviewed: true, bogus: false } });
+    expect(o).toEqual({ week: { pets: false, sendIfReviewed: true } });
+    expect(weekOptions(o)).toMatchObject({ pets: false, sendIfReviewed: true, paydays: true });
+    expect(describeOptions(o)).toBe("without pets; sent even once reviewed");
+    expect(mergeReminderOptions(o, { week: { sendIfReviewed: null } })).toEqual({ week: { pets: false } });
+    expect(mergeReminderOptions({ sections: { weather: false }, ...o }, fullOptionsPatch({ week: { trips: false } }, "WEEK_PLAN"))).toEqual({ week: { trips: false } });
   });
 });

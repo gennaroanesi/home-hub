@@ -358,7 +358,10 @@ const money = (n: number) => `$${Math.round(Math.abs(n)).toLocaleString("en-US")
 export function weekNudgeText(
   plan: Omit<WeekPlan, "attention"> & { attention: Array<{ kind: string; detail: string; personId?: string; dates?: string[] }>; sections?: WeekSections },
   url: string,
+  /** What to list (the week plan reminder's options); missing = everything. */
+  show: Partial<Record<"paydays" | "payments" | "trips" | "birthdays" | "visits" | "tasks" | "pets" | "unassigned" | "officeHome" | "care" | "overdue" | "health" | "tripPrep", boolean>> = {},
 ): string {
+  const on = (k: keyof typeof show) => show[k] !== false;
   const range = `${new Date(`${plan.weekStart}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })} – ${new Date(`${plan.weekEnd}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" })}`;
   const lines = [`🗓️ *Week review* · ${range}`];
   const nameOf = (id: string) => plan.people.find((p) => p.id === id)?.name ?? "?";
@@ -368,17 +371,17 @@ export function weekNudgeText(
   const glance: string[] = [];
   const s = plan.sections;
   if (s) {
-    for (const p of s.finance.paydays) glance.push(`💵 ${nameOf(p.personId)} paid ${fmtDay(p.date)} (~${money(p.usualNet)})`);
-    if (s.finance.scheduled.length) {
+    if (on("paydays")) for (const p of s.finance.paydays) glance.push(`💵 ${nameOf(p.personId)} paid ${fmtDay(p.date)} (~${money(p.usualNet)})`);
+    if (on("payments") && s.finance.scheduled.length) {
       glance.push(`🧾 ${s.finance.scheduled.length} scheduled payment${s.finance.scheduled.length === 1 ? "" : "s"}: ${money(s.finance.scheduledOut)} out${s.finance.scheduledIn ? `, ${money(s.finance.scheduledIn)} in` : ""}`);
     }
-    for (const t of s.travel.trips.filter((t) => t.starts)) glance.push(`✈️ ${t.name} starts ${fmtDay(t.startDate)}`);
-    for (const o of s.occasions) glance.push(`🎂 ${o.name}'s birthday ${fmtDay(o.date)}${o.age ? ` (${o.age})` : ""}`);
-    for (const v of s.care.visits) glance.push(`🩺 ${nameOf(v.personId)}: ${v.title} ${fmtDay(v.date)}`);
+    if (on("trips")) for (const t of s.travel.trips.filter((t) => t.starts)) glance.push(`✈️ ${t.name} starts ${fmtDay(t.startDate)}`);
+    if (on("birthdays")) for (const o of s.occasions) glance.push(`🎂 ${o.name}'s birthday ${fmtDay(o.date)}${o.age ? ` (${o.age})` : ""}`);
+    if (on("visits")) for (const v of s.care.visits) glance.push(`🩺 ${nameOf(v.personId)}: ${v.title} ${fmtDay(v.date)}`);
     const due = s.todo.tasks.filter((t) => !t.overdue).length;
-    if (due) glance.push(`✅ ${due} task${due === 1 ? "" : "s"} due this week`);
+    if (due && on("tasks")) glance.push(`✅ ${due} task${due === 1 ? "" : "s"} due this week`);
   }
-  for (const pet of plan.pets) {
+  for (const pet of on("pets") ? plan.pets : []) {
     const marked = pet.days.filter((d) => d.status && d.status !== "WITH_US");
     if (marked.length) glance.push(`🐾 ${pet.name}: ${marked.map((d) => `${PET_DAY_LABELS[d.status!].toLowerCase()} ${fmtDay(d.date)}`).join(", ")}`);
   }
@@ -386,17 +389,18 @@ export function weekNudgeText(
 
   const todo: string[] = [];
   const unassigned = plan.attention.filter((a) => a.kind === "unassigned");
-  if (unassigned.length) todo.push(`👤 ${unassigned.length} family-calendar event${unassigned.length === 1 ? "" : "s"} with nobody assigned`);
+  if (unassigned.length && on("unassigned")) todo.push(`👤 ${unassigned.length} family-calendar event${unassigned.length === 1 ? "" : "s"} with nobody assigned`);
   const noStatus = plan.attention.filter((a) => a.kind === "no-status");
-  if (noStatus.length) {
+  if (noStatus.length && on("officeHome")) {
     todo.push(`🏢 Office/home not set: ${noStatus.map((a) => `${nameOf(a.personId ?? "")} (${a.dates?.length ?? 0} day${a.dates?.length === 1 ? "" : "s"})`).join(", ")}`);
   }
   const noCare = plan.attention.filter((a) => a.kind === "no-care");
-  if (noCare.length) {
+  if (noCare.length && on("care")) {
     todo.push(`🍼 Care not set: ${noCare.map((a) => `${nameOf(a.personId ?? "")} (${a.dates?.length ?? 0} day${a.dates?.length === 1 ? "" : "s"})`).join(", ")}`);
   }
-  for (const a of plan.attention.filter((a) => a.kind === "care-gap")) todo.push(`🍼 ${a.detail}`);
-  for (const a of plan.attention.filter((a) => a.kind === "overdue" || a.kind === "care" || a.kind === "trip-prep")) {
+  for (const a of plan.attention.filter((a) => a.kind === "care-gap" && on("care"))) todo.push(`🍼 ${a.detail}`);
+  const decisionOn = (kind: string) => (kind === "overdue" ? on("overdue") : kind === "care" ? on("health") : on("tripPrep"));
+  for (const a of plan.attention.filter((a) => (a.kind === "overdue" || a.kind === "care" || a.kind === "trip-prep") && decisionOn(a.kind))) {
     todo.push(`${a.kind === "overdue" ? "⏰" : a.kind === "care" ? "🩺" : "🧳"} ${a.detail}`);
   }
   if (todo.length) lines.push("", "*Needs a decision*", ...todo);

@@ -1,6 +1,7 @@
 // What the morning summary includes and how its money part decides what's
 // worth saying (homeReminder.options, lib/reminder-options.ts). Shown in the
-// reminder modal when the built-in content is MORNING_SUMMARY.
+// reminder modal when the built-in content is MORNING_SUMMARY; the week plan's
+// (WEEK_PLAN) below.
 
 import React from "react";
 import { Checkbox } from "@heroui/checkbox";
@@ -13,8 +14,13 @@ import {
   SUMMARY_SECTION_LABELS,
   moneyOptions,
   sectionOn,
+  WEEK_DECISION_KEYS,
+  WEEK_GLANCE_KEYS,
+  WEEK_OPTION_LABELS,
+  weekOptions,
   type MoneyOptions,
   type ReminderOptions,
+  type WeekOptions,
 } from "@/lib/reminder-options";
 
 export function MorningSummaryOptionsEditor({ value, onChange }: { value: ReminderOptions; onChange: (next: ReminderOptions) => void }) {
@@ -85,6 +91,33 @@ export function MorningSummaryOptionsEditor({ value, onChange }: { value: Remind
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The week plan message (WEEK_PLAN): what it lists, and whether it still goes once the week is reviewed. */
+export function WeekPlanOptionsEditor({ value, onChange }: { value: ReminderOptions; onChange: (next: ReminderOptions) => void }) {
+  const week = weekOptions(value);
+  const set = (k: keyof WeekOptions, on: boolean) => onChange({ ...value, week: { ...(value.week ?? {}), [k]: on } });
+  const group = (title: string, keys: readonly (keyof WeekOptions)[]) => (
+    <div>
+      <p className="text-sm font-medium">{title}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 mt-1">
+        {keys.map((k) => (
+          <Checkbox key={k} size="sm" isSelected={week[k]} onValueChange={(on) => set(k, on)}>
+            {WEEK_OPTION_LABELS[k]}
+          </Checkbox>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <div className="space-y-3 rounded-medium border border-default-200 p-3">
+      {group("The week at a glance", WEEK_GLANCE_KEYS)}
+      {group("Needs a decision", WEEK_DECISION_KEYS)}
+      <Checkbox size="sm" isSelected={week.sendIfReviewed} onValueChange={(on) => set("sendIfReviewed", on)}>
+        {WEEK_OPTION_LABELS.sendIfReviewed}
+      </Checkbox>
     </div>
   );
 }

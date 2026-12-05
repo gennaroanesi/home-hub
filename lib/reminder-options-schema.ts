@@ -4,6 +4,27 @@
 
 import { z } from "zod/v4";
 
+const weekShape = <T extends z.ZodType>(b: () => T) =>
+  z
+    .object({
+      sendIfReviewed: b().describe("Send even once someone marked the week reviewed (default false: skipped)"),
+      paydays: b(),
+      payments: b().describe("Scheduled payments: count and total"),
+      trips: b(),
+      birthdays: b(),
+      visits: b().describe("Health visits"),
+      tasks: b().describe("Tasks due this week"),
+      pets: b(),
+      unassigned: b().describe("Family-calendar events with nobody assigned"),
+      officeHome: b().describe("Office / home not set"),
+      care: b().describe("Childcare not set, or nobody watching"),
+      overdue: b().describe("Overdue tasks"),
+      health: b().describe("Care items due (pregnancy / baby timeline)"),
+      tripPrep: b(),
+    })
+    .optional()
+    .describe("WEEK_PLAN: what the week message lists (false = left out)");
+
 export const morningSummaryOptionsSchema = z.object({
   sections: z
     .object({
@@ -29,11 +50,11 @@ export const morningSummaryOptionsSchema = z.object({
     })
     .partial()
     .optional(),
+  week: weekShape(() => z.boolean().nullable().optional()),
 });
 
 
-export const reminderOptionsSchema = morningSummaryOptionsSchema;
-
+export const reminderOptionsSchema = morningSummaryOptionsSchema.extend({ week: weekShape(() => z.boolean().optional()) });
 
 const nb = () => z.boolean().nullable().optional();
 /** save_reminder's `options`: like the stored shape, but only what to change; null = back to the default. */
@@ -54,5 +75,6 @@ export const reminderOptionsPatchSchema = z.object({
       hotShare: z.number().min(0.5).max(1).nullable().optional().describe("Share of a line's amount that counts as running hot (default 0.9)"),
     })
     .optional(),
+  week: weekShape(() => z.boolean().nullable().optional()),
 });
 

@@ -40,8 +40,8 @@ import {
 } from "../../lib/reminders";
 import { buildScheduleRrule, scheduleModeOf, schedulePartsOf, type ScheduleMode } from "../../lib/reminder-schedule";
 import type { ReminderModalInitialValues, ReminderParentType } from "../../lib/reminder-defaults";
-import { fullOptionsPatch, type ReminderOptions } from "../../lib/reminder-options";
-import { MorningSummaryOptionsFields } from "./ReminderOptionsFields";
+import { CONTENT_KINDS_WITH_OPTIONS, fullOptionsPatch, type ReminderOptions } from "../../lib/reminder-options";
+import { MorningSummaryOptionsFields, WeekPlanOptionsFields } from "./ReminderOptionsFields";
 
 /** A reminder as list_reminders returns it (what the phone lists and edits). */
 export type PhoneReminder = Extract<OpCallResult<"list_reminders">, { result: unknown }>["result"]["reminders"][number];
@@ -227,6 +227,9 @@ export function ReminderFormModal({
     const needs = CONTENT_NEEDS[k];
     return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
   });
+  // The built-in picked, when it has settings of its own.
+  const optionKind =
+    contentKind && builtIns.includes(contentKind) && (CONTENT_KINDS_WITH_OPTIONS as readonly string[]).includes(contentKind) ? (contentKind as (typeof CONTENT_KINDS_WITH_OPTIONS)[number]) : null;
 
   function pickMode(next: ScheduleMode) {
     if (next === "multiple" && mode !== "multiple" && times.length < 2) setTimes(["09:00", "21:00"]);
@@ -264,8 +267,8 @@ export function ReminderFormModal({
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      ...(contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind)
-        ? { options: fullOptionsPatch(options) }
+      ...(optionKind
+        ? { options: fullOptionsPatch(options, optionKind) }
         : reminder?.optionsSummary
           ? { options: null }
           : {}),
@@ -427,7 +430,8 @@ export function ReminderFormModal({
           ))}
         </View>
       </Field>
-      {contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind) && <MorningSummaryOptionsFields value={options} onChange={setOptions} />}
+      {optionKind === "MORNING_SUMMARY" && <MorningSummaryOptionsFields value={options} onChange={setOptions} />}
+      {optionKind === "WEEK_PLAN" && <WeekPlanOptionsFields value={options} onChange={setOptions} />}
       <Field label="Ask Janet (optional)" hint="Janet answers this when it fires, looking up live data. She only reads; she can't change anything.">
         <Input value={prompt} onChangeText={setPrompt} placeholder="What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?" multiline />
       </Field>

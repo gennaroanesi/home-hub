@@ -29,9 +29,13 @@ double-booked, who each family-calendar event is for, and where Dolce is
   `--remove`) seeds this week and next with the cases above.
 - **Janet / API / `hh`:** the same ops ("who's in the office Thursday?",
   "Dolce has daycare Wednesday", "the dentist on Friday is Cris's").
-- **Sunday 17:00 Chicago:** WhatsApp to the household group with the
-  week's headline and what needs attention, linking to `/week`. Skipped
-  when the week is already marked reviewed.
+- **The week plan reminder** (a `homeReminder` with built-in WEEK_PLAN;
+  the reminder sweep runs week-review `{dryRun}`): WhatsApp to the household
+  group with the week's headline and what needs attention, linking to
+  `/week`. Skipped when the week is already marked reviewed. What it lists,
+  and whether it still goes once reviewed, is the reminder's `options.week`
+  (lib/reminder-options.ts), set in its web / phone editor or by Janet
+  (`save_reminder` `options: {week: {...}}`).
 
 The default week is this week Monday–Thursday and next week from Friday on,
 so a Sunday review lands on the coming week.

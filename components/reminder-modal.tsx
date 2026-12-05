@@ -34,8 +34,8 @@ import { callOp } from "@/lib/ops-client";
 import type { ReminderModalInitialValues, ReminderParentType } from "@/lib/reminder-defaults";
 import type { Schema } from "@/amplify/data/resource";
 import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
-import { MorningSummaryOptionsEditor } from "@/components/reminder-options-editor";
-import { fullOptionsPatch, parseReminderOptions, type ReminderOptions } from "@/lib/reminder-options";
+import { MorningSummaryOptionsEditor, WeekPlanOptionsEditor } from "@/components/reminder-options-editor";
+import { CONTENT_KINDS_WITH_OPTIONS, fullOptionsPatch, parseReminderOptions, type ReminderOptions } from "@/lib/reminder-options";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -142,6 +142,9 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
   });
 
+  // The built-in picked, when it has settings of its own.
+  const optionKind = contentKind && builtIns.includes(contentKind) ? (CONTENT_KINDS_WITH_OPTIONS as readonly string[]).includes(contentKind) ? (contentKind as (typeof CONTENT_KINDS_WITH_OPTIONS)[number]) : null : null;
+
   async function save(onClose: () => void) {
     if (targetKind === "PERSON" && !personId) {
       addToast({ title: "Pick a person", color: "warning" });
@@ -166,7 +169,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      ...(contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind) ? { options: fullOptionsPatch(options) } : editing?.options ? { options: null } : {}),
+      ...(optionKind ? { options: fullOptionsPatch(options, optionKind) } : editing?.options ? { options: null } : {}),
       ...(timed
         ? schedule.rrule
           ? { rrule: schedule.rrule, startDate: startDate || null, endDate: endDate || null }
@@ -249,7 +252,8 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
                     <SelectItem key={k}>{CONTENT_LABELS[k]}</SelectItem>
                   ))}
                 </Select>
-                {contentKind === "MORNING_SUMMARY" && builtIns.includes(contentKind) && <MorningSummaryOptionsEditor value={options} onChange={setOptions} />}
+                {optionKind === "MORNING_SUMMARY" && <MorningSummaryOptionsEditor value={options} onChange={setOptions} />}
+                {optionKind === "WEEK_PLAN" && <WeekPlanOptionsEditor value={options} onChange={setOptions} />}
                 <Textarea
                   size="sm"
                   label="Ask Janet (optional)"

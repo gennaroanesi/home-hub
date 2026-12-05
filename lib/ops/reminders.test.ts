@@ -103,10 +103,14 @@ describe("morning summary options", () => {
     expect(rows[0].options).toBeNull();
   });
 
-  it("only the morning summary takes options", async () => {
+  it("only the morning summary and week plan take options, each its own", async () => {
     const { ctx } = setup();
     const out: any = await runOp(ctx, "save_reminder", { name: "x", message: "hi", rrule: "FREQ=DAILY", options: { sections: { weather: false } } });
-    expect(out.error).toMatch(/only for MORNING_SUMMARY/);
+    expect(out.error).toMatch(/only for MORNING_SUMMARY, WEEK_PLAN/);
+    const wrong: any = await runOp(ctx, "save_reminder", { name: "Week", contentKind: "WEEK_PLAN", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17", options: { money: { personal: false } } });
+    expect(wrong.error).toMatch(/takes options week, not money/);
+    const ok: any = await runOp(ctx, "save_reminder", { name: "Week", contentKind: "WEEK_PLAN", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17", options: { week: { pets: false } } });
+    expect(ok.result.reminder.options).toEqual({ week: { pets: false } });
   });
 });
 

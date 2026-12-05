@@ -118,6 +118,18 @@ describe("the Sunday nudge", () => {
         "10 minutes to plan it: https://home.example/week",
       ].join("\n"),
     );
+    // The week plan reminder's options leave things out.
+    expect(weekNudgeText(plan, "https://home.example/week", { pets: false, officeHome: false })).toBe(
+      [
+        "🗓️ *Week review* · Mon, Nov 16 – Sun, Nov 22",
+        "3 events on the calendar.",
+        "",
+        "*Needs a decision*",
+        "👤 1 family-calendar event with nobody assigned",
+        "",
+        "10 minutes to plan it: https://home.example/week",
+      ].join("\n"),
+    );
   });
 });
 

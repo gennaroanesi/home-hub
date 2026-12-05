@@ -21,7 +21,7 @@ import {
   reminderProblem,
 } from "../reminders";
 import { legInstant } from "../trip-prep";
-import { CONTENT_KINDS_WITH_OPTIONS, describeOptions, mergeReminderOptions, parseReminderOptions } from "../reminder-options";
+import { CONTENT_KINDS_WITH_OPTIONS, OPTION_GROUPS, describeOptions, mergeReminderOptions, parseReminderOptions } from "../reminder-options";
 import { reminderOptionsPatchSchema, reminderOptionsSchema } from "../reminder-options-schema";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -40,7 +40,7 @@ const ReminderOut = z.object({
   message: z.string().nullable(),
   contentKind: z.string().nullable(),
   prompt: z.string().nullable(),
-  options: reminderOptionsSchema.describe("Settings of the built-in content (MORNING_SUMMARY: sections, money); {} = defaults"),
+  options: reminderOptionsSchema.describe("Settings of the built-in content (MORNING_SUMMARY: sections, money; WEEK_PLAN: week); {} = defaults"),
   optionsSummary: z.string().describe("What the options change from the defaults, in words; '' = defaults"),
   channels: z.array(z.string()).describe("[] = the person's defaults (WhatsApp + phone notification)"),
   rrule: z.string().nullable(),
@@ -174,7 +174,7 @@ export const saveReminder = defineOp({
   access: "write",
   description: `Create or change a reminder. Each reminder is ONE schedule and ONE message; for several things (a medication list) make one reminder per thing: ones due at the same time for the same person go out together as one message.
 When: \`at\` once (ISO datetime; without an offset it's read in the person's / household's local time), or \`rrule\` repeating ('RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=0', in local time) with optional startDate / endDate (a 10-day course), or \`relativeTo\` TRIP / FLIGHT / HOTEL + \`offsetMinutes\` = that long before EACH upcoming trip start (first leg's departure), flight or hotel check-in (one rule covers them all; it goes to the trip's participants).
-What: \`message\` (fixed text), and/or \`contentKind\` (a built-in: TRIP_CHECKLIST = what's still unchecked on the trip's checklists, FLIGHT = the flight's details + check-in nudge, HOTEL = the hotel's check-in time and confirmation, all three only with the matching relativeTo; WEEK_PLAN = the coming week's plan, skipped once reviewed; MORNING_SUMMARY = the morning summary; its \`options\` pick its sections and money rules), and/or \`prompt\`: instructions Janet follows at send time, looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
+What: \`message\` (fixed text), and/or \`contentKind\` (a built-in: TRIP_CHECKLIST = what's still unchecked on the trip's checklists, FLIGHT = the flight's details + check-in nudge, HOTEL = the hotel's check-in time and confirmation, all three only with the matching relativeTo; WEEK_PLAN = the coming week's plan, skipped once reviewed (its \`options\` pick what it lists); MORNING_SUMMARY = the morning summary; its \`options\` pick its sections and money rules), and/or \`prompt\`: instructions Janet follows at send time, looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
 To: personName, or the household (default). Channels: PUSH (phone notification), WHATSAPP, EMAIL; omit for the person's defaults (WhatsApp + phone, never email).
 Changing one: pass reminderId and only the fields to change (null clears).`,
   input: z.object({
@@ -186,7 +186,7 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     options: reminderOptionsPatchSchema
       .nullable()
       .optional()
-      .describe("MORNING_SUMMARY only: what the morning summary includes. Only the keys passed change; a key set to null goes back to its default; options: null resets all. E.g. {sections:{weather:false}}, {money:{personal:false}}, {money:{lowWithinDays:7, hotShare:0.8}}"),
+      .describe("For MORNING_SUMMARY (sections, money) and WEEK_PLAN (week) reminders: what the message includes. Only the keys passed change; a key set to null goes back to its default; options: null resets all. E.g. {sections:{weather:false}}, {money:{personal:false}}, {money:{lowWithinDays:7, hotShare:0.8}}, {week:{pets:false, sendIfReviewed:true}}"),
     at: z.string().nullable().optional().describe("One-time: ISO datetime"),
     rrule: z.string().nullable().optional(),
     startDate: z.string().nullable().optional().describe("YYYY-MM-DD"),
@@ -227,8 +227,16 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     if (input.status) patch.status = input.status;
     if (input.options !== undefined) {
       const kind = input.contentKind !== undefined ? input.contentKind : existing?.contentKind;
-      if (input.options && !(CONTENT_KINDS_WITH_OPTIONS as readonly string[]).includes(kind ?? "")) throw new OpError(`Options are only for ${CONTENT_KINDS_WITH_OPTIONS.join(", ")} reminders`);
       const next = mergeReminderOptions(parseReminderOptions(existing?.options), input.options);
+      const allowed: string[] = (OPTION_GROUPS as Record<string, string[]>)[kind ?? ""] ?? [];
+      const wrong = Object.keys(next).filter((g) => !allowed.includes(g));
+      if (wrong.length) {
+        throw new OpError(
+          allowed.length
+            ? `A ${kind} reminder takes options ${allowed.join(", ")}, not ${wrong.join(", ")}`
+            : `Options are only for ${CONTENT_KINDS_WITH_OPTIONS.join(", ")} reminders`,
+        );
+      }
       patch.options = Object.keys(next).length ? JSON.stringify(next) : null;
     }
     if (input.personId !== undefined) {

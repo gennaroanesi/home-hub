@@ -10,6 +10,7 @@ import { env } from "$amplify/env/week-review";
 import type { Schema } from "../../data/resource";
 import { loadWeekPlan } from "../../../lib/ops/week.js";
 import { weekNudgeText } from "../../../lib/week-plan.js";
+import { parseReminderOptions, weekOptions } from "../../../lib/reminder-options.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -17,13 +18,15 @@ const client = generateClient<Schema>();
 
 const APP_URL = process.env.APP_URL ?? "https://home.cristinegennaro.com";
 
-export const handler = async (event: { dryRun?: boolean; weekStart?: string } = {}) => {
+export const handler = async (event: { dryRun?: boolean; weekStart?: string; options?: unknown } = {}) => {
+  // The week plan reminder's options (lib/reminder-options.ts).
+  const opts = weekOptions(parseReminderOptions(event.options));
   const plan = await loadWeekPlan(client, event.weekStart);
-  if (plan.review?.reviewedAt) {
+  if (plan.review?.reviewedAt && !opts.sendIfReviewed) {
     console.log(`[week-review] ${plan.weekStart} already reviewed by ${plan.review.reviewedBy ?? "someone"}; no nudge`);
     return { skipped: "reviewed", weekStart: plan.weekStart };
   }
-  const text = weekNudgeText(plan, `${APP_URL}/week?week=${plan.weekStart}`);
+  const text = weekNudgeText(plan, `${APP_URL}/week?week=${plan.weekStart}`, opts);
   console.log(`[week-review] ${plan.weekStart}\n${text}`);
   if (event.dryRun) return { dryRun: true, weekStart: plan.weekStart, text };
   const { data, errors } = await client.models.homeOutboundMessage.create({

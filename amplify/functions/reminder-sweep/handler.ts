@@ -132,7 +132,7 @@ async function builtIn(r: Reminder, target: ReminderTarget | null, data: TripDat
       return res ? { ...hotelText(res, trip?.name ?? ""), link: tripLink } : undefined;
     }
     case "WEEK_PLAN": {
-      const out = await invokeJson<{ skipped?: string; text?: string; weekStart?: string }>(process.env.WEEK_REVIEW_FUNCTION, { dryRun: true });
+      const out = await invokeJson<{ skipped?: string; text?: string; weekStart?: string }>(process.env.WEEK_REVIEW_FUNCTION, { dryRun: true, options: parseReminderOptions(r.options) });
       if (out?.skipped) return null;
       if (!out?.text) return undefined;
       return { title: "The week ahead", text: out.text, link: `${APP_URL}/week${out.weekStart ? `?week=${out.weekStart}` : ""}` };
