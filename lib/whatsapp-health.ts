@@ -61,16 +61,35 @@ export const OUTBOUND_BY_STATUS_QUERY = `query Q($status: HomeOutboundMessageSta
 
 /** Every queued message in a status, oldest first (raw GraphQL: the model client can't run index queries). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function outboundByStatus(client: { graphql: (args: any) => any }, status: "PENDING" | "FAILED"): Promise<QueueRow[]> {
+export async function outboundByStatus(client: { graphql: (args: any) => any }, status: "PENDING" | "FAILED", maxPages = 5): Promise<QueueRow[]> {
   const out: QueueRow[] = [];
   let nextToken: string | null = null;
+  let pages = 0;
   do {
+    if (++pages > maxPages) break; // a long FAILED history shouldn't keep the card loading
     const res: any = await client.graphql({ query: OUTBOUND_BY_STATUS_QUERY, variables: { status, nextToken } }); // eslint-disable-line @typescript-eslint/no-explicit-any
     const conn = res?.data?.listHomeOutboundMessageByStatus;
     out.push(...(conn?.items ?? []));
     nextToken = conn?.nextToken ?? null;
   } while (nextToken);
   return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * Settles with `fallback` (and names `what` in `late`) when `p` takes longer
+ * than `ms`, so one stalled lookup can't keep the health card on "Checking…".
+ */
+export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T, what: string, late: string[]): Promise<T> {
+  return new Promise<T>((resolve) => {
+    const t = setTimeout(() => {
+      late.push(what);
+      resolve(fallback);
+    }, ms);
+    p.then(
+      (v) => (clearTimeout(t), resolve(v)),
+      () => (clearTimeout(t), resolve(fallback)),
+    );
+  });
 }
 
 export type BotGroup = { id: string; subject: string };

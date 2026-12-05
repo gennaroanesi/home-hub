@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentHealth, failedMessageLabel, householdGroupChoice, parseBotGroups, sinceLabel, whatsappVerdict } from "./whatsapp-health";
+import { currentHealth, failedMessageLabel, householdGroupChoice, outboundByStatus, parseBotGroups, sinceLabel, whatsappVerdict, withTimeout } from "./whatsapp-health";
 
 const now = new Date("2026-12-02T18:00:00Z");
 const running = { configured: true, task: { lastStatus: "RUNNING", startedAt: null }, service: { desired: 1, running: 1, pending: 0, rolling: false } };
@@ -49,5 +49,33 @@ describe("the WhatsApp card's helpers", () => {
     expect(sinceLabel("2026-12-02T17:55:00Z", now)).toBe("5 min ago");
     expect(sinceLabel("2026-12-02T15:00:00Z", now)).toBe("3 h ago");
     expect(failedMessageLabel({ id: "m", text: "", createdAt: "2026-12-02T17:59:50Z", target: "PERSON", kind: "REMINDER" }, now)).toBe("just now · REMINDER to a person");
+  });
+});
+
+describe("withTimeout", () => {
+  it("passes a quick answer through", async () => {
+    const late: string[] = [];
+    expect(await withTimeout(Promise.resolve(3), 50, 0, "x", late)).toBe(3);
+    expect(late).toEqual([]);
+  });
+  it("falls back and names the lookup when it stalls", async () => {
+    const late: string[] = [];
+    expect(await withTimeout(new Promise<number>(() => {}), 10, 0, "the send queue", late)).toBe(0);
+    expect(late).toEqual(["the send queue"]);
+  });
+  it("falls back on a rejection without calling it late", async () => {
+    const late: string[] = [];
+    expect(await withTimeout(Promise.reject(new Error("no")), 50, 7, "x", late)).toBe(7);
+    expect(late).toEqual([]);
+  });
+});
+
+describe("outboundByStatus", () => {
+  it("stops after maxPages", async () => {
+    let calls = 0;
+    const client = { graphql: async () => (calls++, { data: { listHomeOutboundMessageByStatus: { items: [{ id: String(calls), createdAt: `2026-01-0${calls}` }], nextToken: "more" } } }) };
+    const rows = await outboundByStatus(client, "FAILED", 2);
+    expect(calls).toBe(2);
+    expect(rows.map((r) => r.id)).toEqual(["1", "2"]);
   });
 });

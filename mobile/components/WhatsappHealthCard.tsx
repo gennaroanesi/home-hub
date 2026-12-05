@@ -10,7 +10,7 @@
 // phone can scan it off this screen. Builds without react-native-webview
 // open Settings on the web instead.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, NativeModules, Pressable, StyleSheet, Text, TurboModuleRegistry, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as WebBrowser from "expo-web-browser";
@@ -31,6 +31,7 @@ import {
   parseBotGroups,
   sinceLabel,
   whatsappVerdict,
+  withTimeout,
 } from "../../lib/whatsapp-health";
 
 type Report = BotReport & { groups?: BotGroup[] };
@@ -84,25 +85,47 @@ export function WhatsappHealthCard() {
   const [settingsRow, setSettingsRow] = useState<{ id: string; whatsappGroupJid?: string | null } | null>(null);
   const [pickingGroup, setPickingGroup] = useState(false);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     const client = getClient();
+    // Each lookup gets its own time limit: one that stalls (a slow network
+    // request, a long queue) shows as "didn't answer" instead of a card stuck
+    // on "Checking…".
+    const late: string[] = [];
+    const LIMIT = 12_000;
     const [s, p, f, rep, settings] = await Promise.all([
-      getWebJson<WhatsappStatus>("/api/whatsapp/status").catch((e) => ({ configured: true, errors: [e instanceof Error ? e.message : String(e)] }) as WhatsappStatus),
-      outboundByStatus(client, "PENDING").catch(() => []),
-      outboundByStatus(client, "FAILED").catch(() => []),
-      client.models.homeBotStatus
-        .get({ id: "whatsapp" })
-        .then((r) => (r.data ? ({ ...r.data, groups: parseBotGroups(r.data.groups) } as unknown as Report) : null))
-        .catch(() => null),
-      client.models.homeSettings
-        .list({ limit: 10 })
-        .then((r) => r.data?.[0] ?? null)
-        .catch(() => null),
+      withTimeout(
+        getWebJson<WhatsappStatus>("/api/whatsapp/status").catch((e) => ({ configured: true, errors: [e instanceof Error ? e.message : String(e)] }) as WhatsappStatus),
+        LIMIT,
+        { configured: true, errors: [] } as WhatsappStatus,
+        "the bot's task",
+        late,
+      ),
+      withTimeout(outboundByStatus(client, "PENDING"), LIMIT, [] as QueueRow[], "the send queue", late),
+      withTimeout(outboundByStatus(client, "FAILED", 2), LIMIT, [] as QueueRow[], "failed messages", late),
+      withTimeout(
+        client.models.homeBotStatus
+          .get({ id: "whatsapp" })
+          .then((r) => (r.data ? ({ ...r.data, groups: parseBotGroups(r.data.groups) } as unknown as Report) : null)),
+        LIMIT,
+        null,
+        "the bot's report",
+        late,
+      ),
+      withTimeout(
+        client.models.homeSettings.list({ limit: 10 }).then((r) => r.data?.[0] ?? null),
+        LIMIT,
+        null,
+        "household settings",
+        late,
+      ),
     ]);
+    if (seq !== loadSeq.current) return; // a newer check started meanwhile
     setReport(rep);
     setSettingsRow(settings ? { id: settings.id, whatsappGroupJid: settings.whatsappGroupJid } : null);
-    setStatus(s);
+    setStatus(late.length ? { ...s, errors: [...(s.errors ?? []), `No answer in time from ${late.join(", ")}. Tap ↻ to check again.`] } : s);
     setPending(p);
     setFailed(f.slice(-5).reverse());
     setLoading(false);
