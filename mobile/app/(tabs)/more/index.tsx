@@ -82,6 +82,7 @@ const FEATURE_ROWS: FeatureRow[] = [
 const SETTINGS_ROWS: FeatureRow[] = [
   { label: "Settings", icon: "settings-outline", route: "/more/settings" },
   { label: "Calendar feeds", icon: "calendar-outline", route: "/more/calendar-feeds" },
+  { label: "Usage", icon: "stats-chart-outline", route: "/more/usage" },
 ];
 
 export default function More() {

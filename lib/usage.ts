@@ -182,3 +182,38 @@ export function monthsBetween(fromIso: string, toIso: string): string[] {
   }
   return out;
 }
+
+// ── The Usage screens (web pages/admin/usage.tsx, phone more/usage.tsx) ──────
+
+/** The period picker: the last N days. */
+export const USAGE_PERIODS = [
+  { key: "7", label: "7 days" },
+  { key: "30", label: "30 days" },
+  { key: "90", label: "90 days" },
+  { key: "365", label: "Year" },
+];
+
+/** Every day from `from` to `to`, zero where nothing was logged, for the per-day chart. */
+export function usageDaySeries(days: UsageReport["days"], from: string, to: string): UsageReport["days"] {
+  const byDay = new Map(days.map((d) => [d.day, d]));
+  const out: UsageReport["days"] = [];
+  for (let t = Date.parse(`${from}T12:00:00Z`); t <= Date.parse(`${to}T12:00:00Z`); t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    out.push(byDay.get(day) ?? { day, views: 0, visits: 0, people: 0 });
+  }
+  return out;
+}
+
+/** "Dec 5" for a YYYY-MM-DD day. */
+export const usageDayLabel = (day: string): string =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" });
+
+/** "today 9:41 AM", "yesterday", "12 days ago", else the date. */
+export function usageWhen(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const days = Math.floor((now.getTime() - d.getTime()) / 86400000);
+  if (days <= 0) return `today ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return d.toLocaleDateString();
+}

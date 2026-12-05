@@ -18,18 +18,12 @@ import { FINANCE_GROUPS } from "@/config/finance-nav";
 import { callOp } from "@/lib/ops-client";
 import type { OpOutput } from "@/lib/ops/registry";
 import { useUrlState } from "@/components/use-url-state";
+import { USAGE_PERIODS as PERIODS, usageDayLabel, usageDaySeries, usageWhen as when } from "@/lib/usage";
 
 const client = generateClient({ authMode: "userPool" });
 
 type Report = OpOutput<"get_usage_report">;
 type ScreenRow = Report["screens"][number];
-
-const PERIODS = [
-  { key: "7", label: "7 days" },
-  { key: "30", label: "30 days" },
-  { key: "90", label: "90 days" },
-  { key: "365", label: "Year" },
-];
 
 /** Every page in the sidebar, by route. */
 const NAV_PAGES: Array<{ name: string; href: string }> = [
@@ -40,15 +34,6 @@ const NAV_PAGES: Array<{ name: string; href: string }> = [
 ].filter((p, i, all) => all.findIndex((q) => q.href === p.href) === i);
 
 const NAV_NAME = new Map(NAV_PAGES.map((p) => [p.href, p.name]));
-
-function when(iso: string): string {
-  const d = new Date(iso);
-  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
-  if (days <= 0) return `today ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  if (days === 1) return "yesterday";
-  if (days < 30) return `${days} days ago`;
-  return d.toLocaleDateString();
-}
 
 function Stat({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
   return (
@@ -65,18 +50,10 @@ function Stat({ label, value, hint }: { label: string; value: number | string; h
 /** Views per day: one series, one hue, a tooltip on hover or tap. */
 function DailyChart({ days, from, to }: { days: Report["days"]; from: string; to: string }) {
   const [hover, setHover] = useState<number | null>(null);
-  const series = useMemo(() => {
-    const byDay = new Map(days.map((d) => [d.day, d]));
-    const out: Report["days"] = [];
-    for (let t = Date.parse(`${from}T12:00:00Z`); t <= Date.parse(`${to}T12:00:00Z`); t += 86400000) {
-      const day = new Date(t).toISOString().slice(0, 10);
-      out.push(byDay.get(day) ?? { day, views: 0, visits: 0, people: 0 });
-    }
-    return out;
-  }, [days, from, to]);
+  const series = useMemo(() => usageDaySeries(days, from, to), [days, from, to]);
   const max = Math.max(1, ...series.map((d) => d.views));
   const shown = hover != null ? series[hover] : null;
-  const label = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString([], { month: "short", day: "numeric", timeZone: "UTC" });
+  const label = usageDayLabel;
   return (
     <div>
       <div className="h-6 text-xs text-default-500">
