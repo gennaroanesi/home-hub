@@ -146,7 +146,7 @@ const BUILT_IN_BLOCKS: Record<string, Array<Record<string, unknown>>> = {
 };
 
 async function main() {
-  const { reminders } = await call<{ reminders: Array<{ id: string; name: string; personId: string | null; contentKind: string | null; blocks: unknown[] }> }>("list_reminders", { status: "ALL" });
+  const { reminders } = await call<{ reminders: Array<{ id: string; name: string; personId: string | null; contentKind: string | null; blocks: unknown[]; link?: string | null }> }>("list_reminders", { status: "ALL" });
   const plan: Array<{ what: string; input: Record<string, unknown> }> = [];
 
   for (const [id, blocks, prompt] of [
@@ -165,6 +165,12 @@ async function main() {
     const blocks = r.contentKind ? BUILT_IN_BLOCKS[r.contentKind] : undefined;
     if (!blocks || r.blocks.length) continue;
     plan.push({ what: `update "${r.name}" (${r.contentKind} → exact section from ${blocks[0].tool})`, input: { reminderId: r.id, contentKind: null, blocks } });
+  }
+  // Where tapping each one's phone notification goes (only where none is set;
+  // the trip ones open their trip without one).
+  for (const r of reminders) {
+    const link = r.link ? null : r.id === MORNING_ID ? "/" : r.id === WEEK_ID ? "/week" : r.name === MONEY_NAME ? "/finance" : r.name === "Finance: the week ahead" ? "/finance/scheduled" : null;
+    if (link) plan.push({ what: `"${r.name}"${r.personId ? ` (${ADULTS.find((a) => a.id === r.personId)?.name ?? r.personId})` : ""} opens ${link} when tapped`, input: { reminderId: r.id, link } });
   }
   for (const p of ADULTS) {
     const had = reminders.find((x) => x.personId === p.id && x.name === MONEY_NAME);

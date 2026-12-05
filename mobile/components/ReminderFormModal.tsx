@@ -30,6 +30,7 @@ import {
   RELATIVE_LABELS,
   RELATIVE_TO,
   REMINDER_CHANNELS,
+  LINK_PRESETS,
   type RelativeTo,
   type ReminderChannel,
 } from "../../lib/reminders";
@@ -178,6 +179,7 @@ export function ReminderFormModal({
   const [personId, setPersonId] = useState("");
   const [toPerson, setToPerson] = useState(false);
   const [channels, setChannels] = useState<ReminderChannel[]>([]);
+  const [link, setLink] = useState("");
   const [kind, setKind] = useState("");
   const [parentType, setParentType] = useState<ReminderParentType | null>(null);
   const [parentId, setParentId] = useState<string | null>(null);
@@ -216,6 +218,7 @@ export function ReminderFormModal({
     setPersonId(pid);
     setToPerson(!!pid);
     setChannels((r?.channels ?? []).filter((c): c is ReminderChannel => (REMINDER_CHANNELS as readonly string[]).includes(c)));
+    setLink(r?.link ?? "");
     setKind(r?.kind ?? iv?.kind ?? "");
     setParentType((r?.parentType as ReminderParentType) ?? iv?.parentType ?? null);
     setParentId(r?.parentId ?? iv?.parentId ?? null);
@@ -267,6 +270,7 @@ export function ReminderFormModal({
         : { relativeTo, offsetMinutes: minutes, startDate: null, endDate: null }),
       personId: toPerson ? personId : null,
       channels,
+      link: link.trim() || null,
       parentType,
       parentId,
     });
@@ -291,6 +295,7 @@ export function ReminderFormModal({
       prompt: prompt.trim() || null,
       message: message.trim() || null,
       blocks: cleanBlocks(blocks),
+      link: link.trim() || null,
     });
     setTesting(false);
     if ("error" in res) return Alert.alert("Couldn't send the test", res.error);
@@ -463,6 +468,14 @@ export function ReminderFormModal({
         <View style={fs.chipRow}>
           {REMINDER_CHANNELS.map((c) => (
             <Chip key={c} label={CHANNEL_LABELS[c]} on={channels.includes(c)} onPress={() => toggleChannel(c)} />
+          ))}
+        </View>
+      </Field>
+      <Field label="Tapping the notification opens" hint="A page of the app, like /week; empty = the trip it's for, else just the app.">
+        <Input value={link} onChangeText={setLink} placeholder={timing === "RELATIVE" ? "The trip (default)" : "Just the app (default)"} autoCapitalize="none" autoCorrect={false} />
+        <View style={[fs.chipRow, { marginTop: 6 }]}>
+          {LINK_PRESETS.map((p) => (
+            <Chip key={p.path} label={p.label} on={link === p.path} onPress={() => setLink(link === p.path ? "" : p.path)} />
           ))}
         </View>
       </Field>

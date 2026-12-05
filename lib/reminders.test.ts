@@ -68,3 +68,18 @@ describe("bundling and checks", () => {
     expect(offsetLabel(45)).toBe("45 minutes");
   });
 });
+
+describe("where a notification opens", () => {
+  it("its own link, else the trip it's for, else what it belongs to", async () => {
+    const { normalizeReminderLink, reminderLink } = await import("./reminders");
+    expect(normalizeReminderLink("week")).toBe("/week");
+    expect(normalizeReminderLink("https://home.cristinegennaro.com/finance/budget?x=1")).toBe("/finance/budget?x=1");
+    expect(normalizeReminderLink("https://example.com/x")).toBeNull();
+    expect(reminderLink({ link: "/week" })).toBe("/week");
+    expect(reminderLink({ link: "/wardrobe/p1/trips?trip={{tripId}}" }, { tripId: "t1" })).toBe("/wardrobe/p1/trips?trip=t1");
+    expect(reminderLink({}, { tripId: "t1" })).toBe("/trips/t1");
+    expect(reminderLink({ parentType: "TASK", parentId: "k1" })).toBe("/tasks?task=k1");
+    expect(reminderLink({ parentType: "EVENT", parentId: "e1" })).toBe("/calendar?event=e1");
+    expect(reminderLink({})).toBeNull();
+  });
+});

@@ -130,6 +130,18 @@ describe("pausing, resuming, deleting", () => {
   });
 });
 
+describe("notification links", () => {
+  it("saves a link as a web path, refuses another site's, clears with null", async () => {
+    const { ctx, rows } = setup();
+    const out: any = await runOp(ctx, "save_reminder", { name: "Week", message: "Plan the week", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17;BYMINUTE=0", link: "https://home.cristinegennaro.com/week" });
+    expect(out.result.reminder.link).toBe("/week");
+    const bad: any = await runOp(ctx, "save_reminder", { reminderId: rows[0].id, link: "https://example.com/x" });
+    expect(bad.error).toMatch(/isn't a Home Hub link/);
+    const cleared: any = await runOp(ctx, "save_reminder", { reminderId: rows[0].id, link: null });
+    expect(cleared.result.reminder.link).toBeNull();
+  });
+});
+
 describe("send_test_reminder", () => {
   const summary = { id: "m", name: "Morning summary", prompt: "Write it.", rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0", status: "PENDING", targetKind: "GROUP", scheduledAt: "2026-12-03T12:00:00Z" };
 

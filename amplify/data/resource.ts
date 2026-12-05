@@ -2561,6 +2561,11 @@ const schema = a
         // sections, each fed by one of Janet's read tools; with `prompt` as
         // the master prompt, Janet writes the message at send time.
         blocks: a.json(),
+        // Where tapping its phone notification goes: a web path ("/week",
+        // "/finance/budget"), opened on the phone through lib/deep-link.ts.
+        // Empty = the trip / flight / hotel it's for, or what it belongs to
+        // (parentType / parentId); see reminderLink in lib/reminders.ts.
+        link: a.string(),
         channels: a.string().array(),
         rrule: a.string(),
         startDate: a.date(),

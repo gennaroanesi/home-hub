@@ -12,6 +12,7 @@ import { reminderTargets } from "../reminder-content";
 import {
   RELATIVE_TO,
   REMINDER_CHANNELS,
+  normalizeReminderLink,
   type RelativeTo,
   type ReminderLike,
   describeWhen,
@@ -50,6 +51,7 @@ const ReminderOut = z.object({
   contentKind: z.string().nullable(),
   prompt: z.string().nullable(),
   blocks: z.array(BlockSchema).describe("The content's sections, in order (see save_reminder)"),
+  link: z.string().nullable().describe("Web path its phone notification opens; null = the trip it's for / what it belongs to"),
   channels: z.array(z.string()).describe("[] = the person's defaults (WhatsApp + phone notification)"),
   rrule: z.string().nullable(),
   scheduledAt: z.string().nullable(),
@@ -108,6 +110,7 @@ function out(r: any, folks: Person[], householdTz: string, targets: ((k: Relativ
     contentKind: r.contentKind ?? null,
     prompt: r.prompt ?? null,
     blocks: parseBlocks(r.blocks),
+    link: r.link ?? null,
     channels: (r.channels ?? []).filter(Boolean),
     rrule: r.rrule ?? null,
     scheduledAt: r.scheduledAt ?? null,
@@ -216,6 +219,11 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
       .describe(
         "The content as sections, in order; replaces the whole list (null clears). Each: id, title, tool (one of Janet's read tools: get_week_plan, get_money_brief, get_weather_briefing, get_pregnancy_status, list_tasks, list_calendar_events, list_calendar_days, list_trips, get_home_devices, list_reminders, get_finance_summary…), input (that tool's input; strings may use {{today}}, {{today+1}}), instructions (how to write it), verbatim (put the tool's exact text in, for money), enabled. At send time the tools run and Janet writes the message following \`prompt\`. To change one section, read the list with list_reminders and send it back changed.",
       ),
+    link: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("Where tapping its phone notification goes: a web path ('/week', '/finance/budget', '/trips/{{tripId}}'); null = the trip it fires for or what it belongs to, else just the app"),
     at: z.string().nullable().optional().describe("One-time: ISO datetime"),
     rrule: z.string().nullable().optional(),
     startDate: z.string().nullable().optional().describe("YYYY-MM-DD"),
@@ -253,6 +261,11 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     set("parentType", input.parentType);
     set("parentId", input.parentId);
     if (input.channels !== undefined) patch.channels = input.channels ?? [];
+    if (input.link !== undefined) {
+      const link = normalizeReminderLink(input.link);
+      if (input.link?.trim() && !link) throw new OpError(`"${input.link}" isn't a Home Hub link: use a path like /week`);
+      patch.link = link;
+    }
     if (input.status) patch.status = input.status;
     if (input.blocks !== undefined) {
       const blocks = await checkedBlocks(input.blocks);
@@ -379,6 +392,7 @@ export const sendTestReminder = defineOp({
     prompt: z.string().nullable().optional().describe("Try this prompt instead of the saved one"),
     message: z.string().nullable().optional().describe("Try this fixed text instead of the saved one"),
     blocks: z.array(BlockSchema).nullable().optional().describe("Try these sections instead of the saved ones"),
+    link: z.string().nullable().optional().describe("Try this notification link instead of the saved one"),
   }),
   output: z.object({ started: z.boolean(), reminder: z.object({ id: z.string(), name: z.string() }), to: z.string(), channels: z.array(z.string()), note: z.string() }),
   async run(ctx, input) {
@@ -391,6 +405,7 @@ export const sendTestReminder = defineOp({
     if (input.prompt !== undefined) draft.prompt = input.prompt?.trim() || null;
     if (input.message !== undefined) draft.message = input.message?.trim() || null;
     if (input.blocks !== undefined) draft.blocks = await checkedBlocks(input.blocks);
+    if (input.link !== undefined) draft.link = normalizeReminderLink(input.link);
     await ctx.testReminder({
       reminderId: r.id,
       targetKind: person ? "PERSON" : "GROUP",

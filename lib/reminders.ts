@@ -56,6 +56,7 @@ export type ReminderLike = {
   firedFor?: (string | null)[] | null;
   message?: string | null;
   contentKind?: string | null;
+  link?: string | null;
   prompt?: string | null;
   /** Content blocks (lib/reminder-blocks.ts): stored JSON, or parsed by list_reminders. */
   blocks?: unknown;
@@ -212,4 +213,48 @@ export function reminderSummary(r: ReminderLike): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+// ── Where a notification opens ───────────────────────────────────────────
+
+/** Common places a reminder's notification can open (the editors' picks; any web path works). */
+export const LINK_PRESETS: { path: string; label: string }[] = [
+  { path: "/", label: "Home" },
+  { path: "/week", label: "Week" },
+  { path: "/calendar", label: "Calendar" },
+  { path: "/tasks", label: "Tasks" },
+  { path: "/trips", label: "Trips" },
+  { path: "/finance", label: "Finance" },
+  { path: "/finance/budget", label: "Budget" },
+  { path: "/finance/scheduled", label: "Scheduled payments" },
+  { path: "/finance/cash-flow", label: "Cash flow" },
+  { path: "/health", label: "Health" },
+  { path: "/reminders", label: "Reminders" },
+];
+
+/** A link as typed → a web path ("/week"), or null when it isn't one of ours. */
+export function normalizeReminderLink(raw: string | null | undefined, host = "home.cristinegennaro.com"): string | null {
+  const v = raw?.trim();
+  if (!v) return null;
+  const m = /^https?:\/\/([^/?#]+)(.*)$/i.exec(v);
+  if (m) return m[1].toLowerCase() === host ? m[2] || "/" : null;
+  return v.startsWith("/") ? v : `/${v}`;
+}
+
+/**
+ * The web path a reminder's notification opens: its own `link` (with
+ * {{tripId}} filled in), else the trip it fires for, else what it belongs
+ * to; null = just the app.
+ */
+export function reminderLink(
+  r: Pick<ReminderLike, "link"> & { parentType?: string | null; parentId?: string | null },
+  target?: { tripId: string } | null,
+): string | null {
+  const own = normalizeReminderLink(r.link);
+  if (own) return target ? own.replace(/\{\{\s*tripId\s*\}\}/g, encodeURIComponent(target.tripId)) : own;
+  if (target) return `/trips/${encodeURIComponent(target.tripId)}`;
+  if (r.parentId && r.parentType === "TRIP") return `/trips/${encodeURIComponent(r.parentId)}`;
+  if (r.parentId && r.parentType === "TASK") return `/tasks?task=${encodeURIComponent(r.parentId)}`;
+  if (r.parentId && r.parentType === "EVENT") return `/calendar?event=${encodeURIComponent(r.parentId)}`;
+  return null;
 }

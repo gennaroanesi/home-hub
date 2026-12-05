@@ -46,6 +46,7 @@ import {
   nextTimedFire,
   offsetLabel,
   pickedChannels,
+  reminderLink,
   relativeDue,
   timedDue,
 } from "../../../lib/reminders.js";
@@ -67,7 +68,13 @@ type Reminder = Schema["homeReminder"]["type"];
 type Person = Schema["homePerson"]["type"];
 
 /** What a reminder sends: a title (push / email subject), the text, and optionally a shorter push body and a link. */
-type Composed = { title: string; text: string; pushText?: string; link?: string | null };
+type Composed = { title: string; text: string; pushText?: string; link?: string | null; url?: string | null };
+
+/** The full URL a reminder's notification opens (reminderLink), or null. */
+function tapUrl(r: Reminder, target?: ReminderTarget | null): string | null {
+  const path = reminderLink(r, target);
+  return path ? `${APP_URL}${path}` : null;
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 async function listAll(model: any, args: Record<string, unknown> = {}): Promise<any[]> {
@@ -129,14 +136,14 @@ async function compose(r: Reminder, target: ReminderTarget | null, data: TripDat
         console.log(`reminder-sweep: ${r.id} (${r.name}) skipped: nothing worth sending`);
         return null;
       }
-      if (out?.text?.trim()) return { title, text: out.text.trim(), pushText: out.push ?? undefined, link };
+      if (out?.text?.trim()) return { title, text: out.text.trim(), pushText: out.push ?? undefined, link, url: tapUrl(r, target) };
     } catch (err) {
       console.warn(`reminder-sweep: Janet couldn't write ${r.id}:`, err);
     }
     // Janet failed: send the fixed text if there is one (a sections-only reminder has nothing of its own).
     if (!message) return null;
   }
-  return { title, text: message || r.name, link };
+  return { title, text: message || r.name, link, url: tapUrl(r, target) };
 }
 
 // ── Delivery ─────────────────────────────────────────────────────────────
@@ -181,7 +188,7 @@ async function deliver(
     try {
       const tokens = await tokensFor(plan.pushPersonIds);
       const body = msg.pushText || msg.text;
-      const messages: ExpoPushMessage[] = tokens.map((to) => ({ to, title: msg.title, body, data: { kind: first.kind ?? "reminder", reminderId: first.id, url: msg.link ?? undefined } }));
+      const messages: ExpoPushMessage[] = tokens.map((to) => ({ to, title: msg.title, body, data: { kind: first.kind ?? "reminder", reminderId: first.id, url: msg.url ?? msg.link ?? undefined } }));
       if (messages.length) {
         const tickets = await sendExpoPush(messages);
         const bad = tickets.filter((t) => t.status === "error").length;
@@ -285,6 +292,7 @@ async function sendTest(test: ReminderTestRequest, now: Date) {
     ...("prompt" in d ? { prompt: d.prompt ?? null } : {}),
     ...("message" in d ? { message: d.message ?? null } : {}),
     ...("blocks" in d ? { blocks: JSON.stringify(parseBlocks(d.blocks)) } : {}),
+    ...("link" in d ? { link: d.link ?? null } : {}),
   } as Reminder;
   const people = (await listAll(client.models.homePerson)) as Person[];
   const household = householdMembers(people) as Person[];
@@ -297,7 +305,7 @@ async function sendTest(test: ReminderTestRequest, now: Date) {
     const tz = await getHouseholdTimezone(client);
     target = reminderTargets(r.relativeTo as RelativeTo, tripData.trips, tripData.legs, tripData.reservations, tz).filter((t) => t.at > now).sort((a, b) => a.at.getTime() - b.at.getTime())[0] ?? null;
   }
-  const msg = testMessage(r.name, await compose(r, target, tripData, sender));
+  const msg = { url: tapUrl(r, target), ...testMessage(r.name, await compose(r, target, tripData, sender)) };
   const audience =
     test.targetKind === "PERSON" ? { targetKind: "PERSON" as const, personId: test.personId, people: household } : { targetKind: "GROUP" as const, groupJid: r.groupJid, people: household };
   await deliver([r], audience, test.channels, msg, people);
@@ -400,7 +408,7 @@ export const handler: Handler = async (event?: { now?: string; reminderId?: stri
     const r = group[0];
     try {
       const audience = r.targetKind === "PERSON" ? { targetKind: "PERSON" as const, personId: r.personId, people: household } : { targetKind: "GROUP" as const, groupJid: r.groupJid, people: household };
-      await deliver(group, audience, pickedChannels(r), bundledText(group), people);
+      await deliver(group, audience, pickedChannels(r), { ...bundledText(group), url: tapUrl(r) }, people);
       fired += group.length;
     } catch (err) {
       console.error(`reminder-sweep: bundle ${group.map((x) => x.id).join(",")} failed:`, err);

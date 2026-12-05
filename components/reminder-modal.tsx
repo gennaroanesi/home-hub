@@ -23,6 +23,7 @@ import {
   RELATIVE_LABELS,
   RELATIVE_TO,
   REMINDER_CHANNELS,
+  LINK_PRESETS,
   type RelativeTo,
   type ReminderChannel,
 } from "@/lib/reminders";
@@ -98,6 +99,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
   const [targetKind, setTargetKind] = useState<"GROUP" | "PERSON">("GROUP");
   const [personId, setPersonId] = useState("");
   const [channels, setChannels] = useState<ReminderChannel[]>([]);
+  const [link, setLink] = useState("");
   const [parentType, setParentType] = useState<ReminderParentType | null>(null);
   const [parentId, setParentId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -131,6 +133,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     setTargetKind(((r?.targetKind ?? initialValues?.targetKind) as "GROUP" | "PERSON") ?? "GROUP");
     setPersonId(r?.personId ?? initialValues?.personId ?? "");
     setChannels(((r?.channels ?? []) as string[]).filter((c): c is ReminderChannel => (REMINDER_CHANNELS as readonly string[]).includes(c)));
+    setLink(r?.link ?? "");
     setParentType((r?.parentType as ReminderParentType) ?? initialValues?.parentType ?? null);
     setParentId(r?.parentId ?? initialValues?.parentId ?? null);
   }, [isOpen, editing, initialValues]);
@@ -167,6 +170,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
         : { relativeTo, offsetMinutes: minutes, startDate: null, endDate: null }),
       personId: targetKind === "PERSON" ? personId : null,
       channels,
+      link: link.trim() || null,
       parentType,
       parentId,
     });
@@ -283,6 +287,31 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
                 </CheckboxGroup>
               </section>
 
+              <section className="space-y-2">
+                <Input
+                  size="sm"
+                  label="Tapping the notification opens"
+                  placeholder={timing === "RELATIVE" ? "The trip (default)" : "Just the app (default)"}
+                  description="A page of the app, like /week or /finance/budget; before a trip, /trips/{{tripId}} is that trip."
+                  value={link}
+                  onValueChange={setLink}
+                  isClearable
+                  onClear={() => setLink("")}
+                />
+                <div className="flex flex-wrap gap-1">
+                  {LINK_PRESETS.map((p) => (
+                    <button
+                      key={p.path}
+                      type="button"
+                      onClick={() => setLink(p.path)}
+                      className={`px-2 py-0.5 rounded-full text-xs ${link === p.path ? "bg-primary text-primary-foreground" : "bg-default-100 text-default-600"}`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
               <Input size="sm" label="Tag (optional)" placeholder="medication, chore…" value={kind} onValueChange={setKind} />
             </ModalBody>
             <ModalFooter>
@@ -291,7 +320,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
                   <ReminderTestButton
                     reminderId={editing.id}
                     people={people}
-                    draft={() => ({ prompt: prompt.trim() || null, message: message.trim() || null, blocks: cleanBlocks(blocks) })}
+                    draft={() => ({ prompt: prompt.trim() || null, message: message.trim() || null, blocks: cleanBlocks(blocks), link: link.trim() || null })}
                   />
                 </div>
               ) : null}

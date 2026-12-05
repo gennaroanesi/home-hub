@@ -28,7 +28,7 @@ export function ReminderTestButton({
   reminderId: string;
   people: Person[];
   /** The editor's current content, tried instead of what's saved. */
-  draft: () => { prompt: string | null; message: string | null; blocks: ReminderBlock[] };
+  draft: () => { prompt: string | null; message: string | null; blocks: ReminderBlock[]; link: string | null };
 }) {
   const options = testAudiences(householdMembers(people).map((p) => ({ id: p.id, name: p.name, email: p.email })));
   const [open, setOpen] = useState(false);

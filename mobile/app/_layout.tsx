@@ -6,6 +6,7 @@ import { configureAmplify } from "../lib/amplify";
 import { AppLockProvider } from "../lib/app-lock";
 import { configureNotificationHandler } from "../lib/push";
 import { ShareHandler } from "../components/ShareHandler";
+import { NotificationTapHandler } from "../components/NotificationTapHandler";
 import { UsageTracker } from "../components/UsageTracker";
 
 export default function RootLayout() {
@@ -29,6 +30,7 @@ export default function RootLayout() {
       <AppLockProvider>
         <Stack screenOptions={{ headerShown: false }} />
         <ShareHandler />
+        <NotificationTapHandler />
         <UsageTracker />
       </AppLockProvider>
     </ShareIntentProvider>

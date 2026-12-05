@@ -72,12 +72,12 @@ export type ReminderTestRequest = {
   personId?: string | null;
   channels: ReminderChannel[];
   /** Unsaved changes to try: prompt / message / blocks (parsed). */
-  draft?: { prompt?: string | null; message?: string | null; blocks?: unknown } | null;
+  draft?: { prompt?: string | null; message?: string | null; blocks?: unknown; link?: string | null } | null;
   requestedBy?: string | null;
 };
 
 /** How a test reads when it goes out: marked, and saying so when it would have been skipped. */
-export function testMessage(name: string, composed: { title: string; text: string; pushText?: string; link?: string | null } | null) {
+export function testMessage(name: string, composed: { title: string; text: string; pushText?: string; link?: string | null; url?: string | null } | null) {
   if (!composed) {
     const text = `🧪 Test of "${name}": nothing would be sent right now (Janet decided there's nothing worth sending, or it has no content today).`;
     return { title: `Test: ${name}`, text, pushText: text };
