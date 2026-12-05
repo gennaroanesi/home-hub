@@ -129,3 +129,30 @@ describe("pausing, resuming, deleting", () => {
     expect(rows).toHaveLength(0);
   });
 });
+
+describe("send_test_reminder", () => {
+  const summary = { id: "m", name: "Morning summary", prompt: "Write it.", rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0", status: "PENDING", targetKind: "GROUP", scheduledAt: "2026-12-03T12:00:00Z" };
+
+  it("starts a test for the picked person and channels, with unsaved changes, leaving the reminder alone", async () => {
+    const { ctx, rows } = setup([summary]);
+    const testReminder = vi.fn(async () => {});
+    ctx.testReminder = testReminder;
+    const out: any = await runOp(ctx, "send_test_reminder", { query: "morning", to: "cris", channels: ["WHATSAPP"], blocks: [{ id: "w", title: "Weather", tool: "get_weather_briefing" }] });
+    expect(out.result).toMatchObject({ started: true, to: "Cristine", channels: ["WHATSAPP"] });
+    expect(testReminder).toHaveBeenCalledWith(
+      expect.objectContaining({ reminderId: "m", targetKind: "PERSON", personId: "c", channels: ["WHATSAPP"], draft: { blocks: [expect.objectContaining({ id: "w", tool: "get_weather_briefing" })] } }),
+    );
+    expect(rows[0]).toEqual(summary);
+  });
+
+  it("the household = the group / everyone's phones; refuses where it can't run and sections that write", async () => {
+    const { ctx } = setup([summary]);
+    expect(((await runOp(ctx, "send_test_reminder", { reminderId: "m", to: "household", channels: ["PUSH"] })) as any).error).toMatch(/aren't available/);
+    const testReminder = vi.fn(async () => {});
+    ctx.testReminder = testReminder;
+    await runOp(ctx, "send_test_reminder", { reminderId: "m", to: "household", channels: ["PUSH"] });
+    expect(testReminder).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "GROUP", personId: null, channels: ["PUSH"], draft: null }));
+    const bad: any = await runOp(ctx, "send_test_reminder", { reminderId: "m", to: "household", channels: ["PUSH"], blocks: [{ id: "a", title: "A", tool: "save_reminder" }] });
+    expect(bad.error).toMatch(/can only read/);
+  });
+});

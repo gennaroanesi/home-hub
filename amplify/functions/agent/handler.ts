@@ -39,6 +39,7 @@ import {
   shiftCareTimeline,
   ymdInTimezone,
 } from "../../../lib/pregnancy.js";
+import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
 import { blockOn, composeRequest, finishComposed, parseBlocks, resolveBlockInput, type GatheredBlock } from "../../../lib/reminder-blocks.js";
 import {
   completeCareItem,
@@ -128,6 +129,15 @@ async function startTripPlan(args: Record<string, unknown>): Promise<void> {
     new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ fieldName: "planTripOutfits", arguments: args })) }),
   );
   if (out.StatusCode !== 202) throw new Error(`Couldn't start the trip planner (status ${out.StatusCode})`);
+}
+
+// send_test_reminder: the sweep writes and delivers it in the background
+// (Janet writing a summary can outlast a chat turn's patience).
+async function testReminder(test: ReminderTestRequest): Promise<void> {
+  const fn = process.env.REMINDER_SWEEP_FUNCTION;
+  if (!fn) throw new Error("REMINDER_SWEEP_FUNCTION isn't set");
+  const out = await lambdaClient.send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ test })) }));
+  if (out.StatusCode !== 202) throw new Error(`Couldn't start the test (status ${out.StatusCode})`);
 }
 
 async function fetchS3AsBase64(s3Key: string): Promise<{ contentType: string; data: string }> {
@@ -1879,6 +1889,7 @@ async function executeTool(
         storage: createS3ImageStorage(s3, process.env.HOME_HUB_BUCKET),
         fileLink: documentDmLink,
         startTripPlan,
+        testReminder,
         actor: { via: ctx.chatContext.channel === "API" || ctx.chatContext.channel === "REMINDER" ? "api" : "whatsapp", personName: ctx.sender, groupChat: ctx.chatContext.channel === "WA_GROUP" },
         messageImageKeys: ctx.currentImageKeys,
       },
@@ -4780,6 +4791,7 @@ async function handleApiTool(payload: {
         storage: createS3ImageStorage(s3, process.env.HOME_HUB_BUCKET),
         fileLink: documentDmLink,
         startTripPlan,
+        testReminder,
         actor: { via: "api", personName: toolCtx.sender },
       },
       name,

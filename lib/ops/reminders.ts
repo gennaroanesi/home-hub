@@ -22,7 +22,7 @@ import {
 } from "../reminders";
 import { legInstant } from "../trip-prep";
 import { addDaysYmd, ymdInTimezone } from "../pregnancy";
-import { parseBlocks } from "../reminder-blocks";
+import { type ReminderBlock, parseBlocks } from "../reminder-blocks";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 
@@ -69,7 +69,8 @@ const people = async (ctx: OpContext) => listAllPages<Person>(ctx.client.models.
 
 function findPerson(folks: Person[], name: string): Person {
   const want = name.trim().toLowerCase();
-  const p = folks.find((x) => x.name.toLowerCase() === want) ?? folks.find((x) => x.name.toLowerCase().split(/\s+/)[0] === want);
+  const prefixed = folks.filter((x) => x.name.toLowerCase().startsWith(want));
+  const p = folks.find((x) => x.name.toLowerCase() === want) ?? folks.find((x) => x.name.toLowerCase().split(/\s+/)[0] === want) ?? (want && prefixed.length === 1 ? prefixed[0] : undefined);
   if (!p) throw new OpError(`No household member named "${name}". Household: ${folks.map((x) => x.name).join(", ")}`);
   return p;
 }
@@ -136,6 +137,18 @@ async function findReminder(ctx: OpContext, id: string | undefined, query: strin
   if (hits.length === 1) return hits[0];
   if (!hits.length) throw new OpError(`No reminder matching "${query}"`);
   throw new OpError(`Several reminders match "${query}": ${hits.map((r) => `${r.name} (${r.id})`).join("; ")}. Pass reminderId.`);
+}
+
+/** Blocks as stored, after checking each section's tool only reads. */
+async function checkedBlocks(raw: unknown): Promise<ReminderBlock[]> {
+  const blocks = parseBlocks(raw ?? []);
+  const { findOp } = await import("./registry"); // lazy: the registry imports this file
+  for (const b of blocks) {
+    const op = b.tool ? findOp(b.tool) : null;
+    if (b.tool && op && op.access !== "read") throw new OpError(`Section "${b.title}": ${b.tool} changes things; a section can only read`);
+    if (b.tool && !op && !/^(list|get)_[a-z_]+$/.test(b.tool)) throw new OpError(`Section "${b.title}": ${b.tool} isn't a read tool (list_… / get_…)`);
+  }
+  return blocks;
 }
 
 export const listReminders = defineOp({
@@ -243,13 +256,7 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     if (input.channels !== undefined) patch.channels = input.channels ?? [];
     if (input.status) patch.status = input.status;
     if (input.blocks !== undefined) {
-      const blocks = parseBlocks(input.blocks ?? []);
-      const { findOp } = await import("./registry"); // lazy: the registry imports this file
-      for (const b of blocks) {
-        const op = b.tool ? findOp(b.tool) : null;
-        if (b.tool && op && op.access !== "read") throw new OpError(`Section "${b.title}": ${b.tool} changes things; a section can only read`);
-        if (b.tool && !op && !/^(list|get)_[a-z_]+$/.test(b.tool)) throw new OpError(`Section "${b.title}": ${b.tool} isn't a read tool (list_… / get_…)`);
-      }
+      const blocks = await checkedBlocks(input.blocks);
       patch.blocks = blocks.length ? JSON.stringify(blocks) : null;
     }
     if (input.personId !== undefined) {
@@ -359,4 +366,48 @@ export const deleteReminder = defineOp({
   },
 });
 
-export const reminderOps = [listReminders, saveReminder, setReminderStatus, deleteReminder] as const;
+export const sendTestReminder = defineOp({
+  name: "send_test_reminder",
+  domain: "reminders",
+  access: "write",
+  description:
+    "Send a reminder once now as a test, to whoever you pick, without changing it (it still fires at its own time). For trying out a summary: Janet writes it from its sections and prompt exactly as she would when it fires (one before a trip / flight / hotel uses the next upcoming one) and it goes out marked as a test; if she'd skip it today, a note saying so goes out instead. `to`: 'household' = the family WhatsApp group and / or every household member's phone, or a person's name = their WhatsApp DM / phone / email. `channels` picks how. Pass prompt / message / blocks to try unsaved changes. It's written in the background and arrives in a minute or two.",
+  input: z.object({
+    reminderId: z.string().optional(),
+    query: z.string().optional().describe("Words in its name, instead of reminderId"),
+    to: z.string().describe("'household' or a household member's name"),
+    channels: z.array(z.enum(REMINDER_CHANNELS)).min(1).describe("WHATSAPP (the group, or the person's DM), PUSH (phones), EMAIL"),
+    prompt: z.string().nullable().optional().describe("Try this prompt instead of the saved one"),
+    message: z.string().nullable().optional().describe("Try this fixed text instead of the saved one"),
+    blocks: z.array(BlockSchema).nullable().optional().describe("Try these sections instead of the saved ones"),
+  }),
+  output: z.object({ started: z.boolean(), reminder: z.object({ id: z.string(), name: z.string() }), to: z.string(), channels: z.array(z.string()), note: z.string() }),
+  async run(ctx, input) {
+    if (!ctx.testReminder) throw new OpError("Test sends aren't available from here");
+    const r = await findReminder(ctx, input.reminderId, input.query);
+    const name = input.to.trim();
+    const household = !name || /^(household|everyone|group|family)$/i.test(name);
+    const person = household ? null : findPerson(householdMembers(await people(ctx)), name);
+    const draft: Record<string, unknown> = {};
+    if (input.prompt !== undefined) draft.prompt = input.prompt?.trim() || null;
+    if (input.message !== undefined) draft.message = input.message?.trim() || null;
+    if (input.blocks !== undefined) draft.blocks = await checkedBlocks(input.blocks);
+    await ctx.testReminder({
+      reminderId: r.id,
+      targetKind: person ? "PERSON" : "GROUP",
+      personId: person?.id ?? null,
+      channels: input.channels,
+      draft: Object.keys(draft).length ? draft : null,
+      requestedBy: ctx.actor.personName ?? ctx.actor.username ?? null,
+    });
+    return {
+      started: true,
+      reminder: { id: r.id, name: r.name },
+      to: person?.name ?? "household",
+      channels: input.channels,
+      note: "Janet is writing it now; it arrives in a minute or two, marked as a test.",
+    };
+  },
+});
+
+export const reminderOps = [listReminders, saveReminder, setReminderStatus, deleteReminder, sendTestReminder] as const;

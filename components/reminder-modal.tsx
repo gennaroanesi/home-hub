@@ -35,6 +35,7 @@ import type { ReminderModalInitialValues, ReminderParentType } from "@/lib/remin
 import type { Schema } from "@/amplify/data/resource";
 import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
 import { ReminderBlocksEditor } from "@/components/reminder-blocks-editor";
+import { ReminderTestButton } from "@/components/reminder-test-button";
 import { parseBlocks, type ReminderBlock } from "@/lib/reminder-blocks";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -73,6 +74,10 @@ function toLocalInput(iso: string | null | undefined): string | null {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+/** Sections as sent: empty ones dropped, a section with only a tool titled by it. */
+const cleanBlocks = (blocks: ReminderBlock[]) =>
+  blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null }));
 
 function splitOffset(minutes: number | null | undefined): { amount: string; unit: string } {
   const m = minutes ?? 0;
@@ -166,7 +171,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      blocks: blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null })),
+      blocks: cleanBlocks(blocks),
       ...(timed
         ? schedule.rrule
           ? { rrule: schedule.rrule, startDate: startDate || null, endDate: endDate || null }
@@ -305,6 +310,15 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
               <Input size="sm" label="Tag (optional)" placeholder="medication, chore…" value={kind} onValueChange={setKind} />
             </ModalBody>
             <ModalFooter>
+              {editing ? (
+                <div className="mr-auto">
+                  <ReminderTestButton
+                    reminderId={editing.id}
+                    people={people}
+                    draft={() => ({ prompt: prompt.trim() || null, message: message.trim() || null, blocks: cleanBlocks(blocks) })}
+                  />
+                </div>
+              ) : null}
               <Button variant="light" onPress={onClose}>
                 Cancel
               </Button>

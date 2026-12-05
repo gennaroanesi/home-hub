@@ -509,6 +509,14 @@ new Policy(agentStack, "ReminderSweepInvokeAgent", {
   statements: [new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] })],
 });
 reminderSweepLambda.addEnvironment("AGENT_FUNCTION_PARAM", agentParamName);
+// Test sends (send_test_reminder, web / phone through the ops Lambda, Janet
+// and the API through the agent) start the sweep asynchronously with a
+// `test` event. The data stack already depends on this one, so the
+// references go that way.
+for (const fn of [opsLambda, agentLambda]) {
+  fn.addEnvironment("REMINDER_SWEEP_FUNCTION", reminderSweepLambda.functionName);
+  fn.addToRolePolicy(new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [reminderSweepLambda.functionArn] }));
+}
 reminderSweepLambda.addToRolePolicy(
   new PolicyStatement({
     actions: ["ssm:GetParameter"],

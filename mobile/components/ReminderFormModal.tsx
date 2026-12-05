@@ -24,7 +24,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import { callOp, type OpCallResult } from "../lib/ops";
 import { useAllPeople } from "../lib/use-people";
 import { PeoplePicker } from "./PeoplePicker";
-import { Chip, fs } from "./finance/ui";
+import { ACCENT, Chip, fs } from "./finance/ui";
 import { DateField, Field, FormSheet, Input, ff } from "./finance/form";
 import {
   CHANNEL_LABELS,
@@ -42,6 +42,8 @@ import { buildScheduleRrule, scheduleModeOf, schedulePartsOf, type ScheduleMode 
 import type { ReminderModalInitialValues, ReminderParentType } from "../../lib/reminder-defaults";
 import type { ReminderBlock } from "../../lib/reminder-blocks";
 import { ReminderBlocksFields } from "./ReminderBlocksFields";
+import { testAudiences } from "../../lib/reminder-delivery";
+import { householdMembers } from "../../lib/household";
 
 /** A reminder as list_reminders returns it (what the phone lists and edits). */
 export type PhoneReminder = Extract<OpCallResult<"list_reminders">, { result: unknown }>["result"]["reminders"][number];
@@ -139,6 +141,10 @@ function TimeField({ value, onChange, onRemove }: { value: string; onChange: (v:
     </>
   );
 }
+
+/** Sections as sent: empty ones dropped, a section with only a tool titled by it. */
+const cleanBlocks = (blocks: ReminderBlock[]) =>
+  blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null }));
 
 export function ReminderFormModal({
   visible,
@@ -264,7 +270,7 @@ export function ReminderFormModal({
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      blocks: blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null })),
+      blocks: cleanBlocks(blocks),
       ...(timed
         ? rrule
           ? { rrule, startDate: startDate || null, endDate: endDate || null }
@@ -281,6 +287,27 @@ export function ReminderFormModal({
     if ("error" in res) return Alert.alert("Couldn't save the reminder", res.error);
     onSaved(res.result.reminder.id);
     onClose();
+  }
+
+  // "Send a test": once now, as written here (unsaved changes included), to the picked audience.
+  const audiences = testAudiences(householdMembers(people).map((p) => ({ id: p.id, name: p.name, email: p.email })));
+  const [testTo, setTestTo] = useState<string>("group:WHATSAPP");
+  const [testing, setTesting] = useState(false);
+  async function sendTest() {
+    const a = audiences.find((x) => x.key === testTo);
+    if (!reminder || !a) return;
+    setTesting(true);
+    const res = await callOp("send_test_reminder", {
+      reminderId: reminder.id,
+      to: a.to,
+      channels: a.channels,
+      prompt: prompt.trim() || null,
+      message: message.trim() || null,
+      blocks: cleanBlocks(blocks),
+    });
+    setTesting(false);
+    if ("error" in res) return Alert.alert("Couldn't send the test", res.error);
+    Alert.alert("Test on its way", `${a.label}. ${res.result.note}`);
   }
 
   async function toggleStatus() {
@@ -465,6 +492,20 @@ export function ReminderFormModal({
       <Field label="Tag (optional)">
         <Input value={kind} onChangeText={setKind} placeholder="medication, chore…" autoCapitalize="none" />
       </Field>
+
+      {reminder && (
+        <Field label="Send a test" hint="Janet writes it now, as she would when it fires, and sends it once, marked as a test. Unsaved changes are used; nothing is saved.">
+          <View style={fs.chipRow}>
+            {audiences.map((a) => (
+              <Chip key={a.key} label={a.label} on={testTo === a.key} onPress={() => setTestTo(a.key)} />
+            ))}
+          </View>
+          <Pressable onPress={() => void sendTest()} disabled={testing} style={[ff.smallBtn, { marginTop: 8, opacity: testing ? 0.5 : 1 }]}>
+            <Ionicons name="flask-outline" size={14} color={ACCENT} />
+            <Text style={ff.smallBtnText}>{testing ? "Sending…" : "Send test"}</Text>
+          </Pressable>
+        </Field>
+      )}
 
       {reminder && (
         <View style={{ gap: 4, marginTop: 8 }}>

@@ -37,3 +37,35 @@ describe("emailHtml", () => {
     expect(html).toContain("Open in Home Hub");
   });
 });
+
+describe("testMessage", () => {
+  it("marks a test, and says so when it would have been skipped", async () => {
+    const { testMessage } = await import("./reminder-delivery");
+    expect(testMessage("Morning summary", { title: "Morning summary", text: "*Good morning!*", pushText: "2 tasks" })).toMatchObject({
+      title: "Test: Morning summary",
+      text: '🧪 _Test of "Morning summary"_\n\n*Good morning!*',
+      pushText: "🧪 2 tasks",
+    });
+    expect(testMessage("Your money heads-up", null).text).toMatch(/nothing would be sent right now/);
+  });
+});
+
+describe("testAudiences", () => {
+  it("the group, every phone, then each person by WhatsApp, phone and (with an address) email", async () => {
+    const { testAudiences } = await import("./reminder-delivery");
+    const list = testAudiences([
+      { id: "g", name: "Gennaro Anesi", email: "g@x.com" },
+      { id: "c", name: "Cristine" },
+    ]);
+    expect(list.map((a) => a.label)).toEqual([
+      "Family WhatsApp group",
+      "Notification on everyone's phone",
+      "Only Gennaro, on WhatsApp",
+      "Only Gennaro's phone (notification)",
+      "Only Gennaro, by email",
+      "Only Cristine, on WhatsApp",
+      "Only Cristine's phone (notification)",
+    ]);
+    expect(list[2]).toMatchObject({ to: "Gennaro Anesi", channels: ["WHATSAPP"] });
+  });
+});

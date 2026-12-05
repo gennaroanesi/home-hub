@@ -2,6 +2,7 @@
 // lib/ops. AppSync has already checked the caller is in home-users.
 // See docs/ops-architecture.md.
 
+import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { S3Client } from "@aws-sdk/client-s3";
 import { Amplify } from "aws-amplify";
 import { generateClient } from "aws-amplify/data";
@@ -11,11 +12,23 @@ import type { Schema } from "../../data/resource";
 import { parseOpInput, runOp } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
 import type { OpVia } from "../../../lib/ops/context.js";
+import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
 const client = generateClient<Schema>();
 const storage = createS3ImageStorage(new S3Client({}), process.env.HOME_HUB_BUCKET);
+
+const lambda = new LambdaClient({});
+
+// send_test_reminder: the reminder sweep writes and delivers it in the
+// background (Janet writing a summary can take longer than AppSync's 30s).
+async function testReminder(test: ReminderTestRequest): Promise<void> {
+  const fn = process.env.REMINDER_SWEEP_FUNCTION;
+  if (!fn) throw new Error("REMINDER_SWEEP_FUNCTION isn't set");
+  const out = await lambda.send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ test })) }));
+  if (out.StatusCode !== 202) throw new Error(`Couldn't start the test (status ${out.StatusCode})`);
+}
 
 interface RunOpArgs {
   name: string;
@@ -31,5 +44,5 @@ export const handler = async (event: { arguments: RunOpArgs; identity?: { userna
   if ("error" in parsed) return parsed;
   // Return the object: AppSync encodes a.json() itself, so a string here
   // would reach the client encoded twice.
-  return runOp({ client, storage, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
+  return runOp({ client, storage, testReminder, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
 };

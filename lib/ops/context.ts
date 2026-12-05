@@ -1,6 +1,8 @@
 // What an op gets to work with. Each surface builds one: the ops Lambda for
 // web/mobile, the agent Lambda for Janet and the Muse API.
 
+import type { ReminderTestRequest } from "../reminder-delivery";
+
 export type OpVia = "web" | "mobile" | "whatsapp" | "api" | "cli";
 
 /** Saves images for ops. Keys come back under `prefix` (e.g. home/wardrobe/). */
@@ -42,6 +44,12 @@ export interface OpContext {
    * invokes wardrobe-suggest asynchronously. The plan row shows progress.
    */
   startTripPlan?: (args: Record<string, unknown>) => Promise<void>;
+  /**
+   * Sends a reminder once now as a test (send_test_reminder), where the
+   * surface can: an async invoke of the reminder sweep, which writes and
+   * delivers it to the picked audience without marking the reminder fired.
+   */
+  testReminder?: (test: ReminderTestRequest) => Promise<void>;
   /** S3 keys of photos sent with the message that triggered the op (Janet). */
   messageImageKeys?: string[];
 }

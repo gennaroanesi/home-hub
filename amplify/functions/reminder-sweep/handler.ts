@@ -16,6 +16,9 @@
 //    queue (the WA bot sends it), Expo push directly, email through SES
 //    from Janet.
 //
+// A test send (send_test_reminder) comes in as a `test` event: written the
+// same way, delivered to the audience picked for the test, nothing marked.
+//
 // Once an hour it also makes sure upcoming trips have their auto
 // checklists, and archives the checklists of trips that are over.
 
@@ -47,7 +50,7 @@ import {
 } from "../../../lib/reminders.js";
 import { blockOn, parseBlocks } from "../../../lib/reminder-blocks.js";
 import { RETIRED_CONTENT_KINDS } from "../../../lib/reminders.js";
-import { type DeliveryPerson, emailHtml, planDelivery } from "../../../lib/reminder-delivery.js";
+import { type DeliveryPerson, type ReminderTestRequest, emailHtml, planDelivery, testMessage } from "../../../lib/reminder-delivery.js";
 import { type LegRow, type ReservationRow, type TripRow, flightText, hotelText, reminderTargets } from "../../../lib/reminder-content.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
@@ -306,10 +309,47 @@ async function markFired(r: Reminder, occurrence: Date, tz: string): Promise<boo
   return !next;
 }
 
+// ── Test sends ───────────────────────────────────────────────────────────
+
+/**
+ * send_test_reminder: write the reminder now, exactly as it would be written
+ * when it fires (unsaved changes from `draft` on top), and send it to the
+ * picked audience marked as a test. The reminder itself isn't touched.
+ */
+async function sendTest(test: ReminderTestRequest, now: Date) {
+  const { data: saved, errors } = await client.models.homeReminder.get({ id: test.reminderId });
+  if (errors?.length || !saved) throw new Error(`No reminder ${test.reminderId}`);
+  const d = test.draft ?? {};
+  const r = {
+    ...saved,
+    ...("prompt" in d ? { prompt: d.prompt ?? null } : {}),
+    ...("message" in d ? { message: d.message ?? null } : {}),
+    ...("blocks" in d ? { blocks: JSON.stringify(parseBlocks(d.blocks)) } : {}),
+  } as Reminder;
+  const people = (await listAll(client.models.homePerson)) as Person[];
+  const household = householdMembers(people) as Person[];
+  const sender = (r.targetKind === "PERSON" && people.find((p) => p.id === r.personId)?.name) || "household";
+  let target: ReminderTarget | null = null;
+  let tripData: TripData = { trips: [], legs: [], reservations: [] };
+  if (r.relativeTo) {
+    // Before a trip / flight / hotel: try it on the next one coming up.
+    tripData = await loadTrips(now);
+    const tz = await getHouseholdTimezone(client);
+    target = reminderTargets(r.relativeTo as RelativeTo, tripData.trips, tripData.legs, tripData.reservations, tz).filter((t) => t.at > now).sort((a, b) => a.at.getTime() - b.at.getTime())[0] ?? null;
+  }
+  const msg = testMessage(r.name, await compose(r, target, tripData, sender));
+  const audience =
+    test.targetKind === "PERSON" ? { targetKind: "PERSON" as const, personId: test.personId, people: household } : { targetKind: "GROUP" as const, groupJid: r.groupJid, people: household };
+  await deliver([r], audience, test.channels, msg, people);
+  console.log(`reminder-sweep: test of ${r.id} (${r.name}) sent to ${test.targetKind === "PERSON" ? test.personId : "household"} by ${test.channels.join("+")}${test.requestedBy ? ` for ${test.requestedBy}` : ""}`);
+  return { test: true, reminderId: r.id };
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────
 
-export const handler: Handler = async (event?: { now?: string; reminderId?: string }) => {
+export const handler: Handler = async (event?: { now?: string; reminderId?: string; test?: ReminderTestRequest }) => {
   const now = event?.now ? new Date(event.now) : new Date();
+  if (event?.test) return sendTest(event.test, now);
   const householdTz = await getHouseholdTimezone(client);
   console.log(`reminder-sweep: ${now.toISOString()} (${householdTz})`);
 
