@@ -12,6 +12,9 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/admin/people?person=p1")).toBe("/more/household?person=p1");
     expect(appRouteForWebPath("/admin/calendar-feeds")).toBe("/more/calendar-feeds");
     expect(appRouteForWebPath("/admin/settings")).toBe("/more/settings");
+    expect(appRouteForWebPath("/photos?album=a1&favorites=1")).toBe("/more/photos?album=a1&favorites=1");
+    expect(appRouteForWebPath("/albums")).toBe("/more/photos?tab=albums");
+    expect(appRouteForWebPath("/albums/a1")).toBe("/more/photos/album/a1");
     expect(appRouteForWebPath("/calendar?event=e1&view=day")).toBe("/calendar?event=e1");
     expect(appRouteForWebPath("/tasks?task=k1")).toBe("/more/tasks?task=k1");
     expect(appRouteForWebPath("/finance/invoices?invoice=v1")).toBe("/finance/invoices?invoice=v1");
