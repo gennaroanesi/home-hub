@@ -9,6 +9,7 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { goFinanceHome } from "../../lib/finance-home";
 
 export default function TabsLayout() {
   return (
@@ -47,6 +48,14 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="finance"
+        // The Finance tab always lands on the Finance home, wherever the
+        // finance stack was left (a screen opened from Home or More).
+        listeners={({ navigation }) => ({
+          tabPress: (e) => {
+            e.preventDefault();
+            goFinanceHome(navigation);
+          },
+        })}
         options={{
           title: "Finance",
           tabBarIcon: ({ color, size }) => (
