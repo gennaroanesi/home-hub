@@ -95,6 +95,15 @@ export function WhatsappHealthCard() {
     // on "Checking…".
     const late: string[] = [];
     const LIMIT = 12_000;
+    // A lookup that throws before it even starts (e.g. a table this build's
+    // amplify_outputs.json doesn't know) must still end the check.
+    const safe = <T,>(start: () => Promise<T>): Promise<T> => {
+      try {
+        return start();
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    };
     const [s, p, f, rep, settings] = await Promise.all([
       withTimeout(
         getWebJson<WhatsappStatus>("/api/whatsapp/status").catch((e) => ({ configured: true, errors: [e instanceof Error ? e.message : String(e)] }) as WhatsappStatus),
@@ -106,16 +115,14 @@ export function WhatsappHealthCard() {
       withTimeout(outboundByStatus(client, "PENDING"), LIMIT, [] as QueueRow[], "the send queue", late),
       withTimeout(outboundByStatus(client, "FAILED", 2), LIMIT, [] as QueueRow[], "failed messages", late),
       withTimeout(
-        client.models.homeBotStatus
-          .get({ id: "whatsapp" })
-          .then((r) => (r.data ? ({ ...r.data, groups: parseBotGroups(r.data.groups) } as unknown as Report) : null)),
+        safe(() => client.models.homeBotStatus.get({ id: "whatsapp" })).then((r) => (r.data ? ({ ...r.data, groups: parseBotGroups(r.data.groups) } as unknown as Report) : null)),
         LIMIT,
         null,
         "the bot's report",
         late,
       ),
       withTimeout(
-        client.models.homeSettings.list({ limit: 10 }).then((r) => r.data?.[0] ?? null),
+        safe(() => client.models.homeSettings.list({ limit: 10 })).then((r) => r.data?.[0] ?? null),
         LIMIT,
         null,
         "household settings",
