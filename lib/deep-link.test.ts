@@ -17,6 +17,7 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/albums")).toBe("/more/photos?tab=albums");
     expect(appRouteForWebPath("/security")).toBe("/more/security");
     expect(appRouteForWebPath("/attachments?type=TRIP")).toBe("/more/attachments?type=TRIP");
+    expect(appRouteForWebPath("/map?floor=f1&room=r2")).toBe("/more/map?floor=f1&room=r2");
     expect(appRouteForWebPath("/albums/a1")).toBe("/more/photos/album/a1");
     expect(appRouteForWebPath("/calendar?event=e1&view=day")).toBe("/calendar?event=e1");
     expect(appRouteForWebPath("/tasks?task=k1")).toBe("/more/tasks?task=k1");

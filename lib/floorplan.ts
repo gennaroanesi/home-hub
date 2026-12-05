@@ -135,9 +135,30 @@ export interface FloorSvgOptions {
   /** Draw the size under each room name (default true). */
   showSizes?: boolean;
   title?: string;
+  /** Leave out the dark-mode styles (the phone app is light only). */
+  lightOnly?: boolean;
 }
 
 const PAD = 2; // feet of margin around the drawing
+
+const DARK_STYLE = `
+    @media (prefers-color-scheme: dark) {
+      .room polygon { fill: #1f2937; stroke: #9ca3af; }
+      .room.kind-closet polygon, .room.kind-storage polygon { fill: #2a2620; }
+      .room.kind-bathroom polygon { fill: #1c2a2e; }
+      .room.kind-garage polygon, .room.kind-hallway polygon, .room.kind-stairs polygon { fill: #232323; }
+      .room.kind-lot polygon { fill: none; stroke: #9ca3af; }
+      .room.kind-footprint polygon { fill: #2b2f36; stroke: #d1d5db; }
+      .room.kind-yard polygon { fill: #1e2b1a; stroke: #4d7a40; }
+      .room.kind-hardscape polygon { fill: #292524; stroke: #57534e; }
+      .hatch line { stroke: #6b7280; }
+      .room.kind-chase polygon { stroke: #6b7280; }
+      .room:hover polygon { fill: #26344a; }
+      .room.selected polygon { fill: #1e3a5f; stroke: #60a5fa; }
+      .label { fill: #f3f4f6; }
+      .size, .scale text { fill: #9ca3af; }
+      .scale line { stroke: #9ca3af; }
+    }`;
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -246,23 +267,7 @@ export function buildFloorSvg(rooms: RoomShape[], opts: FloorSvgOptions = {}): s
     .scale text { fill: #6b7280; text-anchor: start; }
     .badge circle { fill: #2563eb; }
     .badge text { fill: #fff; font-weight: 700; pointer-events: none; }
-    @media (prefers-color-scheme: dark) {
-      .room polygon { fill: #1f2937; stroke: #9ca3af; }
-      .room.kind-closet polygon, .room.kind-storage polygon { fill: #2a2620; }
-      .room.kind-bathroom polygon { fill: #1c2a2e; }
-      .room.kind-garage polygon, .room.kind-hallway polygon, .room.kind-stairs polygon { fill: #232323; }
-      .room.kind-lot polygon { fill: none; stroke: #9ca3af; }
-      .room.kind-footprint polygon { fill: #2b2f36; stroke: #d1d5db; }
-      .room.kind-yard polygon { fill: #1e2b1a; stroke: #4d7a40; }
-      .room.kind-hardscape polygon { fill: #292524; stroke: #57534e; }
-      .hatch line { stroke: #6b7280; }
-      .room.kind-chase polygon { stroke: #6b7280; }
-      .room:hover polygon { fill: #26344a; }
-      .room.selected polygon { fill: #1e3a5f; stroke: #60a5fa; }
-      .label { fill: #f3f4f6; }
-      .size, .scale text { fill: #9ca3af; }
-      .scale line { stroke: #9ca3af; }
-    }`;
+${opts.lightOnly ? "" : DARK_STYLE}`;
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vbX} ${vbY} ${vbW} ${vbH}" width="100%" preserveAspectRatio="xMidYMid meet" role="img"${opts.title ? ` aria-label="${esc(opts.title)}"` : ""}>`,
@@ -581,4 +586,22 @@ export function fitViewBox(points: Point[], full: ViewBox, pad = 0.35, minSize =
   const cx = b.minX + b.width / 2;
   const cy = b.minY + b.depth / 2;
   return clampViewBox({ x: cx - w / 2, y: cy - h / 2, w: Math.min(w, full.w), h: Math.min(h, full.h) }, full);
+}
+
+// ── Room panel (web pages/map.tsx, phone more/map.tsx) ───────────────────────
+
+/** A room row's outline without nulls or broken points. */
+export function roomOutline(points: ReadonlyArray<{ x: number; y: number } | null | undefined> | null | undefined): Point[] {
+  return (points ?? []).filter((p): p is Point => !!p && Number.isFinite(p.x) && Number.isFinite(p.y));
+}
+
+/** "Bedroom · 12' × 14' · 168 sq ft" (sq yd for a yard). */
+export function roomSummary(kind: string | null | undefined, points: Point[]): string {
+  const parts = [kind ? (ROOM_KIND_LABELS[kind as RoomKind] ?? kind) : "Room"];
+  if (points.length >= 3) {
+    parts.push(describeSize(points));
+    if (isRectangle(points)) parts.push(`${Math.round(polygonArea(points)).toLocaleString()} sq ft`);
+    if (kind === "YARD") parts.push(`≈ ${Math.round(squareYards(points))} sq yd`);
+  }
+  return parts.join(" · ");
 }

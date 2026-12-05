@@ -115,6 +115,8 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
       return "/more/home";
     case "security":
       return "/more/security";
+    case "map":
+      return withQuery("/more/map", { floor: q("floor"), room: q("room") });
     case "attachments":
       return withQuery("/more/attachments", { q: q("q"), type: q("type") });
     case "photos":
