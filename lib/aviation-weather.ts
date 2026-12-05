@@ -5,7 +5,7 @@
 // at normal use. Public endpoint, government funded.
 //
 // Used by:
-//   - daily-summary lambda (morning briefing weather section)
+//   - the morning summary reminder's Weather section (via the tool)
 //   - agent lambda (Janet's get_weather_briefing tool)
 //   - anything in the Next.js app that wants current weather
 //

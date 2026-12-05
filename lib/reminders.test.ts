@@ -59,7 +59,9 @@ describe("bundling and checks", () => {
     expect(reminderProblem({ name: "x", message: "hi" })).toMatch(/when/);
     expect(reminderProblem({ name: "x", contentKind: "FLIGHT", rrule: "RRULE:FREQ=DAILY" })).toMatch(/before each flight/);
     expect(reminderProblem({ name: "x", contentKind: "FLIGHT", relativeTo: "TRIP" })).toMatch(/before each flight/);
-    expect(reminderProblem({ name: "x", contentKind: "WEEK_PLAN", rrule: "RRULE:FREQ=WEEKLY;BYDAY=SU;BYHOUR=17;BYMINUTE=0" })).toBeNull();
+    expect(reminderProblem({ name: "x", contentKind: "WEEK_PLAN", rrule: "RRULE:FREQ=WEEKLY;BYDAY=SU;BYHOUR=17;BYMINUTE=0" })).toMatch(/sections and a prompt/);
+    expect(reminderProblem({ name: "x", blocks: [{ id: "w", title: "Week", tool: "get_week_plan" }], rrule: "RRULE:FREQ=WEEKLY;BYDAY=SU;BYHOUR=17;BYMINUTE=0" })).toBeNull();
+    expect(reminderProblem({ name: "x", blocks: [{ id: "w", title: "Week", tool: "get_week_plan", enabled: false }], rrule: "RRULE:FREQ=DAILY" })).toMatch(/what it sends/);
     expect(reminderProblem({ name: "x", prompt: "What's coming?", relativeTo: "HOTEL", offsetMinutes: 1440 })).toBeNull();
     expect(offsetLabel(1440)).toBe("1 day");
     expect(offsetLabel(300)).toBe("5 hours");

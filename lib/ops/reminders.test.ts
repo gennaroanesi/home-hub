@@ -87,30 +87,34 @@ describe("save_reminder", () => {
   });
 });
 
-describe("morning summary options", () => {
-  const morning = { id: "m", name: "Morning summary", contentKind: "MORNING_SUMMARY", rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0", status: "PENDING", targetKind: "GROUP", scheduledAt: "2026-12-03T12:00:00Z" };
+describe("reminders made of sections", () => {
+  const blocks = [
+    { id: "week", title: "The week", tool: "get_week_plan" },
+    { id: "money", title: "Money", tool: "get_money_brief", input: { ledger: "household" }, verbatim: true },
+  ];
 
-  it("patches only the keys passed; null puts one back to its default", async () => {
-    const { ctx, rows } = setup([morning]);
-    let out: any = await runOp(ctx, "save_reminder", { reminderId: "m", options: { sections: { weather: false }, money: { personal: false, lowWithinDays: 7 } } });
+  it("saves sections with a prompt, and lists them back", async () => {
+    const { ctx, rows } = setup();
+    const out: any = await runOp(ctx, "save_reminder", { name: "Week ahead", blocks, prompt: "Short; SKIP if the week is reviewed.", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17;BYMINUTE=0" });
     expect(out.error).toBeUndefined();
-    expect(out.result.reminder.options).toEqual({ sections: { weather: false }, money: { personal: false, lowWithinDays: 7 } });
-    expect(out.result.reminder.optionsSummary).toBe("without Weather; money: personal off, dips within 7 days");
-    out = await runOp(ctx, "save_reminder", { reminderId: "m", options: { money: { personal: null } } });
-    expect(out.result.reminder.options).toEqual({ sections: { weather: false }, money: { lowWithinDays: 7 } });
-    out = await runOp(ctx, "save_reminder", { reminderId: "m", options: null });
-    expect(out.result.reminder.options).toEqual({});
-    expect(rows[0].options).toBeNull();
+    expect(out.result.reminder.blocks).toEqual([
+      { id: "week", title: "The week", tool: "get_week_plan", input: null, instructions: null, verbatim: null, enabled: null },
+      { id: "money", title: "Money", tool: "get_money_brief", input: { ledger: "household" }, instructions: null, verbatim: true, enabled: null },
+    ]);
+    expect(JSON.parse(rows[0].blocks)).toHaveLength(2);
+    const cleared: any = await runOp(ctx, "save_reminder", { reminderId: rows[0].id, blocks: null });
+    expect(cleared.result.reminder.blocks).toEqual([]);
+    expect(rows[0].blocks).toBeNull();
   });
 
-  it("only the morning summary and week plan take options, each its own", async () => {
+  it("refuses a section fed by a tool that changes things, and the retired built-ins", async () => {
     const { ctx } = setup();
-    const out: any = await runOp(ctx, "save_reminder", { name: "x", message: "hi", rrule: "FREQ=DAILY", options: { sections: { weather: false } } });
-    expect(out.error).toMatch(/only for MORNING_SUMMARY, WEEK_PLAN/);
-    const wrong: any = await runOp(ctx, "save_reminder", { name: "Week", contentKind: "WEEK_PLAN", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17", options: { money: { personal: false } } });
-    expect(wrong.error).toMatch(/takes options week, not money/);
-    const ok: any = await runOp(ctx, "save_reminder", { name: "Week", contentKind: "WEEK_PLAN", rrule: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=17", options: { week: { pets: false } } });
-    expect(ok.result.reminder.options).toEqual({ week: { pets: false } });
+    const bad: any = await runOp(ctx, "save_reminder", { name: "x", blocks: [{ id: "a", title: "A", tool: "save_reminder" }], rrule: "FREQ=DAILY" });
+    expect(bad.error).toMatch(/can only read/);
+    const odd: any = await runOp(ctx, "save_reminder", { name: "x", blocks: [{ id: "a", title: "A", tool: "create_task" }], rrule: "FREQ=DAILY" });
+    expect(odd.error).toMatch(/isn't a read tool/);
+    const old: any = await runOp(ctx, "save_reminder", { name: "x", contentKind: "MORNING_SUMMARY", rrule: "FREQ=DAILY" });
+    expect(old.error).toBeDefined();
   });
 });
 

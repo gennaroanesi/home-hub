@@ -39,6 +39,7 @@ import {
   shiftCareTimeline,
   ymdInTimezone,
 } from "../../../lib/pregnancy.js";
+import { blockOn, composeRequest, finishComposed, parseBlocks, resolveBlockInput, type GatheredBlock } from "../../../lib/reminder-blocks.js";
 import {
   completeCareItem,
   linkVisitToCareItem,
@@ -4745,7 +4746,7 @@ const REMINDER_TOOLS = tools.filter((t) => {
 });
 const REMINDER_INSTRUCTIONS = `
 
-You are writing the message of a scheduled reminder, not chatting. Look up whatever the instructions need with the tools (they only read), then answer with ONLY the message to send: no preamble, no "here's your reminder", no questions back (nobody will answer). It's delivered on WhatsApp, as a phone notification and by email, so keep WhatsApp-style formatting (*bold*, "• " bullets), lead with what matters most, and keep it short unless the instructions ask for detail. Amounts and dates exact; if something couldn't be found, say so in a word instead of guessing.`;
+You are writing the message of a scheduled reminder, not chatting. Look up whatever the instructions need with the tools (they only read), then answer with ONLY the message to send (plus the PUSH line, or SKIP, when the request asks for them): no preamble, no "here's your reminder", no questions back (nobody will answer). It's delivered on WhatsApp, as a phone notification and by email, so keep WhatsApp-style formatting (*bold*, "• " bullets), lead with what matters most, and keep it short unless the instructions ask for detail. Amounts and dates exact; if something couldn't be found, say so in a word instead of guessing.`;
 // What the OpenAPI spec and the CLI read: ops add output schema and access.
 const API_TOOL_LISTING = API_TOOLS.map((t) => {
   const op = findOp(t.name);
@@ -4802,20 +4803,45 @@ async function handleApiTool(payload: {
 // background run writes the reply as a homeAgentMessage row in that
 // conversation, which the chat polls for (lib/agent-chat.ts).
 /**
- * A reminder's message from its prompt (reminder sweep, lib/reminders.ts):
- * Janet answers with read-only tools and her reply is the message. `context`
- * is the built-in content to start from, if any. Returns { text }.
+ * A reminder's message (reminder sweep, lib/reminders.ts): the reminder's
+ * blocks (lib/reminder-blocks.ts) are loaded by running their read tools,
+ * then Janet writes the message from its prompt (the master prompt), the
+ * fixed message, the built-in content (`context`) and the sections. Returns
+ * { text, push } or { skipped: true } when Janet answers SKIP.
  */
-async function composeReminder(input: { prompt: string; context?: string | null; sender?: string | null; reminderName?: string | null }, context?: any): Promise<{ text: string }> {
-  const message = [
-    `Reminder: ${input.reminderName ?? "(unnamed)"}`,
-    input.context?.trim() ? `Starting point (built-in content for this reminder):\n${input.context.trim()}` : null,
-    `Instructions: ${input.prompt}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const res = (await handler({ arguments: { message, sender: input.sender ?? "household", chatContext: JSON.stringify({ channel: "REMINDER", chatJid: null }) } }, context)) as AgentResponse;
-  return { text: res?.message?.trim() ?? "" };
+async function composeReminder(
+  input: { prompt?: string | null; context?: string | null; message?: string | null; blocks?: unknown; sender?: string | null; reminderName?: string | null },
+  context?: any,
+): Promise<{ text: string; push?: string | null; skipped?: boolean }> {
+  const sender = input.sender ?? "household";
+  const today = ymdInTimezone(HOUSEHOLD_TZ);
+  const toolCtx: ToolContext = { attachments: [], chatContext: { channel: "REMINDER", chatJid: null }, sender, currentImageKeys: [], currentFiles: [] };
+  const allowed = new Set(REMINDER_TOOLS.map((t) => t.name));
+  const gathered: GatheredBlock[] = await Promise.all(
+    parseBlocks(input.blocks)
+      .filter(blockOn)
+      .map(async (block): Promise<GatheredBlock> => {
+        if (!block.tool) return { block };
+        if (!allowed.has(block.tool)) return { block, error: `${block.tool} isn't a read tool` };
+        try {
+          const raw = await executeTool(block.tool, resolveBlockInput(block.input, today), toolCtx);
+          let data: unknown = raw;
+          try {
+            data = JSON.parse(raw);
+          } catch {
+            // plain text result
+          }
+          const err = data && typeof data === "object" && "error" in (data as any) && Object.keys(data as any).length <= 2 ? String((data as any).error) : null;
+          return err ? { block, error: err } : { block, data };
+        } catch (err) {
+          return { block, error: err instanceof Error ? err.message : String(err) };
+        }
+      }),
+  );
+  const message = composeRequest({ name: input.reminderName ?? "(unnamed)", prompt: input.prompt, message: input.message, context: input.context, today, blocks: gathered });
+  const res = (await handler({ arguments: { message, sender, chatContext: JSON.stringify({ channel: "REMINDER", chatJid: null }) } }, context)) as AgentResponse;
+  const done = finishComposed(res?.message ?? "", gathered);
+  return done ? { text: done.text, push: done.push } : { text: "", skipped: true };
 }
 
 async function startWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<AgentResponse & { pending: boolean }> {

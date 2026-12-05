@@ -6,9 +6,10 @@
 //    reminders before each trip / flight / hotel fire once per target
 //    (firedFor), to the trip's participants.
 //  - The message is the fixed text, a built-in (trip checklist, flight,
-//    hotel, week plan via week-review, morning summary via daily-summary),
-//    or Janet's answer to the reminder's prompt (the agent Lambda's
-//    composeReminder: read-only tools).
+//    hotel), or Janet's message from the reminder's sections and prompt (the
+//    agent Lambda's composeReminder runs each section's read tool, then
+//    writes it; lib/reminder-blocks.ts). The morning summary and the week
+//    plan are reminders like that.
 //  - Plain-message reminders due together for the same people and channels
 //    go out as one message (medications taken at the same time).
 //  - Delivery (lib/reminder-delivery.ts): WhatsApp through the outbound
@@ -44,7 +45,8 @@ import {
   relativeDue,
   timedDue,
 } from "../../../lib/reminders.js";
-import { parseReminderOptions } from "../../../lib/reminder-options.js";
+import { blockOn, parseBlocks } from "../../../lib/reminder-blocks.js";
+import { RETIRED_CONTENT_KINDS } from "../../../lib/reminders.js";
 import { type DeliveryPerson, emailHtml, planDelivery } from "../../../lib/reminder-delivery.js";
 import { type LegRow, type ReservationRow, type TripRow, flightText, hotelText, reminderTargets } from "../../../lib/reminder-content.js";
 
@@ -131,44 +133,44 @@ async function builtIn(r: Reminder, target: ReminderTarget | null, data: TripDat
       const res = target && data.reservations.find((x) => `res:${x.id}` === target.key);
       return res ? { ...hotelText(res, trip?.name ?? ""), link: tripLink } : undefined;
     }
-    case "WEEK_PLAN": {
-      const out = await invokeJson<{ skipped?: string; text?: string; weekStart?: string }>(process.env.WEEK_REVIEW_FUNCTION, { dryRun: true, options: parseReminderOptions(r.options) });
-      if (out?.skipped) return null;
-      if (!out?.text) return undefined;
-      return { title: "The week ahead", text: out.text, link: `${APP_URL}/week${out.weekStart ? `?week=${out.weekStart}` : ""}` };
-    }
-    case "MORNING_SUMMARY": {
-      const out = await invokeJson<{ whatsappText?: string; pushTitle?: string; pushBody?: string }>(process.env.DAILY_SUMMARY_FUNCTION, { compose: true, options: parseReminderOptions(r.options) });
-      if (!out?.whatsappText) return undefined;
-      return { title: out.pushTitle || "Good morning", text: out.whatsappText, pushText: out.pushBody, link: APP_URL };
-    }
     default:
       return undefined;
   }
 }
 
 async function compose(r: Reminder, target: ReminderTarget | null, data: TripData, sender: string): Promise<Composed | null> {
+  if (r.contentKind && (RETIRED_CONTENT_KINDS as readonly string[]).includes(r.contentKind) && !parseBlocks(r.blocks).length) {
+    // The morning summary / week plan became blocks + a prompt: an old row isn't sent until rewritten (scripts/migrate-reminder-blocks.ts).
+    console.warn(`reminder-sweep: ${r.id} (${r.name}) still has the retired built-in ${r.contentKind}; not sent`);
+    return null;
+  }
   const base = r.contentKind ? await builtIn(r, target, data) : undefined;
   if (base === null) return null;
   const message = r.message?.trim() || null;
   const fallbackTitle = target ? `${r.name}: ${target.label}` : r.name;
-  if (r.prompt?.trim()) {
+  const blocks = parseBlocks(r.blocks).filter(blockOn);
+  if (r.prompt?.trim() || blocks.length) {
+    // Janet writes it: the sections' tools run in the agent, the prompt is the master prompt.
     const context = [
       target ? `This reminder is for ${target.label}, at ${target.at.toISOString()} (${r.offsetMinutes ? `${offsetLabel(r.offsetMinutes)} from now` : "now"}).` : null,
-      message,
-      base?.text ?? null,
+      base?.text ? `Built-in content:\n${base.text}` : null,
     ]
       .filter(Boolean)
       .join("\n\n");
     try {
-      const out = await invokeJson<{ text?: string }>(await agentFunctionName(), {
-        composeReminder: { prompt: r.prompt, context: context || null, sender, reminderName: r.name },
+      const out = await invokeJson<{ text?: string; push?: string | null; skipped?: boolean }>(await agentFunctionName(), {
+        composeReminder: { prompt: r.prompt ?? null, message, blocks, context: context || null, sender, reminderName: r.name },
       });
-      if (out?.text?.trim()) return { title: base?.title ?? fallbackTitle, text: out.text.trim(), link: base?.link ?? null };
+      if (out?.skipped) {
+        console.log(`reminder-sweep: ${r.id} (${r.name}) skipped: nothing worth sending`);
+        return null;
+      }
+      if (out?.text?.trim()) return { title: base?.title ?? fallbackTitle, text: out.text.trim(), pushText: out.push ?? undefined, link: base?.link ?? null };
     } catch (err) {
       console.warn(`reminder-sweep: Janet couldn't write ${r.id}:`, err);
     }
-    // Janet failed: send what we have rather than nothing.
+    // Janet failed: send what we have rather than nothing (a sections-only reminder has nothing of its own).
+    if (!base && !message) return null;
   }
   if (base) return message ? { ...base, text: `${message}\n\n${base.text}`, pushText: base.pushText ? `${message} ${base.pushText}` : undefined } : base;
   return { title: fallbackTitle, text: message || r.name };

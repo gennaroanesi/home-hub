@@ -8,7 +8,6 @@
 //
 // This module consolidates logic that was previously duplicated in:
 //   - amplify/functions/reminder-sweep/handler.ts
-//   - amplify/functions/daily-summary/handler.ts
 //   - amplify/functions/agent/handler.ts
 //   - pages/reminders.tsx
 //   - components/schedule-picker.tsx

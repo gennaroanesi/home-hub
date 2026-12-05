@@ -21,13 +21,23 @@ import {
   reminderProblem,
 } from "../reminders";
 import { legInstant } from "../trip-prep";
-import { CONTENT_KINDS_WITH_OPTIONS, OPTION_GROUPS, describeOptions, mergeReminderOptions, parseReminderOptions } from "../reminder-options";
-import { reminderOptionsPatchSchema, reminderOptionsSchema } from "../reminder-options-schema";
+import { addDaysYmd, ymdInTimezone } from "../pregnancy";
+import { parseBlocks } from "../reminder-blocks";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Person = { id: string; name: string; defaultTimezone?: string | null; active?: boolean | null; groups?: (string | null)[] | null; cognitoUsername?: string | null };
+
+const BlockSchema = z.object({
+  id: z.string().describe("Stable id within the reminder, e.g. 'weather'"),
+  title: z.string().describe("Section title, e.g. 'Weather'"),
+  tool: z.string().nullable().optional().describe("Read tool that feeds it; none = written from instructions alone"),
+  input: z.record(z.string(), z.unknown()).nullable().optional().describe("The tool's input; {{today}}, {{today+N}} are filled in"),
+  instructions: z.string().nullable().optional().describe("How to write the section"),
+  verbatim: z.boolean().nullable().optional().describe("Put the tool's text in exactly (get_money_brief)"),
+  enabled: z.boolean().nullable().optional().describe("false = kept but left out"),
+});
 
 const ReminderOut = z.object({
   id: z.string(),
@@ -40,8 +50,7 @@ const ReminderOut = z.object({
   message: z.string().nullable(),
   contentKind: z.string().nullable(),
   prompt: z.string().nullable(),
-  options: reminderOptionsSchema.describe("Settings of the built-in content (MORNING_SUMMARY: sections, money; WEEK_PLAN: week); {} = defaults"),
-  optionsSummary: z.string().describe("What the options change from the defaults, in words; '' = defaults"),
+  blocks: z.array(BlockSchema).describe("The content's sections, in order (see save_reminder)"),
   channels: z.array(z.string()).describe("[] = the person's defaults (WhatsApp + phone notification)"),
   rrule: z.string().nullable(),
   scheduledAt: z.string().nullable(),
@@ -98,8 +107,7 @@ function out(r: any, folks: Person[], householdTz: string, targets: ((k: Relativ
     message: r.message ?? null,
     contentKind: r.contentKind ?? null,
     prompt: r.prompt ?? null,
-    options: parseReminderOptions(r.options),
-    optionsSummary: describeOptions(parseReminderOptions(r.options)),
+    blocks: parseBlocks(r.blocks),
     channels: (r.channels ?? []).filter(Boolean),
     rrule: r.rrule ?? null,
     scheduledAt: r.scheduledAt ?? null,
@@ -143,6 +151,7 @@ export const listReminders = defineOp({
     query: z.string().optional().describe("Words in the name."),
     parentType: z.enum(["TASK", "EVENT", "TRIP"]).optional().describe("Only reminders belonging to this kind of record."),
     parentId: z.string().optional().describe("Only reminders belonging to this task / event / trip (its page's Reminders)."),
+    firesOn: z.string().optional().describe("Only reminders that fire on this day: 'today', 'tomorrow' or YYYY-MM-DD (household time)."),
   }),
   output: z.object({ reminders: z.array(ReminderOut) }),
   async run(ctx, input) {
@@ -162,7 +171,12 @@ export const listReminders = defineOp({
       return words.every((w) => r.name.toLowerCase().includes(w));
     });
     const targets = picked.some((r) => r.relativeTo && r.status === "PENDING") ? await loadTargets(ctx, tz) : null;
-    const list = picked.map((r) => out(r, folks, tz, targets));
+    let list = picked.map((r) => out(r, folks, tz, targets));
+    if (input.firesOn) {
+      const today = ymdInTimezone(tz);
+      const day = input.firesOn === "today" ? today : input.firesOn === "tomorrow" ? addDaysYmd(today, 1) : input.firesOn;
+      list = list.filter((r) => r.next && ymdInTimezone(tz, new Date(r.next)) === day);
+    }
     list.sort((a, b) => (a.next ?? "9999").localeCompare(b.next ?? "9999") || a.name.localeCompare(b.name));
     return { reminders: list };
   },
@@ -174,7 +188,7 @@ export const saveReminder = defineOp({
   access: "write",
   description: `Create or change a reminder. Each reminder is ONE schedule and ONE message; for several things (a medication list) make one reminder per thing: ones due at the same time for the same person go out together as one message.
 When: \`at\` once (ISO datetime; without an offset it's read in the person's / household's local time), or \`rrule\` repeating ('RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=0', in local time) with optional startDate / endDate (a 10-day course), or \`relativeTo\` TRIP / FLIGHT / HOTEL + \`offsetMinutes\` = that long before EACH upcoming trip start (first leg's departure), flight or hotel check-in (one rule covers them all; it goes to the trip's participants).
-What: \`message\` (fixed text), and/or \`contentKind\` (a built-in: TRIP_CHECKLIST = what's still unchecked on the trip's checklists, FLIGHT = the flight's details + check-in nudge, HOTEL = the hotel's check-in time and confirmation, all three only with the matching relativeTo; WEEK_PLAN = the coming week's plan, skipped once reviewed (its \`options\` pick what it lists); MORNING_SUMMARY = the morning summary; its \`options\` pick its sections and money rules), and/or \`prompt\`: instructions Janet follows at send time, looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
+What: \`message\` (fixed text), and/or \`contentKind\` (a built-in: TRIP_CHECKLIST = what's still unchecked on the trip's checklists, FLIGHT = the flight's details + check-in nudge, HOTEL = the hotel's check-in time and confirmation, all three only with the matching relativeTo), and/or \`blocks\`: sections, each fed by a read tool, that Janet writes up at send time (the morning summary and the week plan are reminders like this), and/or \`prompt\`: the instructions Janet follows at send time (with blocks, the master prompt: tone, order, length, when to answer SKIP so nothing is sent), looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
 To: personName, or the household (default). Channels: PUSH (phone notification), WHATSAPP, EMAIL; omit for the person's defaults (WhatsApp + phone, never email).
 Changing one: pass reminderId and only the fields to change (null clears).`,
   input: z.object({
@@ -183,10 +197,13 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     message: z.string().nullable().optional(),
     contentKind: z.enum(CONTENT_KINDS).nullable().optional(),
     prompt: z.string().nullable().optional(),
-    options: reminderOptionsPatchSchema
+    blocks: z
+      .array(BlockSchema)
       .nullable()
       .optional()
-      .describe("For MORNING_SUMMARY (sections, money) and WEEK_PLAN (week) reminders: what the message includes. Only the keys passed change; a key set to null goes back to its default; options: null resets all. E.g. {sections:{weather:false}}, {money:{personal:false}}, {money:{lowWithinDays:7, hotShare:0.8}}, {week:{pets:false, sendIfReviewed:true}}"),
+      .describe(
+        "The content as sections, in order; replaces the whole list (null clears). Each: id, title, tool (one of Janet's read tools: get_week_plan, get_money_brief, get_weather_briefing, get_pregnancy_status, list_tasks, list_calendar_events, list_calendar_days, list_trips, get_home_devices, list_reminders, get_finance_summary…), input (that tool's input; strings may use {{today}}, {{today+1}}), instructions (how to write it), verbatim (put the tool's exact text in, for money), enabled. At send time the tools run and Janet writes the message following \`prompt\`. To change one section, read the list with list_reminders and send it back changed.",
+      ),
     at: z.string().nullable().optional().describe("One-time: ISO datetime"),
     rrule: z.string().nullable().optional(),
     startDate: z.string().nullable().optional().describe("YYYY-MM-DD"),
@@ -225,19 +242,15 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     set("parentId", input.parentId);
     if (input.channels !== undefined) patch.channels = input.channels ?? [];
     if (input.status) patch.status = input.status;
-    if (input.options !== undefined) {
-      const kind = input.contentKind !== undefined ? input.contentKind : existing?.contentKind;
-      const next = mergeReminderOptions(parseReminderOptions(existing?.options), input.options);
-      const allowed: string[] = (OPTION_GROUPS as Record<string, string[]>)[kind ?? ""] ?? [];
-      const wrong = Object.keys(next).filter((g) => !allowed.includes(g));
-      if (wrong.length) {
-        throw new OpError(
-          allowed.length
-            ? `A ${kind} reminder takes options ${allowed.join(", ")}, not ${wrong.join(", ")}`
-            : `Options are only for ${CONTENT_KINDS_WITH_OPTIONS.join(", ")} reminders`,
-        );
+    if (input.blocks !== undefined) {
+      const blocks = parseBlocks(input.blocks ?? []);
+      const { findOp } = await import("./registry"); // lazy: the registry imports this file
+      for (const b of blocks) {
+        const op = b.tool ? findOp(b.tool) : null;
+        if (b.tool && op && op.access !== "read") throw new OpError(`Section "${b.title}": ${b.tool} changes things; a section can only read`);
+        if (b.tool && !op && !/^(list|get)_[a-z_]+$/.test(b.tool)) throw new OpError(`Section "${b.title}": ${b.tool} isn't a read tool (list_… / get_…)`);
       }
-      patch.options = Object.keys(next).length ? JSON.stringify(next) : null;
+      patch.blocks = blocks.length ? JSON.stringify(blocks) : null;
     }
     if (input.personId !== undefined) {
       if (!input.personId) Object.assign(patch, { targetKind: "GROUP", personId: null });

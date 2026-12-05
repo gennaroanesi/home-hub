@@ -1,7 +1,6 @@
 import { type ClientSchema, a, defineData } from "@aws-amplify/backend";
 import { homeAgent } from "../functions/agent/resource";
 import { recurringTasks } from "../functions/recurring-tasks/resource";
-import { dailySummary } from "../functions/daily-summary/resource";
 import { faceDetector } from "../functions/face-detector/resource";
 import { retroactiveFaceMatch } from "../functions/retroactive-face-match/resource";
 import { hassSync } from "../functions/hass-sync/resource";
@@ -16,7 +15,6 @@ import { wardrobeSuggest } from "../functions/wardrobe-suggest/resource";
 import { ops } from "../functions/ops/resource";
 import { wardrobeTryOn } from "../functions/wardrobe-try-on/resource";
 import { financeSync } from "../functions/finance-sync/resource";
-import { weekReview } from "../functions/week-review/resource";
 import { paycheckProcessor } from "../functions/paycheck-processor/resource";
 import { invoiceProcessor } from "../functions/invoice-processor/resource";
 
@@ -2557,9 +2555,10 @@ const schema = a
         message: a.string(),
         contentKind: a.string(),
         prompt: a.string(),
-        // Settings for the built-in content (lib/reminder-options.ts): the
-        // morning summary's sections and money rules.
-        options: a.json(),
+        // The content as building blocks (lib/reminder-blocks.ts): ordered
+        // sections, each fed by one of Janet's read tools; with `prompt` as
+        // the master prompt, Janet writes the message at send time.
+        blocks: a.json(),
         channels: a.string().array(),
         rrule: a.string(),
         startDate: a.date(),
@@ -2910,7 +2909,6 @@ const schema = a
   .authorization((allow) => [
     allow.resource(homeAgent),
     allow.resource(recurringTasks),
-    allow.resource(dailySummary),
     allow.resource(faceDetector),
     allow.resource(retroactiveFaceMatch),
     allow.resource(hassSync),
@@ -2925,7 +2923,6 @@ const schema = a
     allow.resource(wardrobeTryOn),
     allow.resource(ops),
     allow.resource(financeSync),
-    allow.resource(weekReview),
     allow.resource(paycheckProcessor),
     allow.resource(invoiceProcessor),
   ]);

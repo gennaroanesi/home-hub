@@ -34,8 +34,8 @@ import { callOp } from "@/lib/ops-client";
 import type { ReminderModalInitialValues, ReminderParentType } from "@/lib/reminder-defaults";
 import type { Schema } from "@/amplify/data/resource";
 import { EndDateInput, endsBeforeStart } from "@/components/clear-field-button";
-import { MorningSummaryOptionsEditor, WeekPlanOptionsEditor } from "@/components/reminder-options-editor";
-import { CONTENT_KINDS_WITH_OPTIONS, fullOptionsPatch, parseReminderOptions, type ReminderOptions } from "@/lib/reminder-options";
+import { ReminderBlocksEditor } from "@/components/reminder-blocks-editor";
+import { parseBlocks, type ReminderBlock } from "@/lib/reminder-blocks";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -94,7 +94,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
   const [message, setMessage] = useState("");
   const [contentKind, setContentKind] = useState<ContentKind | "">("");
   const [prompt, setPrompt] = useState("");
-  const [options, setOptions] = useState<ReminderOptions>({});
+  const [blocks, setBlocks] = useState<ReminderBlock[]>([]);
   const [targetKind, setTargetKind] = useState<"GROUP" | "PERSON">("GROUP");
   const [personId, setPersonId] = useState("");
   const [channels, setChannels] = useState<ReminderChannel[]>([]);
@@ -128,7 +128,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     setMessage(r?.message ?? (legacy.length ? legacy.map((i) => [i.name, i.notes].filter(Boolean).join(", ")).join("\n") : initialValues?.message ?? ""));
     setContentKind((r?.contentKind as ContentKind) ?? "");
     setPrompt(r?.prompt ?? "");
-    setOptions(parseReminderOptions(r?.options));
+    setBlocks(parseBlocks(r?.blocks));
     setTargetKind(((r?.targetKind ?? initialValues?.targetKind) as "GROUP" | "PERSON") ?? "GROUP");
     setPersonId(r?.personId ?? initialValues?.personId ?? "");
     setChannels(((r?.channels ?? []) as string[]).filter((c): c is ReminderChannel => (REMINDER_CHANNELS as readonly string[]).includes(c)));
@@ -141,9 +141,6 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     const needs = CONTENT_NEEDS[k];
     return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
   });
-
-  // The built-in picked, when it has settings of its own.
-  const optionKind = contentKind && builtIns.includes(contentKind) ? (CONTENT_KINDS_WITH_OPTIONS as readonly string[]).includes(contentKind) ? (contentKind as (typeof CONTENT_KINDS_WITH_OPTIONS)[number]) : null : null;
 
   async function save(onClose: () => void) {
     if (targetKind === "PERSON" && !personId) {
@@ -169,7 +166,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      ...(optionKind ? { options: fullOptionsPatch(options, optionKind) } : editing?.options ? { options: null } : {}),
+      blocks: blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null })),
       ...(timed
         ? schedule.rrule
           ? { rrule: schedule.rrule, startDate: startDate || null, endDate: endDate || null }
@@ -242,24 +239,37 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
               <section className="space-y-2">
                 <p className="text-sm font-medium">What it sends</p>
                 <Textarea size="sm" label="Message" placeholder="Ibuprofen 600mg, with food" minRows={1} value={message} onValueChange={setMessage} />
-                <Select
-                  size="sm"
-                  label="Built-in content (optional)"
-                  selectedKeys={contentKind && builtIns.includes(contentKind) ? [contentKind] : []}
-                  onChange={(e) => setContentKind((e.target.value as ContentKind) || "")}
-                >
-                  {builtIns.map((k) => (
-                    <SelectItem key={k}>{CONTENT_LABELS[k]}</SelectItem>
-                  ))}
-                </Select>
-                {optionKind === "MORNING_SUMMARY" && <MorningSummaryOptionsEditor value={options} onChange={setOptions} />}
-                {optionKind === "WEEK_PLAN" && <WeekPlanOptionsEditor value={options} onChange={setOptions} />}
+                {builtIns.length > 0 && (
+                  <Select
+                    size="sm"
+                    label="Built-in content (optional)"
+                    selectedKeys={contentKind && builtIns.includes(contentKind) ? [contentKind] : []}
+                    onChange={(e) => setContentKind((e.target.value as ContentKind) || "")}
+                  >
+                    {builtIns.map((k) => (
+                      <SelectItem key={k}>{CONTENT_LABELS[k]}</SelectItem>
+                    ))}
+                  </Select>
+                )}
+                <div>
+                  <p className="text-sm">Sections</p>
+                  <p className="text-xs text-default-400 mb-2">Each section loads its data when the reminder fires; Janet writes it up following the instructions below.</p>
+                  <ReminderBlocksEditor value={blocks} onChange={setBlocks} />
+                </div>
                 <Textarea
                   size="sm"
-                  label="Ask Janet (optional)"
-                  placeholder="What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?"
-                  description="Janet answers this when it fires, looking up live data. She only reads; she can't change anything."
-                  minRows={2}
+                  label={blocks.length ? "Instructions for Janet" : "Ask Janet (optional)"}
+                  placeholder={
+                    blocks.length
+                      ? "Warm greeting with the date, then the sections in order with *bold* titles. Under 300 words, plain text. If nothing needs attention, answer SKIP."
+                      : "What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?"
+                  }
+                  description={
+                    blocks.length
+                      ? "The whole message: tone, order, length, and when to send nothing (SKIP). She only reads; she can't change anything."
+                      : "Janet answers this when it fires, looking up live data. She only reads; she can't change anything."
+                  }
+                  minRows={blocks.length ? 4 : 2}
                   value={prompt}
                   onValueChange={setPrompt}
                 />

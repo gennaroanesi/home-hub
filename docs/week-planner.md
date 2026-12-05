@@ -29,13 +29,13 @@ double-booked, who each family-calendar event is for, and where Dolce is
   `--remove`) seeds this week and next with the cases above.
 - **Janet / API / `hh`:** the same ops ("who's in the office Thursday?",
   "Dolce has daycare Wednesday", "the dentist on Friday is Cris's").
-- **The week plan reminder** (a `homeReminder` with built-in WEEK_PLAN;
-  the reminder sweep runs week-review `{dryRun}`): WhatsApp to the household
-  group with the week's headline and what needs attention, linking to
-  `/week`. Skipped when the week is already marked reviewed. What it lists,
-  and whether it still goes once reviewed, is the reminder's `options.week`
-  (lib/reminder-options.ts), set in its web / phone editor or by Janet
-  (`save_reminder` `options: {week: {...}}`).
+- **The week plan reminder** (an ordinary `homeReminder`, Sun 5pm: a
+  `get_week_plan` section plus a "Needs a decision" one, and a prompt;
+  lib/reminder-blocks.ts): Janet writes the WhatsApp to the household group
+  with the week's headline and what needs attention, linking to `/week`, and
+  answers SKIP when the week is already marked reviewed. What it says is the
+  reminder's sections and prompt, edited in its web / phone editor or by
+  Janet.
 
 The default week is this week Monday–Thursday and next week from Friday on,
 so a Sunday review lands on the coming week.
@@ -102,7 +102,6 @@ Computed in `lib/week-plan.ts` (`buildWeekPlan`):
 | `components/week/week-notes.tsx` | The week's notes on the web page: markdown rendered in place, click to edit, saved with `set_week_notes` (never through the review mark) |
 | `pages/week.tsx`, `components/week/week-sections.tsx` | Web page and its section cards |
 | `mobile/app/(tabs)/week.tsx`, `mobile/lib/ops.ts` | Mobile screen (its own bottom tab since 2026-11-23) (notes rendered with `mobile/components/Markdown.tsx` over `lib/markdown.ts`, Edit / Save, review Undo); `callOp` over raw GraphQL (the bundled outputs predate `runOp`) |
-| `amplify/functions/week-review/` | Sunday nudge. Invoke with `{"dryRun": true}` to log the message without sending |
 
 Janet also has the older `set_calendar_day` / `list_calendar_days` tools for
 the same rows; the ops are the ones to extend.

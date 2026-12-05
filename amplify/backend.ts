@@ -45,7 +45,6 @@ import { data } from "./data/resource";
 import { homeAgent } from "./functions/agent/resource";
 import { homeScheduler } from "./functions/scheduler/resource";
 import { recurringTasks } from "./functions/recurring-tasks/resource";
-import { dailySummary } from "./functions/daily-summary/resource";
 import { faceDetector } from "./functions/face-detector/resource";
 import { retroactiveFaceMatch } from "./functions/retroactive-face-match/resource";
 import { hassSync } from "./functions/hass-sync/resource";
@@ -62,7 +61,6 @@ import { financeSync } from "./functions/finance-sync/resource";
 import { SIMPLEFIN_CONNECTIONS } from "../lib/finance/simplefin-connections";
 import { paycheckProcessor } from "./functions/paycheck-processor/resource";
 import { invoiceProcessor } from "./functions/invoice-processor/resource";
-import { weekReview } from "./functions/week-review/resource";
 
 const backend = defineBackend({
   auth,
@@ -70,7 +68,6 @@ const backend = defineBackend({
   homeAgent,
   homeScheduler,
   recurringTasks,
-  dailySummary,
   faceDetector,
   retroactiveFaceMatch,
   hassSync,
@@ -86,7 +83,6 @@ const backend = defineBackend({
   financeSync,
   paycheckProcessor,
   invoiceProcessor,
-  weekReview,
 });
 
 Tags.of(backend.stack).add("app", "home-hub");
@@ -96,7 +92,6 @@ const lambdaDescriptions: Record<string, string> = {
   homeAgent: "Home Hub — Anthropic agent (tasks, bills, calendar)",
   homeScheduler: "Home Hub — EventBridge reminder notifications (SNS)",
   recurringTasks: "Home Hub — Daily recurring task sweep",
-  dailySummary: "Home Hub — Morning summary composer (for the morning-summary reminder)",
   faceDetector: "Home Hub — Rekognition face detection on new photos (DDB stream)",
   retroactiveFaceMatch: "Home Hub — Bulk-assign existing unmatched faces after new enrollment (AppSync mutation)",
   hassSync: "Home Hub — Home Assistant device state sync (scheduled + on-demand)",
@@ -111,7 +106,6 @@ const lambdaDescriptions: Record<string, string> = {
   financeSync: "Home Hub — SimpleFIN sync for household finance accounts (scheduled 3×/day + syncFinance mutation)",
   paycheckProcessor: "Home Hub — Emailed / uploaded paystubs → paycheck review inbox (Claude extraction)",
   invoiceProcessor: "Home Hub — Emailed / uploaded invoices → homeInvoice (Claude extraction, auto-link)",
-  weekReview: "Home Hub — Week-plan nudge text (for the week-plan reminder)",
 };
 
 for (const [key, desc] of Object.entries(lambdaDescriptions)) {
@@ -318,14 +312,6 @@ new scheduler.CfnSchedule(recurringStack, "recurringTasksDailySchedule", {
   },
 });
 
-// ── Daily summary ──────────────────────────────────────────────────────────
-// Composes the household's morning summary (today + next 3 days) via
-// Anthropic. No schedule of its own: the MORNING_SUMMARY built-in of a
-// reminder (reminder sweep) invokes it with { compose: true } for the text.
-
-const dailySummaryLambda = backend.dailySummary.resources.lambda as LambdaFunction;
-dailySummaryLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
-
 // ── Wardrobe suggester ─────────────────────────────────────────────────────
 // Same plain-env-var pattern as the agent for the Anthropic key.
 const wardrobeSuggestLambda = backend.wardrobeSuggest.resources.lambda as LambdaFunction;
@@ -441,11 +427,6 @@ new scheduler.CfnSchedule(financeSyncStack, "financeSyncSchedule", {
   },
 });
 
-// ── Week review ──────────────────────────────────────────────────────────────
-// No schedule of its own: the WEEK_PLAN built-in of a reminder (reminder
-// sweep) invokes it with { dryRun: true } for the text.
-const weekReviewLambda = backend.weekReview.resources.lambda as LambdaFunction;
-
 // ── Finance inbound email: paychecks@ / invoices@import.cristinegennaro.com ─
 // SES (receipt rules in the account's single ACTIVE rule set, created by
 // scripts/setup-finance-inbound-email.sh) stores each message in this bucket
@@ -513,11 +494,9 @@ new CfnOutput(inboundStack, "FinanceInboundMailBucketName", {
 
 const reminderSweepLambda = backend.reminderSweep.resources.lambda as LambdaFunction;
 reminderSweepLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
-// Built-ins and Janet prompts (lib/reminders.ts): the morning summary and the
-// week plan come from their own Lambdas, a prompt from the agent's
+// Reminders with a prompt or sections (lib/reminder-blocks.ts; the morning
+// summary and the week plan among them) are written by the agent's
 // composeReminder. Email goes out through SES as Janet.
-reminderSweepLambda.addEnvironment("DAILY_SUMMARY_FUNCTION", dailySummaryLambda.functionName);
-reminderSweepLambda.addEnvironment("WEEK_REVIEW_FUNCTION", weekReviewLambda.functionName);
 // The agent sits in the data stack, which already depends on this one, so
 // the sweep can't reference it: the data stack publishes the agent's name in
 // SSM under a fixed path and grants the sweep's role the invoke itself.
@@ -537,12 +516,6 @@ reminderSweepLambda.addToRolePolicy(
   }),
 );
 reminderSweepLambda.addEnvironment("REMINDER_EMAIL_FROM", process.env.REMINDER_EMAIL_FROM ?? "Janet <janet@cristinegennaro.com>");
-reminderSweepLambda.addToRolePolicy(
-  new PolicyStatement({
-    actions: ["lambda:InvokeFunction"],
-    resources: [dailySummaryLambda.functionArn, weekReviewLambda.functionArn],
-  }),
-);
 reminderSweepLambda.addToRolePolicy(
   new PolicyStatement({
     actions: ["ses:SendEmail", "ses:SendRawEmail"],

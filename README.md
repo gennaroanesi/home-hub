@@ -29,7 +29,7 @@ A self-hosted home-management app for a small household. Tracks tasks, bills, ca
 Create `.env.local` at the repo root:
 
 ```bash
-# Anthropic (required for the agent + daily summary)
+# Anthropic (required for the agent)
 ANTHROPIC_API_KEY=sk-ant-...
 
 # S3 bucket holding home/* prefixes (photos, documents, agent uploads, etc.)
@@ -113,7 +113,7 @@ Optional. See [docs/lightroom-import.md](docs/lightroom-import.md). The script-b
 - [amplify/data/resource.ts](amplify/data/resource.ts) — full GraphQL schema (every model, every auth rule)
 - [amplify/backend.ts](amplify/backend.ts) — IAM, env vars, ECS bot stack, EventBridge schedules
 - [amplify/functions/agent/handler.ts](amplify/functions/agent/handler.ts) — the Claude agent (Janet, on `claude-opus-5` at medium effort with server-side refusal fallback) and all its tools (~6000 lines, the heart of the app)
-- [amplify/functions/daily-summary/handler.ts](amplify/functions/daily-summary/handler.ts) — Haiku-composed morning briefing
+- [lib/reminder-blocks.ts](lib/reminder-blocks.ts) — reminders made of sections (read tools) + a prompt Janet writes up; the morning summary and the week plan are two of them
 - [amplify/functions/reminder-sweep/handler.ts](amplify/functions/reminder-sweep/handler.ts) — every-5-min reminder dispatcher
 - [whatsapp-bot/src/index.ts](whatsapp-bot/src/index.ts) — Baileys glue + agent invocation pipeline
 - [ROADMAP.md](ROADMAP.md) — what's planned next

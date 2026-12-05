@@ -29,7 +29,7 @@ Status as of 2026-09-24. Everything below is on `main` and deployed to prod by A
 | Real dates on timeline items: `homeCareItem.scheduledAt` (datetime, real UTC) for SCHEDULED, `completedAt` for DONE. `scheduleCareItem` moves the linked visit and its event, or creates a PLANNED visit, which puts it on the calendar. `completeCareItem` also marks a planned linked visit COMPLETED. | `lib/health.ts`, `lib/pregnancy.ts` (`careUrgency` → `BOOKED` / `CONFIRM`) |
 | Page: edit the pregnancy (due date / LMP / source / OB / hospital / status); edit, add and delete timeline items; visits with a timeline-item link and notes; providers with typed phones, address, notes and archive. Picking Scheduled or Done asks for the actual date; rows then show that date instead of the window. | `pages/health.tsx` |
 | Janet: `get_pregnancy_status`, `set_pregnancy`, `list_care_items`, `manage_care_item`, `manage_health_provider` (takes a `phones` array), `log_medical_visit` (creates and syncs the calendar event itself), `list_medical_visits`, `add_visit_question`, `record_lab_results`, `list_lab_results` | `amplify/functions/agent/handler.ts` |
-| *Baby* section in the daily summary | `amplify/functions/daily-summary/handler.ts` |
+| *Baby* section in the morning summary | the reminder's Baby section (`get_pregnancy_status`, lib/reminder-blocks.ts) |
 | Notes on visits and providers: `homeNote.parentType` gained `VISIT` and `PROVIDER`, using the existing `NotesSection` component | `components/notes-section.tsx`, `pages/notes.tsx` |
 
 ### Inventory and wishlist (`/inventory`, Janet tools)

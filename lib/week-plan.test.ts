@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWeekPlan, eventsInWeek, mondayOf, weekNudgeText, weekToPlan, type EventRow } from "./week-plan";
+import { buildWeekPlan, eventsInWeek, mondayOf, weekToPlan, type EventRow } from "./week-plan";
 
 const TZ = "America/Chicago";
 // Week of Mon 2026-11-16 … Sun 2026-11-22 (CST, UTC−6).
@@ -86,50 +86,6 @@ describe("the plan", () => {
       ["unassigned", ["feed"]], // the Dolce one is tied to the pet; the native one is household
       ["no-status", ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20"]], // Cris
     ]);
-  });
-});
-
-describe("the Sunday nudge", () => {
-  it("sums up the week and what needs a decision", () => {
-    const plan = buildWeekPlan({
-      weekStart: WEEK,
-      timeZone: TZ,
-      people,
-      pets,
-      events: [
-        ev({ id: "a", title: "OB visit", startAt: "2026-11-17T15:00:00.000Z", endAt: "2026-11-17T16:00:00.000Z", assignedPersonIds: ["cris"] }),
-        ev({ id: "b", title: "PT", startAt: "2026-11-17T15:30:00.000Z", endAt: "2026-11-17T16:30:00.000Z", assignedPersonIds: ["cris"] }),
-        ev({ id: "feed", title: "Appt", startAt: "2026-11-19T16:00:00.000Z", feedId: "apple" }),
-      ],
-      days: [1, 2, 3, 4, 5].map((i) => ({ id: `g${i}`, date: `2026-11-${15 + i}`, personId: "gen", status: "WORKING_OFFICE" })),
-      petDays: [{ id: "p", date: "2026-11-18", petId: "dolce", status: "DAYCARE" }],
-    });
-    expect(weekNudgeText(plan, "https://home.example/week")).toBe(
-      [
-        "🗓️ *Week review* · Mon, Nov 16 – Sun, Nov 22",
-        "3 events on the calendar.",
-        "",
-        "🐾 Dolce: daycare Wed",
-        "",
-        "*Needs a decision*",
-        "👤 1 family-calendar event with nobody assigned",
-        "🏢 Office/home not set: Cris (5 days)",
-        "",
-        "10 minutes to plan it: https://home.example/week",
-      ].join("\n"),
-    );
-    // The week plan reminder's options leave things out.
-    expect(weekNudgeText(plan, "https://home.example/week", { pets: false, officeHome: false })).toBe(
-      [
-        "🗓️ *Week review* · Mon, Nov 16 – Sun, Nov 22",
-        "3 events on the calendar.",
-        "",
-        "*Needs a decision*",
-        "👤 1 family-calendar event with nobody assigned",
-        "",
-        "10 minutes to plan it: https://home.example/week",
-      ].join("\n"),
-    );
   });
 });
 

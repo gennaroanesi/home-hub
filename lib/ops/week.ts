@@ -91,7 +91,7 @@ async function soft<T>(what: string, p: Promise<T[]>, errors: string[]): Promise
   }
 }
 
-/** Loads everything a week needs and builds it. Shared with the week-review Lambda. */
+/** Loads everything a week needs and builds it. Also what the week plan reminder's section reads (get_week_plan). */
 export type LoadedWeek = Omit<WeekPlan, "attention"> & { attention: Array<Attention | SectionAttention>; sections: WeekSections; review: any | null; errors: string[] };
 
 export async function loadWeekPlan(client: any, weekStartInput?: string): Promise<LoadedWeek> {

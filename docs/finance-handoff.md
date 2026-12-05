@@ -634,22 +634,17 @@ names a stored URL sees.
 - Ops for Janet: paycheck / tax outlook summaries ("how much have we
   withheld this year?", "are we on track to owe?").
 
-- **Morning money (2026-12-05, done):** the morning summary (daily-summary
-  Lambda, run by the MORNING_SUMMARY reminder) adds a "*Money*" section for
-  the household (joint accounts, household budget) to the group message, and
-  each adult with FINANCE gets their own by private push (kind
-  `finance_alert`) only when something needs attention. Both come from
-  `get_finance_summary` (`ledger`, `cashFlowOwnOnly`) through
-  `moneyBrief` (lib/finance/money-brief.ts): payments due today / tomorrow,
-  late ones (date passed, no transaction linked: "no payment seen yet", or
-  "not in yet" for money in), the first dip under a buffer in the next 14
-  days, and monthly lines over, or at 90% with a third of the month left.
-  Written in code, not by the model, so the figures are the app's.
-  All of it is set on the reminder (`homeReminder.options`,
-  lib/reminder-options.ts): household / personal on or off, which kinds of
-  item, the dip window (days) and the "running hot" share; plus which other
-  sections the message has. Edited in the reminder's web modal / phone form,
-  or by Janet (`save_reminder` `options`, a patch: null = default).
+- **Morning money (2026-12-05, done):** `get_money_brief` (lib/ops/briefing.ts
+  over `moneyBrief`, lib/finance/money-brief.ts, from `get_finance_summary`
+  with `cashFlowOwnOnly`): payments due today / tomorrow, late ones (date
+  passed, no transaction linked: "no payment seen yet", or "not in yet" for
+  money in), the first dip under a buffer in the next 14 days, and monthly
+  lines over, or at 90% with a third of the month left; each threshold is an
+  input. Its lines are written in code, so the figures are the app's. It's a
+  verbatim section (block) of the morning summary reminder for the household,
+  and of each adult's "Your money heads-up" reminder (`ledger: "me"`, phone
+  only, SKIP unless a ⚠️ / 🔴 / 🟠 line). Reminders are blocks + a prompt
+  (lib/reminder-blocks.ts), so all of this is edited on the reminders.
 - **Alerts** (the reason for the projection code; the low-balance and budget ones are the morning money above): a daily check that posts
   to the household WhatsApp via `homeOutboundMessage` when the projected
   balance dips under the buffer before a scheduled debit, a contribution is

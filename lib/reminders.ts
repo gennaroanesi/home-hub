@@ -22,7 +22,7 @@
 // that come due in the same sweep go out as one message (`bundleKey`).
 
 import { formatScheduleLabel, nextOccurrence } from "./reminder-schedule";
-import { describeOptions, parseReminderOptions } from "./reminder-options";
+import { blockOn, parseBlocks } from "./reminder-blocks";
 
 export const REMINDER_CHANNELS = ["PUSH", "WHATSAPP", "EMAIL"] as const;
 export type ReminderChannel = (typeof REMINDER_CHANNELS)[number];
@@ -32,14 +32,14 @@ export const RELATIVE_TO = ["TRIP", "FLIGHT", "HOTEL"] as const;
 export type RelativeTo = (typeof RELATIVE_TO)[number];
 export const RELATIVE_LABELS: Record<RelativeTo, string> = { TRIP: "each trip starts", FLIGHT: "each flight", HOTEL: "each hotel check-in" };
 
-export const CONTENT_KINDS = ["TRIP_CHECKLIST", "FLIGHT", "HOTEL", "WEEK_PLAN", "MORNING_SUMMARY"] as const;
+export const CONTENT_KINDS = ["TRIP_CHECKLIST", "FLIGHT", "HOTEL"] as const;
+/** Built-ins that became blocks + a prompt (the morning summary, the week plan): rows still carrying one aren't sent until rewritten. */
+export const RETIRED_CONTENT_KINDS = ["WEEK_PLAN", "MORNING_SUMMARY"] as const;
 export type ContentKind = (typeof CONTENT_KINDS)[number];
 export const CONTENT_LABELS: Record<ContentKind, string> = {
   TRIP_CHECKLIST: "What's still unchecked on the trip's checklists",
   FLIGHT: "The flight: times, confirmation, check-in nudge",
   HOTEL: "The hotel: check-in time, confirmation, notes",
-  WEEK_PLAN: "The week plan",
-  MORNING_SUMMARY: "The morning summary",
 };
 /** Which built-ins need a trip / flight / hotel (they only make sense on a reminder relative to one). */
 export const CONTENT_NEEDS: Partial<Record<ContentKind, RelativeTo>> = { TRIP_CHECKLIST: "TRIP", FLIGHT: "FLIGHT", HOTEL: "HOTEL" };
@@ -59,8 +59,8 @@ export type ReminderLike = {
   message?: string | null;
   contentKind?: string | null;
   prompt?: string | null;
-  /** Built-in content settings (lib/reminder-options.ts): stored JSON, or parsed by list_reminders. */
-  options?: unknown;
+  /** Content blocks (lib/reminder-blocks.ts): stored JSON, or parsed by list_reminders. */
+  blocks?: unknown;
   channels?: (string | null)[] | null;
   targetKind?: string | null;
   personId?: string | null;
@@ -161,9 +161,9 @@ export function offsetLabel(minutes: number | null | undefined): string {
   return `${m} minute${m === 1 ? "" : "s"}`;
 }
 
-/** A plain-message reminder (no built-in, no prompt): ones due together for the same people and channels are bundled. */
+/** A plain-message reminder (no built-in, sections or prompt): ones due together for the same people and channels are bundled. */
 export function bundleKey(r: ReminderLike): string | null {
-  if (r.contentKind || r.prompt?.trim() || r.relativeTo) return null;
+  if (r.contentKind || r.prompt?.trim() || r.relativeTo || parseBlocks(r.blocks).some(blockOn)) return null;
   return [r.targetKind ?? "GROUP", r.personId ?? "", (pickedChannels(r) ?? ["default"]).sort().join("+")].join("|");
 }
 
@@ -176,8 +176,9 @@ export function bundledText(parts: Array<{ name: string; message?: string | null
 /** Why this reminder can't be saved, or null. */
 export function reminderProblem(r: ReminderLike): string | null {
   if (!r.name?.trim()) return "A reminder needs a name";
-  const hasContent = !!(r.message?.trim() || r.contentKind || r.prompt?.trim());
-  if (!hasContent) return "Say what it sends: a message, a built-in or a prompt for Janet";
+  const hasContent = !!(r.message?.trim() || r.contentKind || r.prompt?.trim() || parseBlocks(r.blocks).some(blockOn));
+  if (!hasContent) return "Say what it sends: a message, a built-in, sections or a prompt for Janet";
+  if (r.contentKind && (RETIRED_CONTENT_KINDS as readonly string[]).includes(r.contentKind)) return `${r.contentKind} is now made of sections and a prompt: drop contentKind and pass blocks`;
   if (r.contentKind && !(CONTENT_KINDS as readonly string[]).includes(r.contentKind)) return `Unknown built-in ${r.contentKind}`;
   const needs = r.contentKind ? CONTENT_NEEDS[r.contentKind as ContentKind] : undefined;
   if (r.relativeTo) {
@@ -208,14 +209,14 @@ export function describeWhen(r: ReminderLike, tz: string): string {
   return `once, ${at}`;
 }
 
-/** What it sends, in a line or two: the message, the built-in, Janet's prompt. */
-const withOptions = (label: string, opts: string) => (opts ? `${label} (${opts})` : label);
-
+/** What it sends, in a line or two: the message, the built-in, the sections, Janet's prompt. */
 export function reminderSummary(r: ReminderLike): string {
+  const blocks = parseBlocks(r.blocks).filter(blockOn);
   return [
     r.message?.trim() || null,
-    r.contentKind ? withOptions(CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind, describeOptions(parseReminderOptions(r.options))) : null,
-    r.prompt?.trim() ? `Janet: ${r.prompt.trim()}` : null,
+    r.contentKind ? CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind : null,
+    blocks.length ? `Sections: ${blocks.map((b) => b.title).join(", ")}` : null,
+    r.prompt?.trim() ? `Janet: ${r.prompt.trim().length > 160 ? `${r.prompt.trim().slice(0, 160)}…` : r.prompt.trim()}` : null,
   ]
     .filter(Boolean)
     .join("\n");

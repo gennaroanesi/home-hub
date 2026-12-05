@@ -40,8 +40,8 @@ import {
 } from "../../lib/reminders";
 import { buildScheduleRrule, scheduleModeOf, schedulePartsOf, type ScheduleMode } from "../../lib/reminder-schedule";
 import type { ReminderModalInitialValues, ReminderParentType } from "../../lib/reminder-defaults";
-import { CONTENT_KINDS_WITH_OPTIONS, fullOptionsPatch, type ReminderOptions } from "../../lib/reminder-options";
-import { MorningSummaryOptionsFields, WeekPlanOptionsFields } from "./ReminderOptionsFields";
+import type { ReminderBlock } from "../../lib/reminder-blocks";
+import { ReminderBlocksFields } from "./ReminderBlocksFields";
 
 /** A reminder as list_reminders returns it (what the phone lists and edits). */
 export type PhoneReminder = Extract<OpCallResult<"list_reminders">, { result: unknown }>["result"]["reminders"][number];
@@ -174,7 +174,7 @@ export function ReminderFormModal({
   const [message, setMessage] = useState("");
   const [contentKind, setContentKind] = useState<ContentKind | "">("");
   const [prompt, setPrompt] = useState("");
-  const [options, setOptions] = useState<ReminderOptions>({});
+  const [blocks, setBlocks] = useState<ReminderBlock[]>([]);
   const [personId, setPersonId] = useState("");
   const [toPerson, setToPerson] = useState(false);
   const [channels, setChannels] = useState<ReminderChannel[]>([]);
@@ -212,7 +212,7 @@ export function ReminderFormModal({
     setMessage(r?.message ?? iv?.message ?? "");
     setContentKind((r?.contentKind as ContentKind) ?? "");
     setPrompt(r?.prompt ?? "");
-    setOptions(r?.options ?? {});
+    setBlocks((r?.blocks ?? []) as ReminderBlock[]);
     const pid = r ? r.personId ?? "" : iv?.targetKind === "PERSON" ? iv.personId ?? "" : "";
     setPersonId(pid);
     setToPerson(!!pid);
@@ -227,9 +227,6 @@ export function ReminderFormModal({
     const needs = CONTENT_NEEDS[k];
     return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
   });
-  // The built-in picked, when it has settings of its own.
-  const optionKind =
-    contentKind && builtIns.includes(contentKind) && (CONTENT_KINDS_WITH_OPTIONS as readonly string[]).includes(contentKind) ? (contentKind as (typeof CONTENT_KINDS_WITH_OPTIONS)[number]) : null;
 
   function pickMode(next: ScheduleMode) {
     if (next === "multiple" && mode !== "multiple" && times.length < 2) setTimes(["09:00", "21:00"]);
@@ -267,11 +264,7 @@ export function ReminderFormModal({
       message: message.trim() || null,
       contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
       prompt: prompt.trim() || null,
-      ...(optionKind
-        ? { options: fullOptionsPatch(options, optionKind) }
-        : reminder?.optionsSummary
-          ? { options: null }
-          : {}),
+      blocks: blocks.filter((b) => b.title.trim() || b.tool?.trim()).map((b) => ({ ...b, title: b.title.trim() || b.tool!.trim(), tool: b.tool?.trim() || null })),
       ...(timed
         ? rrule
           ? { rrule, startDate: startDate || null, endDate: endDate || null }
@@ -422,18 +415,35 @@ export function ReminderFormModal({
       <Field label="Message">
         <Input value={message} onChangeText={setMessage} placeholder="Ibuprofen 600mg, with food" multiline />
       </Field>
-      <Field label="Built-in content (optional)">
-        <View style={fs.chipRow}>
-          <Chip label="None" on={!contentKind || !builtIns.includes(contentKind)} onPress={() => setContentKind("")} />
-          {builtIns.map((k) => (
-            <Chip key={k} label={CONTENT_LABELS[k]} on={contentKind === k} onPress={() => setContentKind(k)} />
-          ))}
-        </View>
-      </Field>
-      {optionKind === "MORNING_SUMMARY" && <MorningSummaryOptionsFields value={options} onChange={setOptions} />}
-      {optionKind === "WEEK_PLAN" && <WeekPlanOptionsFields value={options} onChange={setOptions} />}
-      <Field label="Ask Janet (optional)" hint="Janet answers this when it fires, looking up live data. She only reads; she can't change anything.">
-        <Input value={prompt} onChangeText={setPrompt} placeholder="What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?" multiline />
+      {builtIns.length > 0 && (
+        <Field label="Built-in content (optional)">
+          <View style={fs.chipRow}>
+            <Chip label="None" on={!contentKind || !builtIns.includes(contentKind)} onPress={() => setContentKind("")} />
+            {builtIns.map((k) => (
+              <Chip key={k} label={CONTENT_LABELS[k]} on={contentKind === k} onPress={() => setContentKind(k)} />
+            ))}
+          </View>
+        </Field>
+      )}
+      <ReminderBlocksFields value={blocks} onChange={setBlocks} />
+      <Field
+        label={blocks.length ? "Instructions for Janet" : "Ask Janet (optional)"}
+        hint={
+          blocks.length
+            ? "The whole message: tone, order, length, and when to send nothing (SKIP). She only reads; she can't change anything."
+            : "Janet answers this when it fires, looking up live data. She only reads; she can't change anything."
+        }
+      >
+        <Input
+          value={prompt}
+          onChangeText={setPrompt}
+          placeholder={
+            blocks.length
+              ? "Warm greeting with the date, then the sections in order with *bold* titles. Under 300 words. If nothing needs attention, answer SKIP."
+              : "What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?"
+          }
+          multiline
+        />
       </Field>
 
       <Field label="To">

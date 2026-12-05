@@ -4,6 +4,7 @@
 import { z } from "zod/v4";
 import type { OpContext, OpVia } from "./context";
 import { OpError, type OpDef } from "./define";
+import { briefingOps } from "./briefing";
 import { contactsOps } from "./contacts";
 import { financeOps } from "./finance";
 import { inventoryOps } from "./inventory";
@@ -16,7 +17,7 @@ import { wardrobeOps } from "./wardrobe";
 import { usageOps } from "./usage";
 import { weekOps } from "./week";
 
-export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps] as const;
+export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps] as const;
 
 export type AnyOp = (typeof OPS)[number];
 export type OpName = AnyOp["name"];
