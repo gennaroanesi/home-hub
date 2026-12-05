@@ -24,6 +24,7 @@ import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect, SearchMultiSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
+import { ALL_PHOTOS, filterPhotos, photosByPerson, sortPhotosNewest } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -34,7 +35,7 @@ type Trip = Schema["homeTrip"]["type"];
 type Person = Schema["homePerson"]["type"];
 type PhotoFace = Schema["homePhotoFace"]["type"];
 
-const ALL = "all";
+const ALL = ALL_PHOTOS;
 
 export default function AlbumDetailPage() {
   const router = useRouter();
@@ -109,30 +110,13 @@ export default function AlbumDetailPage() {
     setLoading(false);
   }, [id]);
 
-  // personId → Set<photoId> for the person filter
-  const personToPhotos = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const f of photoFaces) {
-      if (!f.personId) continue;
-      if (!map.has(f.personId)) map.set(f.personId, new Set());
-      map.get(f.personId)!.add(f.photoId);
-    }
-    return map;
-  }, [photoFaces]);
+  const personToPhotos = useMemo(() => photosByPerson(photoFaces), [photoFaces]);
 
-  // Photos in this album, sorted by takenAt (newest first), filtered by person
+  // Photos in this album, newest first, filtered by person
   const albumPhotosList = useMemo(() => {
     const photoIds = new Set(albumPhotos.map((ap) => ap.photoId));
-    let list = photos.filter((p) => photoIds.has(p.id));
-    if (filterPersonId !== ALL) {
-      const set = personToPhotos.get(filterPersonId);
-      list = set ? list.filter((p) => set.has(p.id)) : [];
-    }
-    return list.sort((a, b) => {
-      const aDate = a.takenAt ?? a.createdAt;
-      const bDate = b.takenAt ?? b.createdAt;
-      return new Date(bDate).getTime() - new Date(aDate).getTime();
-    });
+    const inAlbum = photos.filter((p) => photoIds.has(p.id));
+    return sortPhotosNewest(filterPhotos(inAlbum, { personId: filterPersonId }, { albumsByPhoto: new Map(), photosByPerson: personToPhotos }));
   }, [photos, albumPhotos, filterPersonId, personToPhotos]);
 
   function openEdit() {

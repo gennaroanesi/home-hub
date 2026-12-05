@@ -26,6 +26,7 @@ import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { setUrlQuery } from "@/components/use-url-state";
+import { ALL_PHOTOS, UNFILED, albumsByPhoto, filterPhotos, photoFilterActive, photosByPerson, photosToAdd, sortPhotosNewest } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -35,8 +36,7 @@ type AlbumPhoto = Schema["homeAlbumPhoto"]["type"];
 type Person = Schema["homePerson"]["type"];
 type PhotoFace = Schema["homePhotoFace"]["type"];
 
-const ALL = "all";
-const UNFILED = "unfiled";
+const ALL = ALL_PHOTOS;
 
 // A date filter input that renders truly empty when cleared. HeroUI's
 // Date filter uses the shared DateInput component with size="sm" and a
@@ -137,13 +137,7 @@ export default function PhotosPage() {
       return [] as PhotoFace[];
     });
 
-    setPhotos(
-      allPhotos.sort((a, b) => {
-        const aDate = a.takenAt ?? a.createdAt;
-        const bDate = b.takenAt ?? b.createdAt;
-        return new Date(bDate).getTime() - new Date(aDate).getTime();
-      })
-    );
+    setPhotos(sortPhotosNewest(allPhotos));
     setAlbums(allAlbums.sort((a, b) => a.name.localeCompare(b.name)));
     setAlbumPhotos(allJoins);
     setPeople(allPeople.sort((a, b) => a.name.localeCompare(b.name)));
@@ -151,62 +145,18 @@ export default function PhotosPage() {
     setLoading(false);
   }, []);
 
-  // Build photoId → Set<albumId> for quick membership lookups
-  const photoToAlbums = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const ap of albumPhotos) {
-      if (!map.has(ap.photoId)) map.set(ap.photoId, new Set());
-      map.get(ap.photoId)!.add(ap.albumId);
-    }
-    return map;
-  }, [albumPhotos]);
+  const photoToAlbums = useMemo(() => albumsByPhoto(albumPhotos), [albumPhotos]);
+  const personToPhotos = useMemo(() => photosByPerson(photoFaces), [photoFaces]);
 
-  // Build personId → Set<photoId> for the person filter
-  const personToPhotos = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const f of photoFaces) {
-      if (!f.personId) continue;
-      if (!map.has(f.personId)) map.set(f.personId, new Set());
-      map.get(f.personId)!.add(f.photoId);
-    }
-    return map;
-  }, [photoFaces]);
-
-  const filtered = useMemo(() => {
-    let result = photos;
-
-    if (filterAlbumId === UNFILED) {
-      result = result.filter((p) => !photoToAlbums.has(p.id) || photoToAlbums.get(p.id)!.size === 0);
-    } else if (filterAlbumId !== ALL) {
-      result = result.filter((p) => photoToAlbums.get(p.id)?.has(filterAlbumId));
-    }
-
-    if (filterPersonId !== ALL) {
-      const set = personToPhotos.get(filterPersonId);
-      result = set ? result.filter((p) => set.has(p.id)) : [];
-    }
-
-    if (favoritesOnly) {
-      result = result.filter((p) => p.isFavorite);
-    }
-
-    if (fromDate) {
-      const fromMs = new Date(fromDate).getTime();
-      result = result.filter((p) => {
-        const t = new Date(p.takenAt ?? p.createdAt).getTime();
-        return t >= fromMs;
-      });
-    }
-    if (toDate) {
-      const toMs = new Date(`${toDate}T23:59:59.999`).getTime();
-      result = result.filter((p) => {
-        const t = new Date(p.takenAt ?? p.createdAt).getTime();
-        return t <= toMs;
-      });
-    }
-
-    return result;
-  }, [photos, filterAlbumId, filterPersonId, fromDate, toDate, favoritesOnly, photoToAlbums, personToPhotos]);
+  const filtered = useMemo(
+    () =>
+      filterPhotos(
+        photos,
+        { albumId: filterAlbumId, personId: filterPersonId, from: fromDate, to: toDate, favoritesOnly },
+        { albumsByPhoto: photoToAlbums, photosByPerson: personToPhotos },
+      ),
+    [photos, filterAlbumId, filterPersonId, fromDate, toDate, favoritesOnly, photoToAlbums, personToPhotos],
+  );
 
   function clearFilters() {
     setFilterAlbumId(ALL);
@@ -269,13 +219,7 @@ export default function PhotosPage() {
   async function bulkAddToAlbum(onClose: () => void) {
     if (!bulkTargetAlbumId || selectedIds.size === 0) return;
     // Skip photos that already belong to this album
-    const existing = new Set(
-      albumPhotos
-        .filter((ap) => ap.albumId === bulkTargetAlbumId)
-        .map((ap) => ap.photoId)
-    );
-    for (const photoId of Array.from(selectedIds)) {
-      if (existing.has(photoId)) continue;
+    for (const photoId of photosToAdd(bulkTargetAlbumId, selectedIds, albumPhotos)) {
       await client.models.homeAlbumPhoto.create({
         albumId: bulkTargetAlbumId,
         photoId,
@@ -301,7 +245,7 @@ export default function PhotosPage() {
     await loadAll();
   }
 
-  const hasActiveFilters = filterAlbumId !== ALL || filterPersonId !== ALL || fromDate || toDate || favoritesOnly;
+  const hasActiveFilters = photoFilterActive({ albumId: filterAlbumId, personId: filterPersonId, from: fromDate, to: toDate, favoritesOnly });
   const isAlbumFilter = filterAlbumId !== ALL && filterAlbumId !== UNFILED;
 
   return (

@@ -1,6 +1,6 @@
-// "More" tab. Settings, sign-out, and a launcher for features that
-// don't earn their own bottom-tab slot (yet). Reminders is the first
-// real entry; others stay as "coming soon" until their phase lands.
+// "More" tab. A launcher for features that don't earn their own bottom-tab
+// slot, the web sidebar's settings pages (Settings, Calendar feeds,
+// Security, Usage), and sign-out.
 
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
@@ -13,15 +13,6 @@ import { signOut } from "../../../lib/auth";
 import { SPECIES_EMOJI, type PetSpecies } from "../../../lib/pets";
 import { usePerson } from "../../../lib/use-person";
 
-interface ComingRow {
-  label: string;
-  comingPhase: string;
-}
-
-const COMING_ROWS: ComingRow[] = [
-  { label: "Photos", comingPhase: "Coming soon" },
-];
-
 interface FeatureRow {
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
@@ -33,6 +24,15 @@ interface FeatureRow {
 const FEATURE_ROWS: FeatureRow[] = [
   { label: "Tasks", icon: "checkmark-circle-outline", route: "/more/tasks" },
   { label: "Notes", icon: "document-outline", route: "/more/notes" },
+  {
+    label: "Photos",
+    icon: "images-outline",
+    route: "/more/photos",
+    sub: [
+      { label: "Photos", route: "/more/photos" },
+      { label: "Albums", route: "/more/photos?tab=albums" },
+    ],
+  },
   { label: "Home devices", icon: "home-outline", route: "/more/home" },
   { label: "Shopping", icon: "cart-outline", route: "/more/shopping" },
   { label: "Reminders", icon: "alarm-outline", route: "/more/reminders" },
@@ -65,6 +65,8 @@ const FEATURE_ROWS: FeatureRow[] = [
   { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
   { label: "Health", icon: "medkit-outline", route: "/more/health" },
   { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
+  { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },
+  { label: "Map", icon: "map-outline", route: "/more/map" },
   { label: "Pets", icon: "paw-outline", route: "/more/pets" },
   {
     label: "Contacts",
@@ -76,6 +78,14 @@ const FEATURE_ROWS: FeatureRow[] = [
     ],
   },
   { label: "Household", icon: "home-outline", route: "/more/household" },
+];
+
+// The web sidebar's account links (config/nav.ts ACCOUNT_LINKS), shown to everyone like there.
+const SETTINGS_ROWS: FeatureRow[] = [
+  { label: "Settings", icon: "settings-outline", route: "/more/settings" },
+  { label: "Calendar feeds", icon: "calendar-outline", route: "/more/calendar-feeds" },
+  { label: "Security", icon: "lock-closed-outline", route: "/more/security" },
+  { label: "Usage", icon: "stats-chart-outline", route: "/more/usage" },
 ];
 
 export default function More() {
@@ -182,6 +192,23 @@ export default function More() {
           })}
         </View>
 
+        <Text style={styles.sectionTitle}>Settings</Text>
+        <View style={styles.card}>
+          {SETTINGS_ROWS.map((r, i) => (
+            <Pressable
+              key={r.route}
+              onPress={() => router.push(r.route as any)}
+              style={({ pressed }) => [styles.row, i < SETTINGS_ROWS.length - 1 && styles.rowDivider, pressed && styles.rowPressed]}
+            >
+              <View style={styles.rowLeft}>
+                <Ionicons name={r.icon} size={20} color="#735f55" />
+                <Text style={styles.rowLabel}>{r.label}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#bbb" />
+            </Pressable>
+          ))}
+        </View>
+
         <Text style={styles.sectionTitle}>Account</Text>
         <View style={styles.card}>
           <View style={[styles.row, styles.rowDivider]}>
@@ -194,19 +221,6 @@ export default function More() {
           >
             <Text style={[styles.rowLabel, styles.danger]}>Sign out</Text>
           </Pressable>
-        </View>
-
-        <Text style={styles.sectionTitle}>Coming soon</Text>
-        <View style={styles.card}>
-          {COMING_ROWS.map((r, i) => (
-            <View
-              key={r.label}
-              style={[styles.row, i < COMING_ROWS.length - 1 && styles.rowDivider]}
-            >
-              <Text style={styles.rowLabel}>{r.label}</Text>
-              <Text style={styles.rowMuted}>{r.comingPhase}</Text>
-            </View>
-          ))}
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -250,6 +264,5 @@ const styles = StyleSheet.create({
   subRow: { paddingLeft: 44, paddingVertical: 10, backgroundColor: "#fafafa" },
   subLabel: { fontSize: 14, color: "#444" },
   rowValue: { color: "#666", fontSize: 14 },
-  rowMuted: { color: "#aaa", fontSize: 13 },
   danger: { color: "#c44" },
 });

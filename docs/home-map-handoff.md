@@ -130,5 +130,5 @@ Importing writes floors and rooms into the database (`homeFloor` / `homeRoom`). 
 5. **Later:**
    - Show Home Assistant devices in their room (match `homeRoom.haArea` to `homeDevice.area`).
    - Color rooms by what they contain.
-   - A mobile map screen.
+   - ~~A mobile map screen~~ Done: More → Map (`mobile/app/(tabs)/more/map.tsx`), view only: the same SVG in a WebView, tap a room for its size, closets and items (`list_inventory` by room). Drawing, import and export stay on the web.
    - A photo per room or storage spot.

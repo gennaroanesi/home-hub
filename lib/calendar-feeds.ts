@@ -155,3 +155,66 @@ export function duplicateFeedRows<E extends { id: string; externalUid?: string |
   }
   return { keep, extra };
 }
+
+// ── The Calendar feeds screens (web pages/admin/calendar-feeds.tsx, phone more/calendar-feeds.tsx) ──
+
+/** The owner picker's value: "ASK", "HOUSEHOLD", or a household member's id. */
+export function feedOwnerValue(feed: FeedSettings): string {
+  const mode = feedOwnerMode(feed);
+  return mode === "PEOPLE" ? (feed.ownerPersonIds ?? []).find(Boolean)! : mode;
+}
+
+export function feedOwnerLabel(feed: FeedSettings, people: Array<{ id: string; name: string }>): string {
+  const v = feedOwnerValue(feed);
+  if (v === "ASK") return "Assign each event";
+  if (v === "HOUSEHOLD") return "Household";
+  return people.find((p) => p.id === v)?.name ?? "Someone";
+}
+
+/** Where a feed is used; none saved = everywhere. */
+export function feedUsesOf(feed: Pick<FeedSettings, "uses"> | null | undefined): FeedUse[] {
+  const saved = (feed?.uses ?? []).filter((u): u is FeedUse => (FEED_USES as readonly string[]).includes(u ?? ""));
+  return saved.length ? saved : [...FEED_USES];
+}
+
+/** The owner picker's value → the fields saved on the feed. */
+export function feedOwnerFields(owner: string): { ownerMode: FeedOwnerMode; ownerPersonIds: string[] } {
+  return owner === "ASK" || owner === "HOUSEHOLD" ? { ownerMode: owner, ownerPersonIds: [] } : { ownerMode: "PEOPLE", ownerPersonIds: [owner] };
+}
+
+/** Feeds that must stop taking new app events when `feedId` starts to: one two-way feed at most does. */
+export function otherWriteNewFeeds<F extends TwoWayFeed>(feeds: F[], feedId: string): F[] {
+  return feeds.filter((f) => f.id !== feedId && f.writeNewEvents);
+}
+
+/** An iCloud calendar listed by /api/calendar/icloud. */
+export type ICloudCalendar = { name: string; url: string; writable: boolean };
+
+/** The calendar to preselect: the current link, else one named like the feed, else the only writable one. */
+export function defaultICloudCalendar(calendars: ICloudCalendar[], feed: { name: string; caldavUrl?: string | null } | null): string {
+  const writable = calendars.filter((c) => c.writable);
+  const first = feed?.name.toLowerCase().split(" ")[0] ?? "";
+  return (
+    (writable.find((c) => c.url === feed?.caldavUrl) ??
+      writable.find((c) => feed && c.name.toLowerCase().includes(first)) ??
+      (writable.length === 1 ? writable[0] : null))?.url ?? ""
+  );
+}
+
+/** Enough to ask iCloud: the saved login, or an Apple ID and an app-specific password (16 letters, shown as xxxx-xxxx-xxxx-xxxx). */
+export function canListICloud(useSaved: boolean, appleId: string, password: string): boolean {
+  return useSaved || (!!appleId.trim() && password.replace(/\s+/g, "").length >= 16);
+}
+
+type FeedSyncData = { feedCount?: number | null; created?: number | null; updated?: number | null; deleted?: number | null; errors?: (string | null)[] | null };
+
+/** What a syncCalendarFeeds run did, as a title and one line. */
+export function describeFeedSync(data: FeedSyncData | null | undefined, gqlErrors: string[] = []): { ok: boolean; title: string; detail: string } {
+  const errs = [...gqlErrors, ...(data?.errors ?? []).filter((e): e is string => !!e)];
+  if (errs.length) return { ok: false, title: "Sync finished with errors", detail: errs.join("; ").slice(0, 200) };
+  return {
+    ok: true,
+    title: "Sync complete",
+    detail: `${data?.feedCount ?? 0} feed(s); ${data?.created ?? 0} new, ${data?.updated ?? 0} updated, ${data?.deleted ?? 0} removed`,
+  };
+}

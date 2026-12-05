@@ -15,33 +15,11 @@ import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { WhatsappHealth } from "@/components/whatsapp-health";
+import { HOUSEHOLD_TIMEZONES as COMMON_TIMEZONES, isValidTimezone, timeInZoneLabel } from "@/lib/household-settings";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Settings = Schema["homeSettings"]["type"];
-
-// Curated list of common timezones. If a user needs something exotic they
-// can type it in — the input falls back to a text field.
-const COMMON_TIMEZONES = [
-  "America/Chicago",
-  "America/New_York",
-  "America/Denver",
-  "America/Los_Angeles",
-  "America/Anchorage",
-  "America/Honolulu",
-  "America/Sao_Paulo",
-  "America/Mexico_City",
-  "Europe/London",
-  "Europe/Paris",
-  "Europe/Rome",
-  "Europe/Berlin",
-  "Europe/Madrid",
-  "Asia/Tokyo",
-  "Asia/Shanghai",
-  "Asia/Singapore",
-  "Australia/Sydney",
-  "UTC",
-];
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -86,9 +64,7 @@ export default function SettingsPage() {
       return;
     }
     // Validate TZ — catch typos like "America/Chigago"
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: householdTimezone.trim() });
-    } catch {
+    if (!isValidTimezone(householdTimezone)) {
       addToast({
         title: "Invalid timezone",
         description: `"${householdTimezone}" is not a recognized IANA timezone`,
@@ -125,21 +101,7 @@ export default function SettingsPage() {
   }
 
   // Current local time in the configured TZ — handy feedback while picking
-  const currentTimeLabel = (() => {
-    try {
-      return new Date().toLocaleString("en-US", {
-        timeZone: householdTimezone,
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        timeZoneName: "short",
-      });
-    } catch {
-      return "—";
-    }
-  })();
+  const currentTimeLabel = timeInZoneLabel(householdTimezone);
 
   return (
     <DefaultLayout>

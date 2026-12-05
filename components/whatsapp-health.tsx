@@ -19,53 +19,25 @@ import { FaWhatsapp, FaSync, FaRedo, FaLink } from "react-icons/fa";
 import QRCode from "qrcode";
 
 import type { Schema } from "@/amplify/data/resource";
-import { type BotReport, type WhatsappStatus, currentHealth, whatsappVerdict } from "@/lib/whatsapp-health";
+import {
+  type BotGroup,
+  type BotReport,
+  type QueueRow,
+  type WhatsappStatus,
+  currentHealth,
+  failedMessageLabel,
+  householdGroupChoice,
+  outboundByStatus,
+  parseBotGroups,
+  sinceLabel as ago,
+  whatsappVerdict,
+} from "@/lib/whatsapp-health";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
-type QueueRow = { id: string; text: string; kind?: string | null; target?: string | null; createdAt: string; error?: string | null };
+const byStatus = (status: "PENDING" | "FAILED") => outboundByStatus(client, status);
 
-const QUERY = `query Q($status: HomeOutboundMessageStatus!, $nextToken: String) {
-  listHomeOutboundMessageByStatus(status: $status, limit: 1000, nextToken: $nextToken) {
-    items { id text kind target createdAt error }
-    nextToken
-  }
-}`;
-
-async function byStatus(status: "PENDING" | "FAILED"): Promise<QueueRow[]> {
-  const out: QueueRow[] = [];
-  let nextToken: string | null = null;
-  do {
-    const res: any = await client.graphql({ query: QUERY, variables: { status, nextToken } }); // eslint-disable-line @typescript-eslint/no-explicit-any
-    const conn = res?.data?.listHomeOutboundMessageByStatus;
-    out.push(...(conn?.items ?? []));
-    nextToken = conn?.nextToken ?? null;
-  } while (nextToken);
-  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-function ago(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (min < 1) return "just now";
-  if (min < 60) return `${min} min ago`;
-  if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
-  return `${Math.round(min / 1440)} days ago`;
-}
-
-type Report = BotReport & { groups?: { id: string; subject: string }[]; phoneNumber?: string | null };
-
-function parseGroups(raw: unknown): { id: string; subject: string }[] {
-  let v = raw;
-  while (typeof v === "string") {
-    try {
-      v = JSON.parse(v);
-    } catch {
-      return [];
-    }
-  }
-  return Array.isArray(v) ? (v as { id: string; subject: string }[]) : [];
-}
+type Report = BotReport & { groups?: BotGroup[]; phoneNumber?: string | null };
 
 /** The QR the bot is waiting on, drawn here. */
 function QrImage({ value }: { value: string }) {
@@ -95,7 +67,7 @@ export function WhatsappHealth() {
       byStatus("FAILED").catch(() => []),
       client.models.homeBotStatus
         .get({ id: "whatsapp" })
-        .then((r) => (r.data ? ({ ...r.data, groups: parseGroups(r.data.groups) } as Report) : null))
+        .then((r) => (r.data ? ({ ...r.data, groups: parseBotGroups(r.data.groups) } as Report) : null))
         .catch(() => null),
       client.models.homeSettings
         .list({ limit: 10 })
@@ -138,7 +110,7 @@ export function WhatsappHealth() {
   }
 
   const h = health as Report | null;
-  const groups = report?.groups ?? [];
+  const groupChoice = householdGroupChoice(report?.groups ?? [], settingsRow?.whatsappGroupJid, report?.groupJid);
 
   async function pickGroup(jid: string) {
     const res = settingsRow
@@ -213,15 +185,15 @@ export function WhatsappHealth() {
               </div>
             )}
 
-            {(groups.length > 0 || settingsRow?.whatsappGroupJid) && (
+            {groupChoice.options.length > 0 && (
               <Select
                 size="sm"
                 label="Household group"
                 description="Where messages to the household go, and where Janet answers @-mentions."
-                selectedKeys={settingsRow?.whatsappGroupJid ? [settingsRow.whatsappGroupJid] : report?.groupJid ? [report.groupJid] : []}
+                selectedKeys={groupChoice.selected ? [groupChoice.selected] : []}
                 onChange={(e) => e.target.value && void pickGroup(e.target.value)}
               >
-                {(groups.length ? groups : [{ id: settingsRow!.whatsappGroupJid!, subject: settingsRow!.whatsappGroupJid! }]).map((g) => (
+                {groupChoice.options.map((g) => (
                   <SelectItem key={g.id}>{g.subject}</SelectItem>
                 ))}
               </Select>
@@ -233,7 +205,7 @@ export function WhatsappHealth() {
                 <ul className="space-y-1">
                   {failed.map((m) => (
                     <li key={m.id} className="text-xs">
-                      <span className="text-default-500">{ago(m.createdAt)}</span> · {m.kind ?? "message"} to {m.target === "PERSON" ? "a person" : "the group"}:{" "}
+                      <span className="text-default-500">{failedMessageLabel(m)}</span>:{" "}
                       <span className="text-danger">{m.error ?? "failed"}</span>
                     </li>
                   ))}

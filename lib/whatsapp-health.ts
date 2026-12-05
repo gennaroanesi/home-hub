@@ -46,3 +46,66 @@ export function whatsappVerdict(s: WhatsappStatus, queue: { pending: number; old
   }
   return { level: "warn", title: "Connecting to WhatsApp…", detail: `${h.lastDisconnectReason ? `Last disconnect: ${h.lastDisconnectReason}. ` : ""}If this lasts, restart, or link again.${queued}`, showQr: false };
 }
+
+// ── Shared by the Settings → WhatsApp card (web components/whatsapp-health.tsx, phone components/WhatsappHealthCard.tsx) ──
+
+/** A queued outbound WhatsApp message, as the card lists it. */
+export type QueueRow = { id: string; text: string; kind?: string | null; target?: string | null; createdAt: string; error?: string | null };
+
+export const OUTBOUND_BY_STATUS_QUERY = `query Q($status: HomeOutboundMessageStatus!, $nextToken: String) {
+  listHomeOutboundMessageByStatus(status: $status, limit: 1000, nextToken: $nextToken) {
+    items { id text kind target createdAt error }
+    nextToken
+  }
+}`;
+
+/** Every queued message in a status, oldest first (raw GraphQL: the model client can't run index queries). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function outboundByStatus(client: { graphql: (args: any) => any }, status: "PENDING" | "FAILED"): Promise<QueueRow[]> {
+  const out: QueueRow[] = [];
+  let nextToken: string | null = null;
+  do {
+    const res: any = await client.graphql({ query: OUTBOUND_BY_STATUS_QUERY, variables: { status, nextToken } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    const conn = res?.data?.listHomeOutboundMessageByStatus;
+    out.push(...(conn?.items ?? []));
+    nextToken = conn?.nextToken ?? null;
+  } while (nextToken);
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export type BotGroup = { id: string; subject: string };
+
+/** homeBotStatus.groups: AWSJSON, which can arrive as one or more layers of string. */
+export function parseBotGroups(raw: unknown): BotGroup[] {
+  let v = raw;
+  while (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(v) ? (v as BotGroup[]) : [];
+}
+
+/** "5 min ago", "3 h ago", "2 days ago"; "—" for never. */
+export function sinceLabel(iso: string | null | undefined, now = new Date()): string {
+  if (!iso) return "—";
+  const min = Math.round((now.getTime() - new Date(iso).getTime()) / 60_000);
+  if (!Number.isFinite(min)) return "—";
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
+  return `${Math.round(min / 1440)} days ago`;
+}
+
+/** The household group picker: the bot's groups, else just the saved one; and which is picked. */
+export function householdGroupChoice(groups: BotGroup[], savedJid: string | null | undefined, reportJid: string | null | undefined): { options: BotGroup[]; selected: string | null } {
+  const options = groups.length ? groups : savedJid ? [{ id: savedJid, subject: savedJid }] : [];
+  return { options, selected: savedJid || reportJid || null };
+}
+
+/** "3 h ago · REMINDER to a person". */
+export function failedMessageLabel(m: QueueRow, now = new Date()): string {
+  return `${sinceLabel(m.createdAt, now)} · ${m.kind ?? "message"} to ${m.target === "PERSON" ? "a person" : "the group"}`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createUsageLogger, monthsBetween, screenFromSegments, summarizeUsage, usageRow } from "./usage";
+import { createUsageLogger, monthsBetween, screenFromSegments, summarizeUsage, usageRow, usageDaySeries } from "./usage";
 
 describe("usage", () => {
   it("names screens by route pattern, without expo-router groups", () => {
@@ -54,5 +54,16 @@ describe("usage", () => {
     expect(r.screens[0]).toMatchObject({ screen: "/finance", kind: "web", views: 2 });
     expect(r.screens.find((s) => s.screen === "/more/week")?.people).toEqual([{ name: "Gennaro", views: 1 }, { name: "Cris", views: 1 }]);
     expect(r.days.map((d) => [d.day, d.views, d.visits, d.people])).toEqual([["2026-11-20", 3, 2, 1], ["2026-11-21", 2, 2, 2]]);
+  });
+});
+
+describe("usageDaySeries", () => {
+  it("fills the days nothing was logged", () => {
+    const out = usageDaySeries([{ day: "2026-12-02", views: 4, visits: 1, people: 1 }], "2026-12-01", "2026-12-03");
+    expect(out.map((d) => [d.day, d.views])).toEqual([
+      ["2026-12-01", 0],
+      ["2026-12-02", 4],
+      ["2026-12-03", 0],
+    ]);
   });
 });

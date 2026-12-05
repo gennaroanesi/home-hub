@@ -23,6 +23,7 @@ import { photoUrl } from "@/lib/image-loader";
 import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { albumCover, albumPhotoCounts as countAlbumPhotos, photoCountLabel } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -73,30 +74,9 @@ export default function AlbumsPage() {
     setLoading(false);
   }, []);
 
-  // photoCount and coverPhoto helpers
-  const albumPhotoCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const ap of albumPhotos) {
-      counts.set(ap.albumId, (counts.get(ap.albumId) ?? 0) + 1);
-    }
-    return counts;
-  }, [albumPhotos]);
-
-  function coverPhotoFor(album: Album): Photo | null {
-    if (album.coverPhotoId) {
-      const explicit = photos.find((p) => p.id === album.coverPhotoId);
-      if (explicit) return explicit;
-    }
-    // Fallback: first photo in the album by sortOrder/createdAt
-    const ids = albumPhotos
-      .filter((ap) => ap.albumId === album.id)
-      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-    for (const ap of ids) {
-      const p = photos.find((p) => p.id === ap.photoId);
-      if (p) return p;
-    }
-    return null;
-  }
+  const albumPhotoCounts = useMemo(() => countAlbumPhotos(albumPhotos), [albumPhotos]);
+  const photosById = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
+  const coverPhotoFor = (album: Album): Photo | null => albumCover(album, albumPhotos, photosById);
 
   function openCreate() {
     setNewName("");
@@ -166,7 +146,7 @@ export default function AlbumsPage() {
                   <div className="p-2">
                     <p className="text-sm font-medium truncate">{album.name}</p>
                     <p className="text-xs text-default-400">
-                      {count} photo{count === 1 ? "" : "s"}
+                      {photoCountLabel(count)}
                     </p>
                   </div>
                 </div>

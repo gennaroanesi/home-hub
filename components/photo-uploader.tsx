@@ -6,6 +6,7 @@ import ExifReader from "exifreader";
 import { Button } from "@heroui/button";
 import { FaUpload } from "react-icons/fa";
 import type { Schema } from "@/amplify/data/resource";
+import { parseExifDate } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -27,18 +28,6 @@ interface UploadProgress {
   filename: string;
   status: "pending" | "uploading" | "registering" | "done" | "error";
   error?: string;
-}
-
-function parseExifDate(dateString?: string, tzOffset = 0): string | null {
-  if (!dateString) return null;
-  try {
-    const parts = dateString.split(/\D/).map((p) => parseInt(p, 10));
-    const [y, mo, d, h, mi, s] = parts;
-    const utcMs = Date.UTC(y, mo - 1, d, h - tzOffset, mi, s);
-    return new Date(utcMs).toISOString();
-  } catch {
-    return null;
-  }
 }
 
 // Slim EXIF down to a small JSON object before storing. ExifReader's full

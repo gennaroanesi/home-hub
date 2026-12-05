@@ -80,7 +80,10 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "contacts":
       return q("person") ? `/more/contacts/${enc(q("person")!)}` : withQuery("/more/contacts", { tab: q("tab") });
     case "admin":
-      if (b === "people") return q("person") ? `/more/contacts/${enc(q("person")!)}` : "/more/household";
+      if (b === "people") return withQuery("/more/household", { person: q("person") });
+      if (b === "calendar-feeds") return "/more/calendar-feeds";
+      if (b === "settings") return "/more/settings";
+      if (b === "usage") return withQuery("/more/usage", { days: q("days"), person: q("person") });
       return null;
     case "checklists":
       return q("open") ? `/more/checklists/${enc(q("open")!)}` : withQuery("/more/checklists", { tab: q("tab") });
@@ -110,6 +113,16 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
       return "/more/reminders";
     case "devices":
       return "/more/home";
+    case "security":
+      return "/more/security";
+    case "map":
+      return withQuery("/more/map", { floor: q("floor"), room: q("room") });
+    case "attachments":
+      return withQuery("/more/attachments", { q: q("q"), type: q("type") });
+    case "photos":
+      return withQuery("/more/photos", { album: q("album"), person: q("person"), from: q("from"), to: q("to"), favorites: q("favorites") });
+    case "albums":
+      return b ? `/more/photos/album/${enc(b)}` : "/more/photos?tab=albums";
     default:
       return null;
   }

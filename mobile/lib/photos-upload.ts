@@ -9,7 +9,12 @@
 // The presign endpoint is auth-gated; authedFetch attaches the Cognito
 // access token. The S3 PUT uses plain fetch (presigned URL is its own auth).
 
+import { Alert } from "react-native";
+import * as ImagePicker from "expo-image-picker";
+
 import { authedFetch } from "./authed-fetch";
+import { getClient } from "./amplify";
+import { parseExifDate } from "../../lib/photos";
 
 const WEB_BASE_URL =
   process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "https://home.cristinegennaro.com";
@@ -72,4 +77,77 @@ export async function uploadPhotoFile(args: {
 function extractFilename(uri: string): string {
   const last = uri.split("/").pop() ?? "photo";
   return last.split("?")[0] ?? "photo";
+}
+
+// ── Photos screen: pick, upload, register ───────────────────────────────────
+
+/** What the picker's EXIF (a flat dict; iOS nests GPS under "{GPS}") gives a homePhoto row. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function photoFieldsFromExif(exif: Record<string, any> | null | undefined): { takenAt: string | null; latitude: number | null; longitude: number | null; altitude: number | null } {
+  const out = { takenAt: null as string | null, latitude: null as number | null, longitude: null as number | null, altitude: null as number | null };
+  if (!exif || typeof exif !== "object") return out;
+  const tiff = exif["{Exif}"] ?? exif;
+  const offset = parseInt(String(tiff.OffsetTimeOriginal ?? exif.OffsetTimeOriginal ?? "0"), 10);
+  out.takenAt = parseExifDate(tiff.DateTimeOriginal ?? exif.DateTimeOriginal ?? null, offset);
+  const gps = exif["{GPS}"];
+  const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN);
+  const lat = num(gps?.Latitude ?? exif.GPSLatitude);
+  const lon = num(gps?.Longitude ?? exif.GPSLongitude);
+  const alt = num(gps?.Altitude ?? exif.GPSAltitude);
+  const latRef = String(gps?.LatitudeRef ?? exif.GPSLatitudeRef ?? "N");
+  const lonRef = String(gps?.LongitudeRef ?? exif.GPSLongitudeRef ?? "E");
+  if (Number.isFinite(lat)) out.latitude = latRef === "S" ? -Math.abs(lat) : Math.abs(lat);
+  if (Number.isFinite(lon)) out.longitude = lonRef === "W" ? -Math.abs(lon) : Math.abs(lon);
+  if (Number.isFinite(alt)) out.altitude = alt;
+  return out;
+}
+
+/**
+ * Pick photos (camera or library), upload each and create its homePhoto
+ * row (plus the album join when `albumId` is given), like the web's
+ * PhotoUploader. Returns how many were added; failures are reported once.
+ */
+export async function pickAndUploadPhotos(source: "camera" | "library", opts: { albumId?: string; onProgress?: (done: number, total: number) => void } = {}): Promise<number> {
+  const perm = source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!perm.granted) {
+    Alert.alert(source === "camera" ? "Camera permission needed" : "Photo library permission needed");
+    return 0;
+  }
+  const pickerOpts: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ["images"],
+    quality: 0.9,
+    exif: true,
+    ...(source === "library" ? { allowsMultipleSelection: true, selectionLimit: 30 } : {}),
+  };
+  const res = source === "camera" ? await ImagePicker.launchCameraAsync(pickerOpts) : await ImagePicker.launchImageLibraryAsync(pickerOpts);
+  if (res.canceled || !res.assets?.length) return 0;
+
+  const client = getClient();
+  let added = 0;
+  const errors: string[] = [];
+  opts.onProgress?.(0, res.assets.length);
+  for (const asset of res.assets) {
+    try {
+      const contentType = asset.mimeType ?? "image/jpeg";
+      const uploaded = await uploadPhotoFile({ uri: asset.uri, contentType, filename: asset.fileName ?? undefined });
+      const fromExif = photoFieldsFromExif(asset.exif as Record<string, unknown> | null);
+      const { data, errors: errs } = await client.models.homePhoto.create({
+        s3key: uploaded.s3Key,
+        originalFilename: uploaded.originalFilename,
+        contentType: uploaded.contentType,
+        sizeBytes: asset.fileSize ?? uploaded.sizeBytes,
+        width: asset.width || null,
+        height: asset.height || null,
+        ...fromExif,
+      });
+      if (errs?.length || !data) throw new Error(errs?.[0]?.message ?? "Couldn't register the photo");
+      if (opts.albumId) await client.models.homeAlbumPhoto.create({ albumId: opts.albumId, photoId: data.id, sortOrder: 0 });
+      added++;
+    } catch (e) {
+      errors.push(e instanceof Error ? e.message : String(e));
+    }
+    opts.onProgress?.(added + errors.length, res.assets.length);
+  }
+  if (errors.length) Alert.alert(`${errors.length} photo${errors.length === 1 ? "" : "s"} didn't upload`, errors[0]);
+  return added;
 }

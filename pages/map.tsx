@@ -37,9 +37,9 @@ import {
   rectPoints,
   roomAndDescendants,
   roomLabel,
-  squareYards,
+  roomOutline,
+  roomSummary,
   type Point,
-  type RoomKind,
 } from "@/lib/floorplan";
 import { INVENTORY_STATUS_LABELS, type InventoryStatus } from "@/lib/inventory";
 import type { Schema } from "@/amplify/data/resource";
@@ -55,8 +55,7 @@ type Floor = Schema["homeFloor"]["type"];
 type Room = Schema["homeRoom"]["type"];
 type Item = Schema["homeInventoryItem"]["type"];
 
-const roomPoints = (r: Room): Point[] =>
-  (r.points ?? []).filter((p): p is Point => !!p && Number.isFinite(p.x) && Number.isFinite(p.y));
+const roomPoints = (r: Room): Point[] => roomOutline(r.points);
 
 function download(filename: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -409,10 +408,7 @@ function RoomPanel({
         <div>
           <p className="font-semibold">{room.name}</p>
           <p className="text-xs text-default-500">
-            {room.kind ? ROOM_KIND_LABELS[room.kind as RoomKind] : "Room"}
-            {pts.length >= 3 && ` · ${describeSize(pts)}`}
-            {pts.length >= 3 && isRectangle(pts) && ` · ${Math.round(polygonArea(pts)).toLocaleString()} sq ft`}
-            {pts.length >= 3 && room.kind === "YARD" && ` · ≈ ${Math.round(squareYards(pts))} sq yd`}
+            {roomSummary(room.kind, pts)}
           </p>
           {parent && (
             <button type="button" className="text-xs text-primary" onClick={() => onSelect(parent.id)}>
