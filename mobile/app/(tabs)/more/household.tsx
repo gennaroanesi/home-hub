@@ -4,6 +4,8 @@
 // (HouseholdMemberFormModal). Admins (cognito:groups includes "admins")
 // also change groups there and get Invite (HouseholdInviteModal), which
 // has the "No login (a kid)" option. Everyone else is in Contacts.
+// A shared link (/admin/people?person=<id>) opens that member's edit
+// sheet, as on the web.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -25,6 +27,7 @@ import { configureAmplify, getClient } from "../../../lib/amplify";
 import { PersonAvatar } from "../../../components/PeoplePicker";
 import { HouseholdMemberFormModal } from "../../../components/HouseholdMemberFormModal";
 import { HouseholdInviteModal } from "../../../components/HouseholdInviteModal";
+import { useLinkParam } from "../../../components/useLinkParam";
 import { listAllPages } from "../../../../lib/list-all";
 import { inHousehold, memberLine, personGroups } from "../../../../lib/people";
 import { relationsLine, type RelationshipRow } from "../../../../lib/relationships";
@@ -86,6 +89,9 @@ export default function Household() {
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   // Look the row up fresh so the modal reflects reloads (e.g. after a relationship change).
   const editing = editingId ? (byId.get(editingId) ?? null) : null;
+  useLinkParam("person", !loading, (id) => {
+    if (byId.has(id)) setEditingId(id);
+  });
 
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>

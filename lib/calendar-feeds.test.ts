@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { canLinkToICloud, duplicateFeedRows, eventsFor, feedUsedFor } from "./calendar-feeds";
+import {
+  canLinkToICloud,
+  canListICloud,
+  defaultICloudCalendar,
+  describeFeedSync,
+  duplicateFeedRows,
+  eventsFor,
+  feedOwnerFields,
+  feedOwnerLabel,
+  feedOwnerValue,
+  feedUsedFor,
+  feedUsesOf,
+  otherWriteNewFeeds,
+} from "./calendar-feeds";
 
 const work = { id: "work", ownerMode: "PEOPLE", ownerPersonIds: ["gen"], uses: ["CALENDAR", "SUMMARY"] };
 const family = { id: "family", ownerMode: null, ownerPersonIds: null, uses: null };
@@ -60,5 +73,55 @@ describe("canLinkToICloud", () => {
     expect(canLinkToICloud({ url: "https://calendar.google.com/calendar/ical/x/basic.ics" })).toBe(false);
     expect(canLinkToICloud({ url: "https://evil-icloud.com/x" })).toBe(false);
     expect(canLinkToICloud({ url: "" })).toBe(false);
+  });
+});
+
+describe("the feeds screens' helpers", () => {
+  const people = [{ id: "gen", name: "Gennaro" }];
+  it("maps the owner picker to and from the feed", () => {
+    expect(feedOwnerValue(work)).toBe("gen");
+    expect(feedOwnerValue(family)).toBe("ASK");
+    expect(feedOwnerValue(shared)).toBe("HOUSEHOLD");
+    expect(feedOwnerLabel(work, people)).toBe("Gennaro");
+    expect(feedOwnerLabel(family, people)).toBe("Assign each event");
+    expect(feedOwnerFields("gen")).toEqual({ ownerMode: "PEOPLE", ownerPersonIds: ["gen"] });
+    expect(feedOwnerFields("HOUSEHOLD")).toEqual({ ownerMode: "HOUSEHOLD", ownerPersonIds: [] });
+  });
+  it("reads no saved uses as everywhere", () => {
+    expect(feedUsesOf(family)).toEqual(["CALENDAR", "WEEK", "SUMMARY", "AGENT"]);
+    expect(feedUsesOf(work)).toEqual(["CALENDAR", "SUMMARY"]);
+  });
+  it("keeps one feed taking new app events", () => {
+    const feeds = [
+      { id: "a", writeNewEvents: true },
+      { id: "b", writeNewEvents: false },
+      { id: "c", writeNewEvents: true },
+    ];
+    expect(otherWriteNewFeeds(feeds, "a").map((f) => f.id)).toEqual(["c"]);
+  });
+  it("preselects an iCloud calendar", () => {
+    const cals = [
+      { name: "Work", url: "u1", writable: true },
+      { name: "Family", url: "u2", writable: true },
+      { name: "Holidays", url: "u3", writable: false },
+    ];
+    expect(defaultICloudCalendar(cals, { name: "Family calendar" })).toBe("u2");
+    expect(defaultICloudCalendar(cals, { name: "Family calendar", caldavUrl: "u1" })).toBe("u1");
+    expect(defaultICloudCalendar(cals, { name: "Other" })).toBe("");
+    expect(defaultICloudCalendar([cals[0], cals[2]], { name: "Other" })).toBe("u1");
+  });
+  it("asks iCloud only with a login", () => {
+    expect(canListICloud(true, "", "")).toBe(true);
+    expect(canListICloud(false, "me@icloud.com", "abcd-efgh-ijkl-mnop")).toBe(true);
+    expect(canListICloud(false, "me@icloud.com", "short")).toBe(false);
+  });
+  it("describes a sync run", () => {
+    expect(describeFeedSync({ feedCount: 2, created: 1, updated: 3, deleted: 0, errors: [] })).toEqual({
+      ok: true,
+      title: "Sync complete",
+      detail: "2 feed(s); 1 new, 3 updated, 0 removed",
+    });
+    expect(describeFeedSync({ errors: ["Work: 404"] }).ok).toBe(false);
+    expect(describeFeedSync(null, ["Unauthorized"]).detail).toBe("Unauthorized");
   });
 });

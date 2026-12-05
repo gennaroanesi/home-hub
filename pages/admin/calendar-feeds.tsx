@@ -26,7 +26,18 @@ import DefaultLayout from "@/layouts/default";
 import { ICloudConnectModal } from "@/components/icloud-connect-modal";
 import { listAllPages } from "@/lib/list-all";
 import { householdMembers } from "@/lib/household";
-import { FEED_USES, FEED_USE_LABELS, canLinkToICloud, feedOwnerMode, isTwoWayFeed, type FeedUse } from "@/lib/calendar-feeds";
+import {
+  FEED_USES,
+  FEED_USE_LABELS,
+  canLinkToICloud,
+  describeFeedSync,
+  feedOwnerFields,
+  feedOwnerLabel,
+  feedOwnerValue,
+  feedUsesOf,
+  isTwoWayFeed,
+  otherWriteNewFeeds,
+} from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
 
@@ -34,24 +45,6 @@ const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Feed = Schema["homeCalendarFeed"]["type"];
 type Person = Schema["homePerson"]["type"];
-
-// Owner radio value: "ASK", "HOUSEHOLD", or a household member's id.
-function ownerValue(feed: Feed): string {
-  const mode = feedOwnerMode(feed);
-  return mode === "PEOPLE" ? (feed.ownerPersonIds ?? []).find(Boolean)! : mode;
-}
-
-function ownerLabel(feed: Feed, people: Person[]): string {
-  const v = ownerValue(feed);
-  if (v === "ASK") return "Assign each event";
-  if (v === "HOUSEHOLD") return "Household";
-  return people.find((p) => p.id === v)?.name ?? "Someone";
-}
-
-function usesOf(feed: Feed | null): FeedUse[] {
-  const saved = (feed?.uses ?? []).filter((u): u is FeedUse => (FEED_USES as readonly string[]).includes(u ?? ""));
-  return saved.length ? saved : [...FEED_USES];
-}
 
 const DEFAULT_COLOR = "#8B5CF6";
 
@@ -107,8 +100,8 @@ export default function CalendarFeedsPage() {
     setName(feed.name);
     setUrl(feed.url);
     setColor(feed.color ?? DEFAULT_COLOR);
-    setOwner(ownerValue(feed));
-    setUses(usesOf(feed));
+    setOwner(feedOwnerValue(feed));
+    setUses(feedUsesOf(feed));
     modal.onOpen();
   }
 
@@ -121,11 +114,7 @@ export default function CalendarFeedsPage() {
       addToast({ title: "Pick at least one place to use it (or pause the feed)", color: "warning" });
       return;
     }
-    const settings = {
-      ownerMode: owner === "ASK" || owner === "HOUSEHOLD" ? owner : "PEOPLE",
-      ownerPersonIds: owner === "ASK" || owner === "HOUSEHOLD" ? [] : [owner],
-      uses,
-    };
+    const settings = { ...feedOwnerFields(owner), uses };
     try {
       if (editing) {
         const { errors } = await client.models.homeCalendarFeed.update({
@@ -174,9 +163,7 @@ export default function CalendarFeedsPage() {
   async function toggleWriteNew(feed: Feed) {
     const next = feed.writeNewEvents !== true;
     if (next) {
-      for (const f of feeds) {
-        if (f.id !== feed.id && f.writeNewEvents) await client.models.homeCalendarFeed.update({ id: f.id, writeNewEvents: false });
-      }
+      for (const f of otherWriteNewFeeds(feeds, feed.id)) await client.models.homeCalendarFeed.update({ id: f.id, writeNewEvents: false });
     }
     await client.models.homeCalendarFeed.update({ id: feed.id, writeNewEvents: next });
     await loadFeeds();
@@ -198,20 +185,8 @@ export default function CalendarFeedsPage() {
     try {
       const { data, errors } = await client.mutations.syncCalendarFeeds({});
       if (errors?.length) throw new Error(errors[0].message);
-      const feedErrs = data?.errors?.filter((e): e is string => !!e) ?? [];
-      if (feedErrs.length > 0) {
-        addToast({
-          title: "Sync finished with errors",
-          description: feedErrs.join("; ").slice(0, 200),
-          color: "warning",
-        });
-      } else {
-        addToast({
-          title: "Sync complete",
-          description: `${data?.feedCount ?? 0} feed(s); ${data?.created ?? 0} new, ${data?.updated ?? 0} updated, ${data?.deleted ?? 0} removed`,
-          color: "success",
-        });
-      }
+      const r = describeFeedSync(data);
+      addToast({ title: r.title, description: r.detail, color: r.ok ? "success" : "warning" });
       await loadFeeds();
     } catch (err: any) {
       addToast({
@@ -352,8 +327,8 @@ export default function CalendarFeedsPage() {
                       </span>
                     </div>
                     <p className="text-xs text-default-500 mt-0.5">
-                      Whose: {ownerLabel(feed, people)} · Used in:{" "}
-                      {usesOf(feed).map((u) => FEED_USE_LABELS[u]).join(", ")}
+                      Whose: {feedOwnerLabel(feed, people)} · Used in:{" "}
+                      {feedUsesOf(feed).map((u) => FEED_USE_LABELS[u]).join(", ")}
                     </p>
                     {isTwoWayFeed(feed) && (
                       <p className="text-xs text-default-500 mt-0.5 flex items-center gap-2">

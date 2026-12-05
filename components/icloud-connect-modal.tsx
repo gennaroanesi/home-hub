@@ -18,11 +18,12 @@ import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@herou
 import { addToast } from "@heroui/react";
 
 import type { Schema } from "@/amplify/data/resource";
+import { canListICloud, defaultICloudCalendar, otherWriteNewFeeds, type ICloudCalendar } from "@/lib/calendar-feeds";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Feed = Schema["homeCalendarFeed"]["type"];
-type Calendar = { name: string; url: string; writable: boolean };
+type Calendar = ICloudCalendar;
 
 async function call(body: Record<string, unknown>): Promise<any> { // eslint-disable-line @typescript-eslint/no-explicit-any
   const r = await fetch("/api/calendar/icloud", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -76,13 +77,7 @@ export function ICloudConnectModal({
     try {
       const out = await call({ action: "calendars", ...creds() });
       setCalendars(out.calendars);
-      const writable = (out.calendars as Calendar[]).filter((c) => c.writable);
-      // Keep the current link, else a calendar named like the feed, else the only writable one.
-      setPick(
-        (writable.find((c) => c.url === feed?.caldavUrl) ??
-          writable.find((c) => feed && c.name.toLowerCase().includes(feed.name.toLowerCase().split(" ")[0])) ??
-          (writable.length === 1 ? writable[0] : null))?.url ?? "",
-      );
+      setPick(defaultICloudCalendar(out.calendars as Calendar[], feed));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -97,7 +92,7 @@ export function ICloudConnectModal({
     try {
       if (!useSaved) await call({ action: "save", appleId: appleId.trim(), password });
       // One two-way feed at most takes the events made in the app.
-      if (writeNew) for (const f of feeds) if (f.id !== feed.id && f.writeNewEvents) await client.models.homeCalendarFeed.update({ id: f.id, writeNewEvents: false });
+      if (writeNew) for (const f of feed ? otherWriteNewFeeds(feeds, feed.id) : []) await client.models.homeCalendarFeed.update({ id: f.id, writeNewEvents: false });
       const { errors } = await client.models.homeCalendarFeed.update({ id: feed.id, caldavUrl: pick, writeNewEvents: writeNew });
       if (errors?.length) throw new Error(errors[0].message);
       const cal = calendars?.find((c) => c.url === pick);
@@ -119,7 +114,7 @@ export function ICloudConnectModal({
     }
   }
 
-  const canList = useSaved || (appleId.trim() && password.replace(/\s+/g, "").length >= 16);
+  const canList = canListICloud(useSaved, appleId, password);
 
   return (
     <Modal isOpen={!!feed} onOpenChange={(open) => !open && onClose()} size="lg" scrollBehavior="inside">
