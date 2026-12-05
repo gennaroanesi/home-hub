@@ -634,14 +634,24 @@ names a stored URL sees.
 - Ops for Janet: paycheck / tax outlook summaries ("how much have we
   withheld this year?", "are we on track to owe?").
 
-- **Alerts** (the reason for the projection code): a daily check that posts
+- **Morning money (2026-12-05, done):** the morning summary (daily-summary
+  Lambda, run by the MORNING_SUMMARY reminder) adds a "*Money*" section for
+  the household (joint accounts, household budget) to the group message, and
+  each adult with FINANCE gets their own by private push (kind
+  `finance_alert`) only when something needs attention. Both come from
+  `get_finance_summary` (`ledger`, `cashFlowOwnOnly`) through
+  `moneyBrief` (lib/finance/money-brief.ts): payments due today / tomorrow,
+  late ones (date passed, no transaction linked: "no payment seen yet", or
+  "not in yet" for money in), the first dip under a buffer in the next 14
+  days, and monthly lines over, or at 90% with a third of the month left.
+  Written in code, not by the model, so the figures are the app's.
+- **Alerts** (the reason for the projection code; the low-balance and budget ones are the morning money above): a daily check that posts
   to the household WhatsApp via `homeOutboundMessage` when the projected
   balance dips under the buffer before a scheduled debit, a contribution is
   late, a budget line passes 90% early in the month, or an unusually large /
   new-merchant charge posts. `get_finance_summary` already computes the low
   point; the check would reuse `lib/finance/recurring.ts` and `budget.ts`.
-- A finance line in the daily summary (upcoming debits today/tomorrow).
-- Phone: review, paychecks, invoices, rules, groups and tax outlook are web-only; new budget lines and manual transactions too.
+- Alerts still missing: a contribution that's late, an unusually large / new-merchant charge.
 - Budget rollover (`rollover` is stored but not applied; gennaroanesi.com
   freezes period rows for it in `financeBudgetPeriod`).
 - Loans (mortgage / car amortization) if the payoff view is wanted here.

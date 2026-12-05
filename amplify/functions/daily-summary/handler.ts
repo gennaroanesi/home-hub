@@ -23,8 +23,14 @@ import { careUrgency, gestationalAge } from "../../../lib/pregnancy.js";
 import { isHouseholdMember } from "../../../lib/household.js";
 import { listAllPages } from "../../../lib/list-all.js";
 import { eventsFor, type FeedSettings } from "../../../lib/calendar-feeds.js";
+import { getFinanceSummary } from "../../../lib/ops/finance.js";
+import type { OpContext } from "../../../lib/ops/context.js";
+import { HOUSEHOLD, ledgerPeople } from "../../../lib/finance/ledger.js";
+import { moneyBrief, moneyBriefLines, moneySection, needsAttention, type MoneyBrief, type SummaryLike } from "../../../lib/finance/money-brief.js";
 
 const PUSH_KIND = "daily_summary";
+const MONEY_PUSH_KIND = "finance_alert";
+const APP_URL = process.env.APP_URL ?? "https://home.cristinegennaro.com";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -732,13 +738,21 @@ function buildFallbackPushBody(data: SummaryData): string {
 
 // ── Main handler ─────────────────────────────────────────────────────────────
 
-export const handler: Handler = async (event?: { compose?: boolean }) => {
+export const handler: Handler = async (event?: { compose?: boolean; personalMoney?: boolean }) => {
   console.log("Daily summary — gathering data");
   const data = await gatherData();
   console.log("Daily summary data:", JSON.stringify(data));
 
   const composed = await composeSummary(data);
+  // Money: the household's (joint accounts, household budget) goes in the
+  // group message, written here rather than by the model so the figures are
+  // exactly the app's; each person's own goes to them alone (sendPersonalMoney).
+  const household = await financeBrief(HOUSEHOLD, data.today);
+  const section = household ? moneySection(household, data.today) : null;
+  if (section) composed.whatsappText = `${composed.whatsappText.trim()}\n\n${section}`;
+  if (household && needsAttention(household) && composed.pushBody.length < 120) composed.pushBody = `${composed.pushBody} · ⚠️ Money`;
   console.log("Daily summary composed:", composed);
+  if (event?.personalMoney !== false) await sendPersonalMoney(data.today);
   // The morning-summary reminder (reminder sweep) only wants the text: it
   // delivers on the reminder's own channels.
   if (event?.compose) return composed;
@@ -769,6 +783,62 @@ export const handler: Handler = async (event?: { compose?: boolean }) => {
     pushErrors: pushResult.errors,
   };
 };
+
+// ── Money ────────────────────────────────────────────────────────────────────
+
+// get_finance_summary run in-process: the Lambda can read every model.
+const opCtx: OpContext = {
+  client,
+  storage: {
+    storeFromUrl: async () => {
+      throw new Error("no storage here");
+    },
+    copyUpload: async () => {
+      throw new Error("no storage here");
+    },
+  },
+  actor: { via: "api" },
+};
+
+async function financeBrief(ledger: string, today: string): Promise<MoneyBrief | null> {
+  try {
+    const out = await getFinanceSummary.run(opCtx, getFinanceSummary.input.parse({ ledger, cashFlowOwnOnly: true }));
+    return moneyBrief(out as unknown as SummaryLike, today);
+  } catch (err) {
+    console.warn(`Daily summary: money for ${ledger} failed:`, err);
+    return null;
+  }
+}
+
+/** Each adult's own accounts and budget, by push to them only, when something needs attention. */
+async function sendPersonalMoney(today: string): Promise<void> {
+  try {
+    const people = await listAllPages<Schema["homePerson"]["type"]>(client.models.homePerson);
+    const messages: ExpoPushMessage[] = [];
+    for (const p of ledgerPeople(people as any[])) { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (p.active === false || p.notifyPush === false) continue;
+      if ((p.mutedPushKinds ?? []).includes(MONEY_PUSH_KIND)) continue;
+      const brief = await financeBrief(p.id, today);
+      if (!brief || !needsAttention(brief)) continue;
+      const lines = moneyBriefLines(brief, today);
+      let body = "";
+      for (const l of lines) {
+        const next = body ? `${body}\n${l}` : l;
+        if (next.length > 220) break;
+        body = next;
+      }
+      const { data: subs } = await client.models.homePushSubscription.list({ filter: { personId: { eq: p.id } } });
+      for (const s of subs ?? []) {
+        if (s.expoPushToken) messages.push({ to: s.expoPushToken, title: "Your money · heads-up", body: body || lines[0], data: { kind: MONEY_PUSH_KIND, url: `${APP_URL}/finance/cash-flow` } });
+      }
+    }
+    if (!messages.length) return;
+    const tickets = await sendExpoPush(messages);
+    console.log(`Daily summary: personal money pushes ${tickets.filter((t) => t.status !== "error").length}/${tickets.length}`);
+  } catch (err) {
+    console.warn("Daily summary: personal money failed:", err);
+  }
+}
 
 // ── Push fan-out ────────────────────────────────────────────────────────────
 // Mirrors the reminder-sweep dispatch pattern: filter household members
