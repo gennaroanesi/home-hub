@@ -111,6 +111,9 @@ export function TripPanel({
   const [trips, setTrips] = useState<Trip[]>([]);
   const [tripsLoaded, setTripsLoaded] = useState(false);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [planLoaded, setPlanLoaded] = useState(false);
+  // The setup form (luggage, picks, activities…): open to plan, folded away once there's a plan.
+  const [setupOpen, setSetupOpen] = useState(false);
   const [capacity, setCapacity] = useState<TripCapacity>("CARRY_ON");
   const [maxPieces, setMaxPieces] = useState("12");
   const [activities, setActivities] = useState<TripActivity[]>([]);
@@ -163,11 +166,14 @@ export function TripPanel({
   // Load the saved plan and its inputs when the trip changes.
   useEffect(() => {
     setPlan(null);
+    setPlanLoaded(false);
     if (!tripId) return;
     let cancelled = false;
     (async () => {
       const p = await loadPlan().catch(() => null);
       if (cancelled) return;
+      setPlanLoaded(true);
+      setSetupOpen(!p || p.status === "FAILED");
       setCapacity((p?.capacity as TripCapacity | null) ?? "CARRY_ON");
       setMaxPieces(String(p?.maxPieces ?? 12));
       setActivities(parseJsonField<TripActivity[]>(p?.activities, []));
@@ -209,6 +215,7 @@ export function TripPanel({
     // A tweak that didn't work leaves the old plan READY, with the error.
     else if (tweaking && p?.error) addToast({ title: "Couldn't make that change", description: p.error, color: "danger" });
     else if (tweaking) setChange("");
+    if (p?.status === "READY") setSetupOpen(false);
   }
 
   // A fresh plan from the form, or (with `revision`) a tweak of the saved one.
@@ -238,7 +245,10 @@ export function TripPanel({
       const p = await loadPlan();
       if (p?.status === "FAILED" || data?.error) {
         addToast({ title: revision ? "Couldn't make that change" : "No trip plan", description: data?.error ?? p?.error ?? undefined, color: "danger" });
-      } else if (revision) setChange("");
+      } else {
+        if (revision) setChange("");
+        if (p?.status === "READY") setSetupOpen(false);
+      }
     } catch (err) {
       // Usually AppSync's 30s timeout: the Lambda is still running and will
       // save the plan, so poll for it.
@@ -324,6 +334,7 @@ export function TripPanel({
     }
     setPlan(null);
     setChange("");
+    setSetupOpen(true);
   }
 
   const setActivity = (n: number, patch: Partial<TripActivity>) =>
@@ -361,10 +372,10 @@ export function TripPanel({
   return (
     <div className="flex flex-col gap-5">
       <div className="rounded-xl border border-default-200 bg-content1 p-4 flex flex-col gap-3">
-        <p className="text-sm text-default-600">
+        {setupOpen && <p className="text-sm text-default-600">
           Plans what {personName} should pack and wear each day, from the destination&apos;s weather (the forecast when the trip is within 16 days,
           otherwise the last few years for those dates), the trip&apos;s reservations and the activities below.
-        </p>
+        </p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
           <SearchSelect
             label="Trip"
@@ -384,6 +395,25 @@ export function TripPanel({
           )}
         </div>
 
+        {!setupOpen && planLoaded && plan && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-sm text-default-600 flex-1 min-w-0">
+              {[
+                capacity === "PIECES" ? `${maxPieces} pieces` : TRIP_CAPACITY_LABELS[capacity],
+                mode === "PICKED" ? `your picks (${picks.itemIds.length})` : "stylist picks",
+                perDay ? "a look for each day" : "mix-and-match looks",
+                activities.filter((a) => a.text.trim()).length ? `${activities.filter((a) => a.text.trim()).length} activities` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <Button size="sm" variant="flat" startContent={<FaMagic size={11} />} onPress={() => setSetupOpen(true)} isDisabled={working}>
+              Change picks or settings
+            </Button>
+          </div>
+        )}
+
+        {setupOpen && (<>
         <div className="flex flex-col gap-1.5">
           <span className="text-sm text-default-600">Luggage</span>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -510,7 +540,13 @@ export function TripPanel({
               Delete plan
             </Button>
           )}
+          {ready && !working && (
+            <Button variant="light" onPress={() => setSetupOpen(false)}>
+              Hide
+            </Button>
+          )}
         </div>
+        </>)}
       </div>
 
       {plan?.status === "FAILED" && !working && <p role="alert" className="text-sm text-danger">{plan.error ?? "Planning failed. Try again."}</p>}

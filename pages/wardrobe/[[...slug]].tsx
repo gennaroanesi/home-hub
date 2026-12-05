@@ -23,6 +23,7 @@ import { DateInput } from "@/components/date-input";
 import { householdMembers } from "@/lib/household";
 import { hasFeature } from "@/lib/person-features";
 import { listAllPages } from "@/lib/list-all";
+import { CATEGORY_PAGE, categoryPage, mergeItems, personItems, personLooks } from "@/lib/wardrobe-data";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import {
   WARDROBE_STATUSES,
@@ -96,8 +97,17 @@ export default function WardrobePage() {
   const [people, setPeople] = useState<Person[]>([]);
   const [personId, setPersonId] = useState("");
   const [profiles, setProfiles] = useState<WardrobeProfile[]>([]);
+  // The current person's closet, loaded in pieces: each category's first
+  // page, then more of a category (catNext holds where it left off) or all of
+  // it at once (complete). Views that need the whole closet load it all.
   const [items, setItems] = useState<WardrobeItem[]>([]);
   const [looks, setLooks] = useState<WardrobeLook[]>([]);
+  const [closetLoading, setClosetLoading] = useState(false);
+  const [complete, setComplete] = useState(false);
+  const [catNext, setCatNext] = useState<Record<string, string | null>>({});
+  const [catBusy, setCatBusy] = useState<string | null>(null);
+  const [allBusy, setAllBusy] = useState(false);
+  const closetFor = useRef(""); // the person the latest closet load is for
 
   const [view, setView] = useState<View>(DEFAULT_WARDROBE_ROUTE.view);
   const [category, setCategory] = useState(DEFAULT_WARDROBE_ROUTE.category);
@@ -127,7 +137,7 @@ export default function WardrobePage() {
         router.push(loginHref());
         return;
       }
-      await loadAll();
+      await loadBase();
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -172,21 +182,18 @@ export default function WardrobePage() {
     return () => clearTimeout(t);
   }, [router.isReady, personId, view, category, status, search, inLook, lookSearch, lookOccasion, lookTryOn, tripId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function loadAll() {
+  // People and closet settings first; the closet itself loads per person below.
+  async function loadBase() {
     try {
-      const [ppl, prof, it, lk, me] = await Promise.all([
+      const [ppl, prof, me] = await Promise.all([
         listAllPages<Person>(client.models.homePerson),
         listAllPages<WardrobeProfile>(client.models.homeWardrobeProfile),
-        listAllPages<WardrobeItem>(client.models.homeWardrobeItem),
-        listAllPages<WardrobeLook>(client.models.homeWardrobeLook),
         resolveCurrentPerson<Person>(client),
       ]);
       // Closets for household members with the Wardrobe feature (not a baby).
       const members = householdMembers(ppl).filter((p) => hasFeature(p, "WARDROBE"));
       setPeople(members.length ? members : ppl);
       setProfiles(prof);
-      setItems(it);
-      setLooks(lk);
       // Keep the person from the URL if they exist; a stale or mistyped id
       // falls back to the signed-in person.
       const known = (id: string) => !!id && (members.length ? members : ppl).some((p) => p.id === id);
@@ -202,6 +209,107 @@ export default function WardrobePage() {
       setLoading(false);
     }
   }
+
+  // A person's looks and the first page of each of their categories, in parallel.
+  async function loadCloset(pid: string) {
+    closetFor.current = pid;
+    setItems([]);
+    setLooks([]);
+    setComplete(false);
+    setCatNext({});
+    setClosetLoading(true);
+    const prof = profiles.find((p) => p.personId === pid);
+    const cats = categoriesFor(prof?.categories, []);
+    personLooks<WardrobeLook>(client, pid)
+      .then((lk) => closetFor.current === pid && setLooks(lk))
+      .catch((err) => console.error("Failed to load looks:", err));
+    await Promise.all(
+      cats.map(async (c) => {
+        try {
+          const page = await categoryPage<WardrobeItem>(client, pid, c);
+          if (closetFor.current !== pid) return;
+          setItems((have) => mergeItems(have, page.items));
+          setCatNext((n) => ({ ...n, [c]: page.nextToken }));
+        } catch (err) {
+          console.error(`Failed to load ${c}:`, err);
+          if (closetFor.current === pid) setCatNext((n) => ({ ...n, [c]: null }));
+        }
+      }),
+    );
+    if (closetFor.current === pid) setClosetLoading(false);
+  }
+
+  // The rest of one category.
+  async function loadMore(c: string) {
+    const pid = personId;
+    setCatBusy(c);
+    try {
+      const page = await categoryPage<WardrobeItem>(client, pid, c, catNext[c] ?? null, CATEGORY_PAGE * 3);
+      if (closetFor.current !== pid) return;
+      setItems((have) => mergeItems(have, page.items));
+      setCatNext((n) => ({ ...n, [c]: page.nextToken }));
+    } catch (err: any) {
+      addToast({ title: `Couldn't load more ${c}`, description: err?.message, color: "danger" });
+    } finally {
+      setCatBusy(null);
+    }
+  }
+
+  // The whole closet (and the looks again): for search and filters, the
+  // looks / suggest / trip views, and after a change.
+  async function loadEverything(pid = personId) {
+    if (!pid) return;
+    closetFor.current = pid;
+    setAllBusy(true);
+    try {
+      const [it, lk] = await Promise.all([personItems<WardrobeItem>(client, pid), personLooks<WardrobeLook>(client, pid)]);
+      if (closetFor.current !== pid) return;
+      setItems(it);
+      setLooks(lk);
+      setCatNext({});
+      setComplete(true);
+    } catch (err: any) {
+      addToast({ title: "Couldn't load the closet", description: err?.message, color: "danger" });
+    } finally {
+      if (closetFor.current === pid) {
+        setAllBusy(false);
+        setClosetLoading(false);
+      }
+    }
+  }
+  // After a change: the whole closet, and the closet settings (categories, reference photos).
+  const loadAll = () => {
+    listAllPages<WardrobeProfile>(client.models.homeWardrobeProfile)
+      .then(setProfiles)
+      .catch(() => {});
+    return loadEverything();
+  };
+
+  // Search, filters and the other views work on the whole closet.
+  const needsAll =
+    view !== "CLOSET" ||
+    !!search.trim() ||
+    !!category ||
+    !!inLook ||
+    status !== DEFAULT_WARDROBE_ROUTE.status;
+
+  // A person's closet: the first page of each category, or all of it when the view needs it.
+  useEffect(() => {
+    if (loading || !personId) return;
+    if (needsAll) {
+      setItems([]);
+      setLooks([]);
+      setComplete(false);
+      setCatNext({});
+      setClosetLoading(true);
+      void loadEverything(personId);
+    } else void loadCloset(personId);
+  }, [personId, loading]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Turning on a filter or another view once the first pages are in: load the rest.
+  useEffect(() => {
+    if (!loading && personId && needsAll && !complete && !allBusy && !closetLoading && closetFor.current === personId) void loadEverything(personId);
+  }, [needsAll, complete, personId, loading, closetLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const person = people.find((p) => p.id === personId) ?? null;
   const profile = profiles.find((p) => p.personId === personId) ?? null;
@@ -223,7 +331,8 @@ export default function WardrobePage() {
   const occasions = useMemo(() => lookOccasions(myLooks), [myLooks]);
 
   const shownLooks = filterLooks(myLooks, { occasion: lookOccasion, tryOn: lookTryOn, search: lookSearch }, byId);
-  const groups = categories.map((c) => [c, shown.filter((i) => i.category === c)] as const).filter(([, l]) => l.length);
+  // A category with more to load stays listed (with its Load more) even when the loaded pieces are all filtered out.
+  const groups = categories.map((c) => [c, shown.filter((i) => i.category === c)] as const).filter(([c, l]) => l.length || (!complete && catNext[c]));
 
   function pickPerson(id: string) {
     setPersonId(id);
@@ -248,12 +357,24 @@ export default function WardrobePage() {
   }, [router.isReady, router.query.item]);
   useEffect(() => {
     const id = itemFromUrl.current;
-    if (loading || !id) return;
+    if (loading || closetLoading || !id) return;
     itemFromUrl.current = null;
     const it = items.find((i) => i.id === id);
-    if (it) openItem(it);
-    else setUrlQuery({ item: null });
-  }, [loading, items]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (it) {
+      openItem(it);
+      return;
+    }
+    // Not in the pages loaded so far: fetch it on its own.
+    client.models.homeWardrobeItem
+      .get({ id })
+      .then(({ data }) => {
+        if (data) {
+          setItems((have) => mergeItems(have, [data as WardrobeItem]));
+          openItem(data as WardrobeItem);
+        } else setUrlQuery({ item: null });
+      })
+      .catch(() => setUrlQuery({ item: null }));
+  }, [loading, closetLoading, items]); // eslint-disable-line react-hooks/exhaustive-deps
   function openLook(
     l: WardrobeLook | null,
     draft: LookDraft | null = null,
@@ -332,7 +453,7 @@ export default function WardrobePage() {
         <div className="flex gap-1 border-b border-default-200 w-max min-w-full">
           {(
             [
-              ["CLOSET", `Closet · ${counts.owned}`],
+              ["CLOSET", complete ? `Closet · ${counts.owned}` : "Closet"],
               ["LOOKS", `Looks · ${myLooks.length}`],
               ["SUGGEST", "Suggest an outfit"],
               ["TRIPS", "Trip looks"],
@@ -372,35 +493,54 @@ export default function WardrobePage() {
               />
             </div>
             <div className="flex flex-wrap gap-1.5 mb-2">
-              <Chip on={!category} onClick={() => setCategory("")} label="All" count={mine.length} />
+              <Chip on={!category} onClick={() => setCategory("")} label="All" count={complete ? mine.length : undefined} />
               {categories.map((c) => (
-                <Chip key={c} on={category === c} onClick={() => setCategory(c)} label={c} count={mine.filter((i) => i.category === c).length} />
+                <Chip key={c} on={category === c} onClick={() => setCategory(c)} label={c} count={complete || !catNext[c] ? mine.filter((i) => i.category === c).length : undefined} />
               ))}
             </div>
             <div className="flex flex-wrap gap-1.5 mb-2">
               <Chip on={status === "OWNED"} onClick={() => setStatus("OWNED")} label="Wearing" />
               <Chip on={status === ""} onClick={() => setStatus("")} label="Everything" />
               {WARDROBE_STATUSES.map((s) => (
-                <Chip key={s} on={status === s} onClick={() => setStatus(s)} label={WARDROBE_STATUS_LABELS[s]} count={mine.filter((i) => (i.status ?? "KEEP") === s).length} />
+                <Chip key={s} on={status === s} onClick={() => setStatus(s)} label={WARDROBE_STATUS_LABELS[s]} count={complete ? mine.filter((i) => (i.status ?? "KEEP") === s).length : undefined} />
               ))}
             </div>
             <div className="flex flex-wrap gap-1.5 mb-6">
-              <Chip on={inLook === "YES"} onClick={() => setInLook(inLook === "YES" ? "" : "YES")} label="In a look" count={mine.filter((i) => inLooks.has(i.id)).length} />
-              <Chip on={inLook === "NO"} onClick={() => setInLook(inLook === "NO" ? "" : "NO")} label="Not in a look" count={mine.filter((i) => !inLooks.has(i.id)).length} />
+              <Chip on={inLook === "YES"} onClick={() => setInLook(inLook === "YES" ? "" : "YES")} label="In a look" count={complete ? mine.filter((i) => inLooks.has(i.id)).length : undefined} />
+              <Chip on={inLook === "NO"} onClick={() => setInLook(inLook === "NO" ? "" : "NO")} label="Not in a look" count={complete ? mine.filter((i) => !inLooks.has(i.id)).length : undefined} />
             </div>
-            <p className="text-xs text-default-400 mb-4">
-              {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {mine.length} have photos
-            </p>
+            {complete ? (
+              <p className="text-xs text-default-400 mb-4">
+                {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {mine.length} have photos
+              </p>
+            ) : (
+              <div className="flex items-center gap-2 mb-4">
+                <p className="text-xs text-default-400">
+                  {closetLoading || allBusy ? "Loading…" : `Showing up to ${CATEGORY_PAGE} pieces per category.`}
+                </p>
+                {!closetLoading && (
+                  <Button size="sm" variant="flat" onPress={() => loadEverything()} isLoading={allBusy}>
+                    Load all
+                  </Button>
+                )}
+              </div>
+            )}
 
             {!groups.length ? (
-              <div className="border border-dashed border-default-300 rounded-lg p-10 text-center text-default-500">
-                {mine.length ? "Nothing matches these filters." : "Nothing here yet. Use Add item to start this closet."}
-              </div>
+              closetLoading || allBusy ? (
+                <div className="flex justify-center py-20">
+                  <Spinner />
+                </div>
+              ) : (
+                <div className="border border-dashed border-default-300 rounded-lg p-10 text-center text-default-500">
+                  {mine.length ? "Nothing matches these filters." : "Nothing here yet. Use Add item to start this closet."}
+                </div>
+              )
             ) : (
               groups.map(([c, list]) => (
                 <section key={c} className="mb-8">
                   <h2 className="text-lg font-semibold mb-3">
-                    {c} <span className="text-xs text-default-400 font-normal">{list.length}</span>
+                    {c} <span className="text-xs text-default-400 font-normal">{list.length}{!complete && catNext[c] ? "+" : ""}</span>
                   </h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                     {list
@@ -410,6 +550,13 @@ export default function WardrobePage() {
                         <ItemCard key={it.id} item={it} onOpen={() => openItem(it)} />
                       ))}
                   </div>
+                  {!complete && catNext[c] && (
+                    <div className="mt-3">
+                      <Button size="sm" variant="flat" onPress={() => loadMore(c)} isLoading={catBusy === c}>
+                        Load more {c.toLowerCase()}
+                      </Button>
+                    </div>
+                  )}
                 </section>
               ))
             )}

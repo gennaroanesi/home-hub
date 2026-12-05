@@ -840,7 +840,9 @@ const schema = a
         // re-run updates instead of duplicating.
         externalId: a.string(),
       })
-      .secondaryIndexes((index) => [index("ownerPersonId")])
+      // ownerPersonId + category: the closet page loads each category's
+      // first page in parallel (lib/wardrobe-data.ts).
+      .secondaryIndexes((index) => [index("ownerPersonId"), index("ownerPersonId").sortKeys(["category"]).name("byOwnerCategory")])
       .authorization((allow) => [
         allow.group("home-users"),
         allow.authenticated("identityPool"),
