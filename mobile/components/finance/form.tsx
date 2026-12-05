@@ -34,6 +34,7 @@ export function FormSheet({
   onSave,
   busy,
   canSave = true,
+  saveLabel = "Save",
   children,
 }: {
   visible: boolean;
@@ -42,6 +43,7 @@ export function FormSheet({
   onSave: () => void;
   busy?: boolean;
   canSave?: boolean;
+  saveLabel?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -55,7 +57,7 @@ export function FormSheet({
             {title}
           </Text>
           <Pressable onPress={onSave} disabled={busy || !canSave} hitSlop={8}>
-            {busy ? <ActivityIndicator /> : <Text style={[ff.save, !canSave && ff.disabled]}>Save</Text>}
+            {busy ? <ActivityIndicator /> : <Text style={[ff.save, !canSave && ff.disabled]}>{saveLabel}</Text>}
           </Pressable>
         </View>
         <ScrollView contentContainerStyle={ff.body} keyboardShouldPersistTaps="handled">

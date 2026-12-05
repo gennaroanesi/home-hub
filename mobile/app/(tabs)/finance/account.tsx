@@ -18,6 +18,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp } from "../../../lib/ops";
 import { getClient } from "../../../lib/amplify";
+import { ImportCsvSheet } from "../../../components/finance/ImportCsvSheet";
 import { ACCENT, Card, Chip, DANGER, FinanceHeader, GOOD, HeaderButton, Money, WARN, ago, forgetFinanceAccounts, fs, openFinance, useFinanceSync, type OpResultOf } from "../../../components/finance/ui";
 import { AccountFormModal } from "../../../components/finance/AccountFormModal";
 import { TransactionEditModal, type FinanceTx } from "../../../components/finance/TransactionEditModal";
@@ -65,6 +66,7 @@ export default function FinanceAccount() {
   const [txError, setTxError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editingAccount, setEditingAccount] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [editingTx, setEditingTx] = useState<FinanceTx | null>(null);
 
   const account = useMemo(() => rows?.find((a) => a.id === id) ?? null, [rows, id]);
@@ -128,6 +130,7 @@ export default function FinanceAccount() {
     if (!account) return;
     const actions: Array<{ label: string; run: () => void }> = [{ label: "Edit", run: () => setEditingAccount(true) }];
     if (account.simplefinAccountId && account.active !== false) actions.push({ label: "Sync now", run: () => void sync(account.id) });
+    if (!account.simplefinAccountId && account.active !== false) actions.push({ label: "Import CSV", run: () => setImporting(true) });
     actions.push({ label: "All transactions", run: () => openFinance("transactions", { accountId: account.id, title: account.name }) });
     if (account.type === "LOAN") actions.push(loanId ? { label: "Loan details", run: () => openFinance("loan", { id: loanId }) } : { label: "Add loan terms (Net worth)", run: () => openFinance("net-worth") });
     if (Platform.OS === "ios") {
@@ -257,6 +260,12 @@ export default function FinanceAccount() {
         </ScrollView>
       )}
 
+      <ImportCsvSheet
+        visible={importing}
+        accountId={account?.id}
+        onClose={() => setImporting(false)}
+        onImported={() => void Promise.all([load(), loadTx()])}
+      />
       <AccountFormModal
         visible={editingAccount}
         account={account}

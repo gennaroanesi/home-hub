@@ -26,6 +26,7 @@ import { usePeople } from "../../../lib/use-people";
 import { financePeople, ledgerPeople } from "../../../../lib/finance/ledger";
 import { TransactionEditModal, type FinanceTx } from "../../../components/finance/TransactionEditModal";
 import { useSpendGroups } from "../../../components/finance/SpendGroupField";
+import { ImportCsvSheet } from "../../../components/finance/ImportCsvSheet";
 import { ACCENT, Chip, FinanceHeader, Money, WARN, fs, useFinanceAccounts, type OpResultOf } from "../../../components/finance/ui";
 import { addDays, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
@@ -73,6 +74,7 @@ export default function FinanceTransactions() {
   const [editing, setEditing] = useState<FinanceTx | null>(null);
   const [groups] = useSpendGroups();
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   // Select mode: taps pick rows; "Edit N" opens the bulk editor.
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -226,6 +228,9 @@ export default function FinanceTransactions() {
             </Pressable>
           ) : (
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <Pressable onPress={() => setImporting(true)} hitSlop={8} style={{ padding: 4 }} accessibilityLabel="Import a CSV export">
+                <Ionicons name="download-outline" size={22} color={ACCENT} />
+              </Pressable>
               <Pressable onPress={() => setAdding(true)} hitSlop={8} style={{ padding: 4 }} accessibilityLabel="Add a transaction">
                 <Ionicons name="add" size={24} color={ACCENT} />
               </Pressable>
@@ -401,6 +406,7 @@ export default function FinanceTransactions() {
           void load();
         }}
       />
+      <ImportCsvSheet visible={importing} accountId={params.accountId || null} onClose={() => setImporting(false)} onImported={() => void load()} />
       <TransactionAddModal
         visible={adding}
         onClose={() => setAdding(false)}

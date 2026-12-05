@@ -43,7 +43,7 @@ export function ImportCsvModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setAccountId(initialAccount ?? (importable.length === 1 ? importable[0].id : ""));
+    setAccountId(initialAccount || (importable.length === 1 ? importable[0].id : ""));
     setFormat(AUTO);
     setFile(null);
     setPreview(null);

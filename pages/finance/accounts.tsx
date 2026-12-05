@@ -142,9 +142,14 @@ export default function FinanceAccountsPage() {
       subtitle="The joint account, anything else that pays household bills, and the 401k / investment accounts goals draw on."
       onSynced={refs.reload}
       actions={
-        <Button size="sm" color="primary" startContent={<FaPlus />} onPress={() => edit()}>
-          Add account
-        </Button>
+        <div className="flex gap-2">
+          <Button size="sm" variant="flat" startContent={<FaFileImport />} onPress={() => setImportFor("")}>
+            Import CSV
+          </Button>
+          <Button size="sm" color="primary" startContent={<FaPlus />} onPress={() => edit()}>
+            Add account
+          </Button>
+        </div>
       }
     >
       {refs.loading ? (
