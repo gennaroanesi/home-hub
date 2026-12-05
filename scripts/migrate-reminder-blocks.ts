@@ -1,6 +1,8 @@
 // One-off: the morning summary and the week plan become ordinary reminders
-// made of sections (blocks) and a prompt (lib/reminder-blocks.ts), and each
-// adult's private money heads-up becomes their own reminder. The wording is
+// made of sections (blocks) and a prompt (lib/reminder-blocks.ts), each
+// adult's private money heads-up becomes their own reminder, and the
+// reminders using the trip checklist / flight / hotel built-ins get the
+// matching exact section instead. The wording is
 // what the old daily-summary / week-review Lambdas said, moved into the data,
 // where it's edited from now on (web / phone reminder editor, or Janet).
 //
@@ -9,8 +11,9 @@
 //
 // Goes through the live API's save_reminder / list_reminders (HOME_HUB_API,
 // default https://home.cristinegennaro.com/api/v1/tools), so the op's rules
-// apply. Safe to run twice: it updates the two reminders in place and only
-// creates a person's money reminder when they don't have one by that name.
+// apply. Safe to run twice: a reminder already made of sections is left as
+// it is (edits made since aren't overwritten), and a person's money reminder
+// is only created when they don't have one by that name.
 
 const API = process.env.HOME_HUB_API ?? "https://home.cristinegennaro.com/api/v1/tools";
 const APPLY = process.argv.includes("--apply");
@@ -134,8 +137,16 @@ If the Money section has no ⚠️, 🔴 or 🟠 line (nothing needs attention),
 
 const MONEY_BLOCKS = [{ id: "money", title: "Money", tool: "get_money_brief", input: { ledger: "me" }, verbatim: true }];
 
+// The trip / flight / hotel built-ins became read ops; each reminder is one
+// exact section fed by the one it fires for, sent as is (no prompt, so no Janet).
+const BUILT_IN_BLOCKS: Record<string, Array<Record<string, unknown>>> = {
+  TRIP_CHECKLIST: [{ id: "checklist", title: "Checklist", tool: "get_trip_checklist_status", input: { tripId: "{{tripId}}", lead: "{{lead}}" }, verbatim: true }],
+  FLIGHT: [{ id: "flight", title: "Flight", tool: "get_flight_brief", input: { legId: "{{legId}}" }, verbatim: true }],
+  HOTEL: [{ id: "hotel", title: "Hotel", tool: "get_hotel_brief", input: { reservationId: "{{reservationId}}" }, verbatim: true }],
+};
+
 async function main() {
-  const { reminders } = await call<{ reminders: Array<{ id: string; name: string; personId: string | null; contentKind: string | null }> }>("list_reminders", { status: "ALL" });
+  const { reminders } = await call<{ reminders: Array<{ id: string; name: string; personId: string | null; contentKind: string | null; blocks: unknown[] }> }>("list_reminders", { status: "ALL" });
   const plan: Array<{ what: string; input: Record<string, unknown> }> = [];
 
   for (const [id, blocks, prompt] of [
@@ -144,14 +155,30 @@ async function main() {
   ] as const) {
     const r = reminders.find((x) => x.id === id);
     if (!r) throw new Error(`No reminder ${id}`);
+    if (r.blocks.length) {
+      console.log(`skip "${r.name}": already made of sections`);
+      continue;
+    }
     plan.push({ what: `update "${r.name}" (${r.contentKind ?? "no built-in"} → ${blocks.length} sections + prompt)`, input: { reminderId: id, contentKind: null, blocks, prompt } });
+  }
+  for (const r of reminders) {
+    const blocks = r.contentKind ? BUILT_IN_BLOCKS[r.contentKind] : undefined;
+    if (!blocks || r.blocks.length) continue;
+    plan.push({ what: `update "${r.name}" (${r.contentKind} → exact section from ${blocks[0].tool})`, input: { reminderId: r.id, contentKind: null, blocks } });
   }
   for (const p of ADULTS) {
     const had = reminders.find((x) => x.personId === p.id && x.name === MONEY_NAME);
+    if (had) {
+      console.log(`skip ${p.name}'s "${MONEY_NAME}": already there`);
+      continue;
+    }
     plan.push({
-      what: had ? `update ${p.name}'s "${MONEY_NAME}"` : `create ${p.name}'s "${MONEY_NAME}" (daily 6:00, phone notification, skipped unless something needs attention)`,
+      what: `create ${p.name}'s "${MONEY_NAME}" (daily 6:00, phone notification, skipped unless something needs attention)`,
       input: {
-        ...(had ? { reminderId: had.id } : { name: MONEY_NAME, rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0", channels: ["PUSH"], kind: "finance" }),
+        name: MONEY_NAME,
+        rrule: "RRULE:FREQ=DAILY;BYHOUR=6;BYMINUTE=0",
+        channels: ["PUSH"],
+        kind: "finance",
         personId: p.id,
         blocks: MONEY_BLOCKS,
         prompt: MONEY_PROMPT,

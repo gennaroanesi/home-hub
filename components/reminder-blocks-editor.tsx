@@ -107,7 +107,7 @@ function BlockCard({
               size="sm"
               label="Tool input (JSON, optional)"
               placeholder='{"ledger": "household"}'
-              description={inputError ?? "{{today}}, {{today+1}}, {{today-1}}… are filled in with the date when it runs."}
+              description={inputError ?? "{{today}}, {{today+1}}… are filled in with the date when it runs; before a trip / flight / hotel, {{tripId}}, {{legId}}, {{reservationId}} and {{lead}} with that one."}
               isInvalid={!!inputError}
               minRows={1}
               value={inputDraft}

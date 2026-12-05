@@ -65,14 +65,14 @@ describe("save_reminder", () => {
 
   it("before each flight: the next one comes from the trips", async () => {
     const { ctx } = setup();
-    const out: any = await runOp(ctx, "save_reminder", { name: "Check in", relativeTo: "FLIGHT", offsetMinutes: 1440, contentKind: "FLIGHT" });
+    const out: any = await runOp(ctx, "save_reminder", { name: "Check in", relativeTo: "FLIGHT", offsetMinutes: 1440, blocks: [{ id: "flight", title: "Flight", tool: "get_flight_brief", input: { legId: "{{legId}}" }, verbatim: true }] });
     expect(out.result.reminder).toMatchObject({ to: "household", when: "1 day before each flight", next: "2026-12-11T20:05:00.000Z" });
   });
 
   it("refuses what can't work, and a local one-time `at` is read in the household's timezone", async () => {
     const { ctx } = setup();
-    const bad: any = await runOp(ctx, "save_reminder", { name: "x", contentKind: "FLIGHT", rrule: "FREQ=DAILY" });
-    expect(bad.error).toMatch(/before each flight/);
+    const bad: any = await runOp(ctx, "save_reminder", { name: "x", contentKind: "FLIGHT", relativeTo: "FLIGHT" } as any);
+    expect(bad.error).toBeDefined(); // built-ins are retired: sections instead
     const none: any = await runOp(ctx, "save_reminder", { name: "x", message: "hi" });
     expect(none.error).toMatch(/when/);
     const once: any = await runOp(ctx, "save_reminder", { name: "Call", message: "Call the vet", at: "2026-12-03T09:30" });

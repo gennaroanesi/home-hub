@@ -9,12 +9,14 @@
 //     `offsetMinutes`): one rule covers every upcoming one, and `firedFor`
 //     remembers which it already sent for.
 //
-// Its message is one of
-//   - `message`: fixed text ("Ibuprofen 600mg, with food");
-//   - `contentKind`: a built-in (the trip's unchecked checklist, a flight's
-//     or hotel's details, the week plan, the morning summary);
-//   - `prompt`: Janet writes it, looking things up with read-only tools
-//     (with a contentKind, the built-in is handed to her as a starting point).
+// Its message is
+//   - `message`: fixed text ("Ibuprofen 600mg, with food"); and / or
+//   - `blocks`: sections fed by read tools (lib/reminder-blocks.ts; before a
+//     trip / flight / hotel their input can name it: {{tripId}}, {{legId}},
+//     {{reservationId}}), written up by Janet following `prompt`, or sent as
+//     they are when every section is exact text and there's no prompt;
+//   - `prompt` alone: Janet writes it, looking things up with read-only tools.
+// (`contentKind` built-ins are retired: RETIRED_CONTENT_KINDS.)
 //
 // It goes to a person or the household on `channels` (PUSH, WHATSAPP,
 // EMAIL); none picked = the person's own defaults (notifyPush /
@@ -32,17 +34,13 @@ export const RELATIVE_TO = ["TRIP", "FLIGHT", "HOTEL"] as const;
 export type RelativeTo = (typeof RELATIVE_TO)[number];
 export const RELATIVE_LABELS: Record<RelativeTo, string> = { TRIP: "each trip starts", FLIGHT: "each flight", HOTEL: "each hotel check-in" };
 
-export const CONTENT_KINDS = ["TRIP_CHECKLIST", "FLIGHT", "HOTEL"] as const;
-/** Built-ins that became blocks + a prompt (the morning summary, the week plan): rows still carrying one aren't sent until rewritten. */
-export const RETIRED_CONTENT_KINDS = ["WEEK_PLAN", "MORNING_SUMMARY"] as const;
-export type ContentKind = (typeof CONTENT_KINDS)[number];
-export const CONTENT_LABELS: Record<ContentKind, string> = {
-  TRIP_CHECKLIST: "What's still unchecked on the trip's checklists",
-  FLIGHT: "The flight: times, confirmation, check-in nudge",
-  HOTEL: "The hotel: check-in time, confirmation, notes",
-};
-/** Which built-ins need a trip / flight / hotel (they only make sense on a reminder relative to one). */
-export const CONTENT_NEEDS: Partial<Record<ContentKind, RelativeTo>> = { TRIP_CHECKLIST: "TRIP", FLIGHT: "FLIGHT", HOTEL: "HOTEL" };
+/**
+ * Built-ins that became sections (blocks) + a prompt: the morning summary,
+ * the week plan, and the trip checklist / flight / hotel messages (now the
+ * read ops get_trip_checklist_status / get_flight_brief / get_hotel_brief).
+ * A row still carrying one isn't sent until rewritten; new ones can't be set.
+ */
+export const RETIRED_CONTENT_KINDS = ["WEEK_PLAN", "MORNING_SUMMARY", "TRIP_CHECKLIST", "FLIGHT", "HOTEL"] as const;
 
 export type ReminderLike = {
   id?: string;
@@ -163,7 +161,7 @@ export function offsetLabel(minutes: number | null | undefined): string {
 
 /** A plain-message reminder (no built-in, sections or prompt): ones due together for the same people and channels are bundled. */
 export function bundleKey(r: ReminderLike): string | null {
-  if (r.contentKind || r.prompt?.trim() || r.relativeTo || parseBlocks(r.blocks).some(blockOn)) return null;
+  if (r.prompt?.trim() || r.relativeTo || parseBlocks(r.blocks).some(blockOn)) return null;
   return [r.targetKind ?? "GROUP", r.personId ?? "", (pickedChannels(r) ?? ["default"]).sort().join("+")].join("|");
 }
 
@@ -176,19 +174,13 @@ export function bundledText(parts: Array<{ name: string; message?: string | null
 /** Why this reminder can't be saved, or null. */
 export function reminderProblem(r: ReminderLike): string | null {
   if (!r.name?.trim()) return "A reminder needs a name";
-  const hasContent = !!(r.message?.trim() || r.contentKind || r.prompt?.trim() || parseBlocks(r.blocks).some(blockOn));
-  if (!hasContent) return "Say what it sends: a message, a built-in, sections or a prompt for Janet";
-  if (r.contentKind && (RETIRED_CONTENT_KINDS as readonly string[]).includes(r.contentKind)) return `${r.contentKind} is now made of sections and a prompt: drop contentKind and pass blocks`;
-  if (r.contentKind && !(CONTENT_KINDS as readonly string[]).includes(r.contentKind)) return `Unknown built-in ${r.contentKind}`;
-  const needs = r.contentKind ? CONTENT_NEEDS[r.contentKind as ContentKind] : undefined;
+  if (r.contentKind) return `The built-in ${r.contentKind} is now made of sections: drop contentKind and pass blocks (get_trip_checklist_status / get_flight_brief / get_hotel_brief before a trip / flight / hotel)`;
+  const hasContent = !!(r.message?.trim() || r.prompt?.trim() || parseBlocks(r.blocks).some(blockOn));
+  if (!hasContent) return "Say what it sends: a message, sections or a prompt for Janet";
   if (r.relativeTo) {
     if (!(RELATIVE_TO as readonly string[]).includes(r.relativeTo)) return `Unknown event ${r.relativeTo}`;
-    if (needs && needs !== r.relativeTo) return `"${CONTENT_LABELS[r.contentKind as ContentKind]}" goes with a reminder before ${RELATIVE_LABELS[needs]}`;
     if (r.rrule?.trim()) return "A reminder before each trip / flight / hotel has no repeat of its own";
-  } else {
-    if (needs) return `"${CONTENT_LABELS[r.contentKind as ContentKind]}" needs a reminder before ${RELATIVE_LABELS[needs]}`;
-    if (!r.rrule?.trim() && !r.scheduledAt) return "Say when: a time, a repeat, or before each trip / flight / hotel";
-  }
+  } else if (!r.rrule?.trim() && !r.scheduledAt) return "Say when: a time, a repeat, or before each trip / flight / hotel";
   if (r.startDate && r.endDate && r.endDate < r.startDate) return "The end date is before the start";
   return null;
 }
@@ -209,12 +201,12 @@ export function describeWhen(r: ReminderLike, tz: string): string {
   return `once, ${at}`;
 }
 
-/** What it sends, in a line or two: the message, the built-in, the sections, Janet's prompt. */
+/** What it sends, in a line or two: the message, the sections, Janet's prompt. */
 export function reminderSummary(r: ReminderLike): string {
   const blocks = parseBlocks(r.blocks).filter(blockOn);
   return [
     r.message?.trim() || null,
-    r.contentKind ? CONTENT_LABELS[r.contentKind as ContentKind] ?? r.contentKind : null,
+    r.contentKind && !blocks.length ? `Old built-in ${r.contentKind}: not sent until it's rebuilt with sections` : null,
     blocks.length ? `Sections: ${blocks.map((b) => b.title).join(", ")}` : null,
     r.prompt?.trim() ? `Janet: ${r.prompt.trim().length > 160 ? `${r.prompt.trim().slice(0, 160)}…` : r.prompt.trim()}` : null,
   ]

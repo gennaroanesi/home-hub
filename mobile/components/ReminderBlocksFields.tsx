@@ -96,7 +96,7 @@ function BlockRow({ block, onChange, onMove, onRemove, first, last }: { block: R
             </Field>
           )}
           {!!block.tool && (
-            <Field label="Tool input (JSON, optional)" hint={inputError ?? "{{today}}, {{today+1}}… are filled in with the date when it runs."}>
+            <Field label="Tool input (JSON, optional)" hint={inputError ?? "{{today}}, {{today+1}}… are filled in with the date when it runs; before a trip / flight / hotel, {{tripId}}, {{legId}}, {{reservationId}} and {{lead}} with that one."}>
               <Input value={inputDraft} onChangeText={commitInput} autoCapitalize="none" autoCorrect={false} placeholder='{"ledger": "household"}' multiline />
             </Field>
           )}

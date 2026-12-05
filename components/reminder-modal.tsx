@@ -20,13 +20,9 @@ import { PeoplePicker } from "@/components/people-picker";
 import { parseItems } from "@/lib/reminder-schedule";
 import {
   CHANNEL_LABELS,
-  CONTENT_KINDS,
-  CONTENT_LABELS,
-  CONTENT_NEEDS,
   RELATIVE_LABELS,
   RELATIVE_TO,
   REMINDER_CHANNELS,
-  type ContentKind,
   type RelativeTo,
   type ReminderChannel,
 } from "@/lib/reminders";
@@ -97,7 +93,6 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
   const [offsetAmount, setOffsetAmount] = useState("1");
   const [offsetUnit, setOffsetUnit] = useState("1440");
   const [message, setMessage] = useState("");
-  const [contentKind, setContentKind] = useState<ContentKind | "">("");
   const [prompt, setPrompt] = useState("");
   const [blocks, setBlocks] = useState<ReminderBlock[]>([]);
   const [targetKind, setTargetKind] = useState<"GROUP" | "PERSON">("GROUP");
@@ -131,7 +126,6 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     setOffsetAmount(off.amount);
     setOffsetUnit(off.unit);
     setMessage(r?.message ?? (legacy.length ? legacy.map((i) => [i.name, i.notes].filter(Boolean).join(", ")).join("\n") : initialValues?.message ?? ""));
-    setContentKind((r?.contentKind as ContentKind) ?? "");
     setPrompt(r?.prompt ?? "");
     setBlocks(parseBlocks(r?.blocks));
     setTargetKind(((r?.targetKind ?? initialValues?.targetKind) as "GROUP" | "PERSON") ?? "GROUP");
@@ -140,12 +134,6 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
     setParentType((r?.parentType as ReminderParentType) ?? initialValues?.parentType ?? null);
     setParentId(r?.parentId ?? initialValues?.parentId ?? null);
   }, [isOpen, editing, initialValues]);
-
-  // Built-ins that fit the timing picked: trip / flight / hotel ones only before that event.
-  const builtIns = CONTENT_KINDS.filter((k) => {
-    const needs = CONTENT_NEEDS[k];
-    return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
-  });
 
   async function save(onClose: () => void) {
     if (targetKind === "PERSON" && !personId) {
@@ -169,7 +157,7 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
       name: name.trim(),
       kind: kind.trim() || null,
       message: message.trim() || null,
-      contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
+      contentKind: null, // retired built-ins: saving clears an old one
       prompt: prompt.trim() || null,
       blocks: cleanBlocks(blocks),
       ...(timed
@@ -244,18 +232,6 @@ export function ReminderModal({ isOpen, onOpenChange, people, editing, initialVa
               <section className="space-y-2">
                 <p className="text-sm font-medium">What it sends</p>
                 <Textarea size="sm" label="Message" placeholder="Ibuprofen 600mg, with food" minRows={1} value={message} onValueChange={setMessage} />
-                {builtIns.length > 0 && (
-                  <Select
-                    size="sm"
-                    label="Built-in content (optional)"
-                    selectedKeys={contentKind && builtIns.includes(contentKind) ? [contentKind] : []}
-                    onChange={(e) => setContentKind((e.target.value as ContentKind) || "")}
-                  >
-                    {builtIns.map((k) => (
-                      <SelectItem key={k}>{CONTENT_LABELS[k]}</SelectItem>
-                    ))}
-                  </Select>
-                )}
                 <div>
                   <p className="text-sm">Sections</p>
                   <p className="text-xs text-default-400 mb-2">Each section loads its data when the reminder fires; Janet writes it up following the instructions below.</p>

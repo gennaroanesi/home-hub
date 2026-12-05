@@ -5,11 +5,12 @@
 //  - Time-based reminders fire each occurrence once (lastFiredAt);
 //    reminders before each trip / flight / hotel fire once per target
 //    (firedFor), to the trip's participants.
-//  - The message is the fixed text, a built-in (trip checklist, flight,
-//    hotel), or Janet's message from the reminder's sections and prompt (the
-//    agent Lambda's composeReminder runs each section's read tool, then
-//    writes it; lib/reminder-blocks.ts). The morning summary and the week
-//    plan are reminders like that.
+//  - The message is the fixed text, or the reminder's sections and prompt:
+//    the agent Lambda's composeReminder runs each section's read tool (with
+//    the trip / flight / hotel it fires for as {{tripId}} / {{legId}} /
+//    {{reservationId}}), then Janet writes it, or exact sections go as they
+//    are (lib/reminder-blocks.ts). The morning summary, the week plan and
+//    the flight / hotel / last-look reminders are all reminders like that.
 //  - Plain-message reminders due together for the same people and channels
 //    go out as one message (medications taken at the same time).
 //  - Delivery (lib/reminder-delivery.ts): WhatsApp through the outbound
@@ -31,7 +32,7 @@ import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
 import { env } from "$amplify/env/reminder-sweep";
 import type { Schema } from "../../data/resource";
-import { archivePastTripChecklists, departureMessage, ensureTripPrep } from "../../../lib/trip-prep.js";
+import { archivePastTripChecklists, ensureTripPrep } from "../../../lib/trip-prep.js";
 import { getHouseholdTimezone, resolveReminderTimezone } from "../../../lib/household-settings.js";
 import { sendExpoPush, type ExpoPushMessage } from "../../../lib/expo-push.js";
 import { householdMembers } from "../../../lib/household.js";
@@ -48,10 +49,10 @@ import {
   relativeDue,
   timedDue,
 } from "../../../lib/reminders.js";
-import { blockOn, parseBlocks } from "../../../lib/reminder-blocks.js";
+import { blockOn, parseBlocks, targetVars } from "../../../lib/reminder-blocks.js";
 import { RETIRED_CONTENT_KINDS } from "../../../lib/reminders.js";
 import { type DeliveryPerson, type ReminderTestRequest, emailHtml, planDelivery, testMessage } from "../../../lib/reminder-delivery.js";
-import { type LegRow, type ReservationRow, type TripRow, flightText, hotelText, reminderTargets } from "../../../lib/reminder-content.js";
+import { type LegRow, type ReservationRow, type TripRow, reminderTargets } from "../../../lib/reminder-content.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -105,78 +106,37 @@ async function agentFunctionName(): Promise<string | undefined> {
 
 type TripData = { trips: TripRow[]; legs: LegRow[]; reservations: ReservationRow[] };
 
-async function checklistText(tripId: string, tripName: string, lead: string | null): Promise<string> {
-  const lists = (await listAll(client.models.homeChecklist, { filter: { entityType: { eq: "TRIP" }, entityId: { eq: tripId } } }))
-    .filter((l) => l.isArchived !== true)
-    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  const withItems = await Promise.all(
-    lists.map(async (l) => {
-      const items = await listAll(client.models.homeChecklistItem, { filter: { checklistId: { eq: l.id } } });
-      return { name: l.name, items: items.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)) };
-    }),
-  );
-  return departureMessage(tripName, withItems, 15, lead);
-}
-
-/** The built-in content, or null when there's nothing to send (the week is already reviewed). */
-async function builtIn(r: Reminder, target: ReminderTarget | null, data: TripData): Promise<Composed | null | undefined> {
-  const trip = target ? data.trips.find((t) => t.id === target.tripId) : undefined;
-  const tripLink = target ? `${APP_URL}/trips/${target.tripId}` : null;
-  switch (r.contentKind) {
-    case "TRIP_CHECKLIST": {
-      if (!target) return undefined;
-      const text = await checklistText(target.tripId, trip?.name ?? target.label, r.offsetMinutes ? offsetLabel(r.offsetMinutes) : null);
-      return { title: `Last look: ${trip?.name ?? target.label}`, text, link: tripLink };
-    }
-    case "FLIGHT": {
-      const leg = target && data.legs.find((l) => `leg:${l.id}` === target.key);
-      return leg ? { ...flightText(leg, trip?.name ?? ""), link: tripLink } : undefined;
-    }
-    case "HOTEL": {
-      const res = target && data.reservations.find((x) => `res:${x.id}` === target.key);
-      return res ? { ...hotelText(res, trip?.name ?? ""), link: tripLink } : undefined;
-    }
-    default:
-      return undefined;
-  }
-}
-
 async function compose(r: Reminder, target: ReminderTarget | null, data: TripData, sender: string): Promise<Composed | null> {
+  const blocks = parseBlocks(r.blocks).filter(blockOn);
   if (r.contentKind && (RETIRED_CONTENT_KINDS as readonly string[]).includes(r.contentKind) && !parseBlocks(r.blocks).length) {
-    // The morning summary / week plan became blocks + a prompt: an old row isn't sent until rewritten (scripts/migrate-reminder-blocks.ts).
+    // Old built-ins became sections + a prompt: a row still carrying one isn't sent until rewritten (scripts/migrate-reminder-blocks.ts).
     console.warn(`reminder-sweep: ${r.id} (${r.name}) still has the retired built-in ${r.contentKind}; not sent`);
     return null;
   }
-  const base = r.contentKind ? await builtIn(r, target, data) : undefined;
-  if (base === null) return null;
   const message = r.message?.trim() || null;
-  const fallbackTitle = target ? `${r.name}: ${target.label}` : r.name;
-  const blocks = parseBlocks(r.blocks).filter(blockOn);
+  const trip = target ? data.trips.find((t) => t.id === target.tripId) : undefined;
+  const title = target ? `${r.name}: ${target.label}` : r.name;
+  const link = target ? `${APP_URL}/trips/${target.tripId}` : null;
   if (r.prompt?.trim() || blocks.length) {
-    // Janet writes it: the sections' tools run in the agent, the prompt is the master prompt.
-    const context = [
-      target ? `This reminder is for ${target.label}, at ${target.at.toISOString()} (${r.offsetMinutes ? `${offsetLabel(r.offsetMinutes)} from now` : "now"}).` : null,
-      base?.text ? `Built-in content:\n${base.text}` : null,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    // The sections' tools run in the agent; Janet writes it from the prompt (or exact sections go as they are).
+    const lead = r.offsetMinutes ? offsetLabel(r.offsetMinutes) : null;
+    const context = target ? `This reminder is for ${target.label}${trip && trip.name !== target.label ? ` (trip: ${trip.name})` : ""}, at ${target.at.toISOString()} (${lead ? `${lead} from now` : "now"}).` : null;
     try {
       const out = await invokeJson<{ text?: string; push?: string | null; skipped?: boolean }>(await agentFunctionName(), {
-        composeReminder: { prompt: r.prompt ?? null, message, blocks, context: context || null, sender, reminderName: r.name },
+        composeReminder: { prompt: r.prompt ?? null, message, blocks, context, sender, reminderName: r.name, vars: targetVars(target, lead) },
       });
       if (out?.skipped) {
         console.log(`reminder-sweep: ${r.id} (${r.name}) skipped: nothing worth sending`);
         return null;
       }
-      if (out?.text?.trim()) return { title: base?.title ?? fallbackTitle, text: out.text.trim(), pushText: out.push ?? undefined, link: base?.link ?? null };
+      if (out?.text?.trim()) return { title, text: out.text.trim(), pushText: out.push ?? undefined, link };
     } catch (err) {
       console.warn(`reminder-sweep: Janet couldn't write ${r.id}:`, err);
     }
-    // Janet failed: send what we have rather than nothing (a sections-only reminder has nothing of its own).
-    if (!base && !message) return null;
+    // Janet failed: send the fixed text if there is one (a sections-only reminder has nothing of its own).
+    if (!message) return null;
   }
-  if (base) return message ? { ...base, text: `${message}\n\n${base.text}`, pushText: base.pushText ? `${message} ${base.pushText}` : undefined } : base;
-  return { title: fallbackTitle, text: message || r.name };
+  return { title, text: message || r.name, link };
 }
 
 // ── Delivery ─────────────────────────────────────────────────────────────

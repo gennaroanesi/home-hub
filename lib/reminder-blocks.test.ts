@@ -42,3 +42,20 @@ describe("reminder blocks", () => {
     expect(verbatimText({ lines: ["a", "b"] })).toBe("a\nb");
   });
 });
+
+describe("sections before a trip / flight / hotel", () => {
+  it("fills in what it fires for, and sends exact-only sections without Janet", async () => {
+    const { resolveBlockInput, targetVars, verbatimOnly } = await import("./reminder-blocks");
+    const vars = targetVars({ key: "leg:L1", tripId: "T1" }, "1 day");
+    expect(vars).toEqual({ tripId: "T1", legId: "L1", reservationId: null, lead: "1 day" });
+    expect(resolveBlockInput({ legId: "{{legId}}", tripId: "{{ tripId }}", lead: "{{lead}}", on: "{{today+1}}" }, "2026-12-05", vars)).toEqual({ legId: "L1", tripId: "T1", lead: "1 day", on: "2026-12-06" });
+    // Nothing to fill: ids stay visible (the tool says what's missing), lead is just left out.
+    expect(resolveBlockInput({ reservationId: "{{reservationId}}", lead: "{{lead}}" }, "2026-12-05", {})).toEqual({ reservationId: "{{reservationId}}", lead: "" });
+
+    const flight = { block: { id: "f", title: "Flight", tool: "get_flight_brief", verbatim: true }, data: { text: "✈️ *AA 123 AUS → PTY* (Panama)\nDeparts Sat, Dec 12, 2:05 PM" } };
+    expect(verbatimOnly({ blocks: [flight] })).toEqual({ text: flight.data.text, push: "✈️ AA 123 AUS → PTY (Panama)" });
+    expect(verbatimOnly({ prompt: "Make it friendly", blocks: [flight] })).toBeNull();
+    expect(verbatimOnly({ blocks: [flight, { block: { id: "w", title: "Weather", tool: "get_weather_briefing" }, data: {} }] })).toBeNull();
+    expect(verbatimOnly({ blocks: [{ ...flight, data: undefined }] })).toEqual({ text: "", push: null });
+  });
+});

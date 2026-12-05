@@ -40,7 +40,7 @@ import {
   ymdInTimezone,
 } from "../../../lib/pregnancy.js";
 import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
-import { blockOn, composeRequest, finishComposed, parseBlocks, resolveBlockInput, type GatheredBlock } from "../../../lib/reminder-blocks.js";
+import { blockOn, composeRequest, finishComposed, parseBlocks, resolveBlockInput, verbatimOnly, type BlockVars, type GatheredBlock } from "../../../lib/reminder-blocks.js";
 import {
   completeCareItem,
   linkVisitToCareItem,
@@ -4822,7 +4822,7 @@ async function handleApiTool(payload: {
  * { text, push } or { skipped: true } when Janet answers SKIP.
  */
 async function composeReminder(
-  input: { prompt?: string | null; context?: string | null; message?: string | null; blocks?: unknown; sender?: string | null; reminderName?: string | null },
+  input: { prompt?: string | null; context?: string | null; message?: string | null; blocks?: unknown; sender?: string | null; reminderName?: string | null; vars?: BlockVars | null },
   context?: any,
 ): Promise<{ text: string; push?: string | null; skipped?: boolean }> {
   const sender = input.sender ?? "household";
@@ -4836,7 +4836,7 @@ async function composeReminder(
         if (!block.tool) return { block };
         if (!allowed.has(block.tool)) return { block, error: `${block.tool} isn't a read tool` };
         try {
-          const raw = await executeTool(block.tool, resolveBlockInput(block.input, today), toolCtx);
+          const raw = await executeTool(block.tool, resolveBlockInput(block.input, today, input.vars ?? {}), toolCtx);
           let data: unknown = raw;
           try {
             data = JSON.parse(raw);
@@ -4850,6 +4850,9 @@ async function composeReminder(
         }
       }),
   );
+  // Only exact sections and no prompt: their text is the message.
+  const plain = verbatimOnly({ prompt: input.prompt, message: input.message, blocks: gathered });
+  if (plain) return plain.text ? plain : { text: "", skipped: true };
   const message = composeRequest({ name: input.reminderName ?? "(unnamed)", prompt: input.prompt, message: input.message, context: input.context, today, blocks: gathered });
   const res = (await handler({ arguments: { message, sender, chatContext: JSON.stringify({ channel: "REMINDER", chatJid: null }) } }, context)) as AgentResponse;
   const done = finishComposed(res?.message ?? "", gathered);

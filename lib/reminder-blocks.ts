@@ -76,10 +76,27 @@ function addDays(ymd: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Replace {{today}}, {{today+N}}, {{today-N}} in string values (deep). */
-export function resolveBlockInput(input: Record<string, unknown> | null | undefined, today: string): Record<string, unknown> {
+/**
+ * What a reminder before a trip / flight / hotel fires for, as block-input
+ * placeholders: {{tripId}}, {{legId}} (a flight), {{reservationId}} (a
+ * hotel), {{lead}} (how long before, "5 hours").
+ */
+export type BlockVars = { tripId?: string | null; legId?: string | null; reservationId?: string | null; lead?: string | null };
+
+/** A reminder target (lib/reminders.ts ReminderTarget: key "trip:…" / "leg:…" / "res:…") → its placeholders. */
+export function targetVars(target: { key: string; tripId: string } | null | undefined, lead?: string | null): BlockVars {
+  if (!target) return {};
+  const [kind, id] = [target.key.slice(0, target.key.indexOf(":")), target.key.slice(target.key.indexOf(":") + 1)];
+  return { tripId: target.tripId, legId: kind === "leg" ? id : null, reservationId: kind === "res" ? id : null, lead: lead ?? null };
+}
+
+/** Replace {{today}}, {{today+N}}, {{today-N}} and the target's placeholders ({{tripId}}…) in string values (deep). */
+export function resolveBlockInput(input: Record<string, unknown> | null | undefined, today: string, vars: BlockVars = {}): Record<string, unknown> {
   const fill = (v: unknown): unknown => {
-    if (typeof v === "string") return v.replace(/\{\{\s*today\s*(?:([+-])\s*(\d+))?\s*\}\}/g, (_, sign, n) => (sign ? addDays(today, (sign === "-" ? -1 : 1) * Number(n)) : today));
+    if (typeof v === "string")
+      return v
+        .replace(/\{\{\s*today\s*(?:([+-])\s*(\d+))?\s*\}\}/g, (_, sign, n) => (sign ? addDays(today, (sign === "-" ? -1 : 1) * Number(n)) : today))
+        .replace(/\{\{\s*(tripId|legId|reservationId|lead)\s*\}\}/g, (m, k: keyof BlockVars) => vars[k] ?? (k === "lead" ? "" : m));
     if (Array.isArray(v)) return v.map(fill);
     if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]));
     return v;
@@ -172,6 +189,19 @@ export function finishComposed(raw: string, blocks: GatheredBlock[]): { text: st
   return text ? { text, push } : null;
 }
 
+/**
+ * A reminder with no prompt whose sections are all verbatim is just their
+ * text, in order (a flight's details, the trip checklist): no need for Janet.
+ * null when Janet has to write it; { text: "" } = nothing to send.
+ */
+export function verbatimOnly(args: { prompt?: string | null; message?: string | null; blocks: GatheredBlock[] }): { text: string; push: string | null } | null {
+  if (args.prompt?.trim() || !args.blocks.length || args.blocks.some((g) => !g.block.verbatim)) return null;
+  const parts = args.blocks.map((g) => verbatimText(g.data)).filter(Boolean);
+  const text = [args.message?.trim(), ...parts].filter(Boolean).join("\n\n");
+  const first = text.split("\n").find((l) => l.trim())?.replace(/\*/g, "").trim() ?? "";
+  return { text, push: first ? first.slice(0, 140) : null };
+}
+
 /** The tools blocks are usually made of, for the editors' picker (any other read tool works too). */
 export const BLOCK_TOOLS: { tool: string; label: string; hint: string; input?: Record<string, unknown> }[] = [
   { tool: "list_tasks", label: "Open tasks", hint: "Every open task with its due date" },
@@ -186,6 +216,9 @@ export const BLOCK_TOOLS: { tool: string; label: string; hint: string; input?: R
   { tool: "get_money_brief", label: "Money heads-up", hint: "Due / late payments, dips, hot budget lines (exact text)", input: { ledger: "household" } },
   { tool: "get_finance_summary", label: "Finance summary", hint: "Balances, budget, upcoming payments" },
   { tool: "list_finance_schedules", label: "Scheduled payments", hint: "Bills and transfers coming up" },
+  { tool: "get_trip_checklist_status", label: "Trip checklist", hint: "What's still unchecked on the trip (before a trip; exact text)", input: { tripId: "{{tripId}}", lead: "{{lead}}" } },
+  { tool: "get_flight_brief", label: "Flight details", hint: "Times, confirmation, check-in nudge (before a flight; exact text)", input: { legId: "{{legId}}" } },
+  { tool: "get_hotel_brief", label: "Hotel details", hint: "Check-in, confirmation (before a hotel; exact text)", input: { reservationId: "{{reservationId}}" } },
 ];
 
 /** How a block reads in a list ("Weather · get_weather_briefing"). */

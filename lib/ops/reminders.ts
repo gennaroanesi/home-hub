@@ -10,7 +10,6 @@ import { getHouseholdTimezone, resolveReminderTimezone } from "../household-sett
 import { listAllPages } from "../list-all";
 import { reminderTargets } from "../reminder-content";
 import {
-  CONTENT_KINDS,
   RELATIVE_TO,
   REMINDER_CHANNELS,
   type RelativeTo,
@@ -201,14 +200,14 @@ export const saveReminder = defineOp({
   access: "write",
   description: `Create or change a reminder. Each reminder is ONE schedule and ONE message; for several things (a medication list) make one reminder per thing: ones due at the same time for the same person go out together as one message.
 When: \`at\` once (ISO datetime; without an offset it's read in the person's / household's local time), or \`rrule\` repeating ('RRULE:FREQ=DAILY;BYHOUR=8;BYMINUTE=0', in local time) with optional startDate / endDate (a 10-day course), or \`relativeTo\` TRIP / FLIGHT / HOTEL + \`offsetMinutes\` = that long before EACH upcoming trip start (first leg's departure), flight or hotel check-in (one rule covers them all; it goes to the trip's participants).
-What: \`message\` (fixed text), and/or \`contentKind\` (a built-in: TRIP_CHECKLIST = what's still unchecked on the trip's checklists, FLIGHT = the flight's details + check-in nudge, HOTEL = the hotel's check-in time and confirmation, all three only with the matching relativeTo), and/or \`blocks\`: sections, each fed by a read tool, that Janet writes up at send time (the morning summary and the week plan are reminders like this), and/or \`prompt\`: the instructions Janet follows at send time (with blocks, the master prompt: tone, order, length, when to answer SKIP so nothing is sent), looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
+What: \`message\` (fixed text), and/or \`blocks\`: sections, each fed by a read tool, that Janet writes up at send time (the morning summary and the week plan are reminders like this; before a trip / flight / hotel a section's input can name it with {{tripId}} / {{legId}} / {{reservationId}} and {{lead}}, e.g. get_trip_checklist_status {tripId: "{{tripId}}", lead: "{{lead}}"}, get_flight_brief {legId: "{{legId}}"}, get_hotel_brief {reservationId: "{{reservationId}}"}; with no prompt and only exact (verbatim) sections their text is sent as is), and/or \`prompt\`: the instructions Janet follows at send time (with blocks, the master prompt: tone, order, length, when to answer SKIP so nothing is sent), looking up live data with read-only tools ('What's coming next week in finance: payments, paychecks, balance moves needed, card due dates?').
 To: personName, or the household (default). Channels: PUSH (phone notification), WHATSAPP, EMAIL; omit for the person's defaults (WhatsApp + phone, never email).
 Changing one: pass reminderId and only the fields to change (null clears).`,
   input: z.object({
     reminderId: z.string().optional(),
     name: z.string().optional().describe("Short label, e.g. 'Ibuprofen', 'Flight check-in'. Required for a new reminder."),
     message: z.string().nullable().optional(),
-    contentKind: z.enum(CONTENT_KINDS).nullable().optional(),
+    contentKind: z.null().optional().describe("Retired built-ins: only null, to clear an old one"),
     prompt: z.string().nullable().optional(),
     blocks: z
       .array(BlockSchema)
@@ -286,7 +285,7 @@ Changing one: pass reminderId and only the fields to change (null clears).`,
     }
     if (input.rrule && !/^RRULE:/i.test(input.rrule)) merged.rrule = patch.rrule = `RRULE:${input.rrule.trim()}`;
     // A legacy row being rewritten drops its items.
-    if (existing?.items && (merged.message || merged.contentKind || merged.prompt)) patch.items = null;
+    if (existing?.items && (merged.message || merged.prompt || merged.blocks)) patch.items = null;
 
     const problem = reminderProblem(merged);
     if (problem) throw new OpError(problem);

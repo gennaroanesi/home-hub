@@ -13,11 +13,12 @@ import { inventoryItemOps } from "./inventory-items";
 import { netWorthOps } from "./net-worth";
 import { notesOps } from "./notes";
 import { reminderOps } from "./reminders";
+import { tripBriefOps } from "./trip-briefs";
 import { wardrobeOps } from "./wardrobe";
 import { usageOps } from "./usage";
 import { weekOps } from "./week";
 
-export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps] as const;
+export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps] as const;
 
 export type AnyOp = (typeof OPS)[number];
 export type OpName = AnyOp["name"];

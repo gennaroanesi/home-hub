@@ -2,9 +2,8 @@
 // the web's components/reminder-modal.tsx. When: once at a date and time,
 // repeating (every day, several times a day, weekly, monthly or a custom
 // RRULE, with optional from / until dates), or before each trip / flight /
-// hotel check-in by an offset. What: a message, a built-in (CONTENT_KINDS,
-// the trip / flight / hotel ones only before that event) and/or a prompt
-// Janet answers at send time. To: the household or one person, on the
+// hotel check-in by an offset. What: a message, sections (blocks) and/or a
+// prompt Janet answers at send time. To: the household or one person, on the
 // channels picked (none = each person's defaults). An existing one can also
 // be paused / resumed and deleted here.
 //
@@ -28,13 +27,9 @@ import { ACCENT, Chip, fs } from "./finance/ui";
 import { DateField, Field, FormSheet, Input, ff } from "./finance/form";
 import {
   CHANNEL_LABELS,
-  CONTENT_KINDS,
-  CONTENT_LABELS,
-  CONTENT_NEEDS,
   RELATIVE_LABELS,
   RELATIVE_TO,
   REMINDER_CHANNELS,
-  type ContentKind,
   type RelativeTo,
   type ReminderChannel,
 } from "../../lib/reminders";
@@ -178,7 +173,6 @@ export function ReminderFormModal({
   const [offsetAmount, setOffsetAmount] = useState("1");
   const [offsetUnit, setOffsetUnit] = useState(1440);
   const [message, setMessage] = useState("");
-  const [contentKind, setContentKind] = useState<ContentKind | "">("");
   const [prompt, setPrompt] = useState("");
   const [blocks, setBlocks] = useState<ReminderBlock[]>([]);
   const [personId, setPersonId] = useState("");
@@ -216,7 +210,6 @@ export function ReminderFormModal({
     setOffsetAmount(off.amount);
     setOffsetUnit(off.unit);
     setMessage(r?.message ?? iv?.message ?? "");
-    setContentKind((r?.contentKind as ContentKind) ?? "");
     setPrompt(r?.prompt ?? "");
     setBlocks((r?.blocks ?? []) as ReminderBlock[]);
     const pid = r ? r.personId ?? "" : iv?.targetKind === "PERSON" ? iv.personId ?? "" : "";
@@ -227,12 +220,6 @@ export function ReminderFormModal({
     setParentType((r?.parentType as ReminderParentType) ?? iv?.parentType ?? null);
     setParentId(r?.parentId ?? iv?.parentId ?? null);
   }, [visible, reminder]);
-
-  // Built-ins that fit the timing picked: trip / flight / hotel ones only before that event.
-  const builtIns = CONTENT_KINDS.filter((k) => {
-    const needs = CONTENT_NEEDS[k];
-    return timing === "RELATIVE" ? !needs || needs === relativeTo : !needs;
-  });
 
   function pickMode(next: ScheduleMode) {
     if (next === "multiple" && mode !== "multiple" && times.length < 2) setTimes(["09:00", "21:00"]);
@@ -268,7 +255,7 @@ export function ReminderFormModal({
       name: name.trim(),
       kind: kind.trim() || null,
       message: message.trim() || null,
-      contentKind: contentKind && builtIns.includes(contentKind) ? contentKind : null,
+      contentKind: null, // retired built-ins: saving clears an old one
       prompt: prompt.trim() || null,
       blocks: cleanBlocks(blocks),
       ...(timed
@@ -442,16 +429,6 @@ export function ReminderFormModal({
       <Field label="Message">
         <Input value={message} onChangeText={setMessage} placeholder="Ibuprofen 600mg, with food" multiline />
       </Field>
-      {builtIns.length > 0 && (
-        <Field label="Built-in content (optional)">
-          <View style={fs.chipRow}>
-            <Chip label="None" on={!contentKind || !builtIns.includes(contentKind)} onPress={() => setContentKind("")} />
-            {builtIns.map((k) => (
-              <Chip key={k} label={CONTENT_LABELS[k]} on={contentKind === k} onPress={() => setContentKind(k)} />
-            ))}
-          </View>
-        </Field>
-      )}
       <ReminderBlocksFields value={blocks} onChange={setBlocks} />
       <Field
         label={blocks.length ? "Instructions for Janet" : "Ask Janet (optional)"}
