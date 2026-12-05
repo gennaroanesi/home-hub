@@ -39,6 +39,7 @@ import {
   buildDedupIndex,
   desiredHoldingsFromSf,
   diffHoldings,
+  droppedPendingRows,
   isInvested,
   isOutsideCashFlow,
   markSelfTransfers,
@@ -129,6 +130,7 @@ type PerAccount = {
   balanceAfter: number;
   linked: number;
   holdingsChanged?: number; // invested accounts only
+  pendingDropped?: number; // pending rows the bank stopped reporting
 };
 
 export type SyncSummary = {
@@ -394,6 +396,15 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
   const updates = plans.filter((p): p is Extract<Reconciliation, { action: "update" }> => p.action === "update");
   const txDuplicate = plans.filter((p) => p.action === "skip").length;
 
+  // Pending rows the bank stopped reporting (a released hold, or a charge
+  // that settled under a new id): drop them so they don't sit as pending.
+  const dropped: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  for (const sfAcc of sfAccounts) {
+    const acc = byId.get(sfAcc.id)!;
+    const returned = new Set(sfAcc.transactions.map((t) => t.id));
+    dropped.push(...droppedPendingRows(storedRows.get(acc.id) ?? [], returned, windowFrom));
+  }
+
   // LLM fallback for household money out that no rule recognized.
   // (Invested and loan accounts aren't cash flow: no category, no schedule link.)
   const investedIds = new Set(mapped.filter((a) => isOutsideCashFlow(a.type)).map((a) => a.id));
@@ -481,6 +492,10 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
   for (const d of drafts) perAccount.get(d.accountId)!.txTotal++;
   for (const d of fresh) perAccount.get(d.accountId)!.txNew++;
   for (const u of updates) perAccount.get(u.draft.accountId)!.txUpdated++;
+  for (const r of dropped) {
+    const pa = perAccount.get(r.accountId);
+    if (pa) pa.pendingDropped = (pa.pendingDropped ?? 0) + 1;
+  }
   for (const d of links.keys()) perAccount.get(d.accountId)!.linked++;
   for (const [id, d] of holdingDiffs) perAccount.get(id)!.holdingsChanged = diffSize(d);
   const perAccountArr = [...perAccount.values()];
@@ -556,6 +571,12 @@ async function runSync(opts: SyncOptions): Promise<SyncSummary> {
       txFailed++;
       errors.push(`update ${u.id}: ${e[0].message}`);
     } else txUpdated++;
+  }
+
+  for (const r of dropped) {
+    const { errors: e } = await c.models.homeFinanceTransaction.delete({ id: r.id });
+    if (e?.length) errors.push(`drop pending ${r.date} ${String(r.description ?? "").slice(0, 40)}: ${e[0].message}`);
+    else console.log(`[finance-sync] dropped pending ${r.id} (${r.date} ${r.amount} ${r.description})`);
   }
 
   // Advance each linked schedule past the occurrence it just realized.

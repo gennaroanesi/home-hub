@@ -6,6 +6,7 @@
 
 import { classify, TRANSFER_CATEGORY, type CategoryRule } from "./categories";
 import type { SfAccount, SfHolding, SfTransaction } from "./simplefin";
+import { addDays } from "./dates";
 
 export { isInvested, isOutsideCashFlow } from "./accounts";
 
@@ -357,3 +358,32 @@ export function diffHoldings(desired: Map<string, DesiredHolding>, existing: Exi
   }
   return out;
 }
+
+// ── Pending rows the bank dropped ─────────────────────────────────────────────
+
+/** Days at the start of the window where a pending row's provisional date may sit just outside what the bank returns. */
+export const PENDING_EDGE_DAYS = 3;
+
+/**
+ * Stored PENDING rows the bank no longer reports: a hold that was released,
+ * or a charge that settled under a new id (that one arrives as its own
+ * posted row). Only rows of accounts this fetch returned, and only when it
+ * returned at least one transaction for them (an empty answer may be a
+ * bank hiccup). A row dated in the fetched window is gone when it's missing
+ * from it, except in the first few days (provisional dates); a row older
+ * than the window is never fetched again, so it goes too. Deleting is safe:
+ * if the charge does post with the same id, the sync creates it again.
+ */
+export function droppedPendingRows<R extends { id: string; status?: string | null; sfTransactionId?: string | null; date: string }>(
+  stored: R[],
+  returnedIds: Set<string>,
+  windowFrom: string,
+): R[] {
+  if (returnedIds.size === 0) return [];
+  const edgeEnd = addDays(windowFrom, PENDING_EDGE_DAYS);
+  return stored.filter((r) => {
+    if (r.status !== "PENDING" || !r.sfTransactionId || returnedIds.has(r.sfTransactionId)) return false;
+    return r.date < windowFrom || r.date >= edgeEnd;
+  });
+}
+
