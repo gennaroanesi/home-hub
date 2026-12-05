@@ -65,6 +65,7 @@ const FEATURE_ROWS: FeatureRow[] = [
   { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
   { label: "Health", icon: "medkit-outline", route: "/more/health" },
   { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
+  { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },
   { label: "Pets", icon: "paw-outline", route: "/more/pets" },
   {
     label: "Contacts",
@@ -82,6 +83,7 @@ const FEATURE_ROWS: FeatureRow[] = [
 const SETTINGS_ROWS: FeatureRow[] = [
   { label: "Settings", icon: "settings-outline", route: "/more/settings" },
   { label: "Calendar feeds", icon: "calendar-outline", route: "/more/calendar-feeds" },
+  { label: "Security", icon: "lock-closed-outline", route: "/more/security" },
   { label: "Usage", icon: "stats-chart-outline", route: "/more/usage" },
 ];
 

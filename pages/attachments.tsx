@@ -29,29 +29,19 @@ import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
+import {
+  ATTACHMENT_PARENT_LABELS as PARENT_TYPE_LABELS,
+  attachmentParents,
+  filterAttachments,
+  formatFileSize as formatSize,
+  type AttachmentParent as ParentInfo,
+} from "@/lib/attachment-list";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Attachment = Schema["homeAttachment"]["type"];
 
 const ALL = "all";
-
-/** Friendly labels for parent types. */
-const PARENT_TYPE_LABELS: Record<string, string> = {
-  TRIP: "Trip",
-  TRIP_LEG: "Trip Leg",
-  RESERVATION: "Reservation",
-  EVENT: "Event",
-  TASK: "Task",
-  VISIT: "Medical visit",
-  LAB_RESULT: "Lab result",
-  CARE_ITEM: "Care item",
-  PREGNANCY: "Pregnancy",
-  PERSON: "Person",
-  PET: "Pet",
-  PET_MEDICATION: "Pet medication",
-  PET_VACCINE: "Pet vaccine",
-};
 
 const PARENT_TYPE_COLORS: Record<string, string> = {
   TRIP: "primary",
@@ -88,20 +78,6 @@ function fileIcon(contentType: string | null | undefined) {
 
 function isImage(contentType: string | null | undefined): boolean {
   return !!contentType?.startsWith("image/");
-}
-
-function formatSize(bytes: number | null | undefined): string {
-  if (!bytes) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** Info about a parent entity for display. */
-interface ParentInfo {
-  type: string;
-  name: string;
-  href?: string; // link to the detail page
 }
 
 export default function AttachmentsPage() {
@@ -169,69 +145,7 @@ export default function AttachmentsPage() {
         )
       );
 
-      // Build a lookup: parentId → { type, name, href }
-      const map: Record<string, ParentInfo> = {};
-
-      // Build a trip name lookup for legs and reservations
-      const tripNameById = new Map(trips.map((t) => [t.id, t.name]));
-      const personNameById = new Map(people.map((p) => [p.id, p.name]));
-      const petNameById = new Map(pets.map((p) => [p.id, p.name]));
-
-      for (const t of trips) {
-        map[t.id] = { type: "Trip", name: t.name, href: `/trips/${t.id}` };
-      }
-      for (const l of legs) {
-        const tripName = tripNameById.get(l.tripId) ?? "Unknown trip";
-        const legLabel = [l.flightNumber, l.airline].filter(Boolean).join(" ") || l.mode || "Leg";
-        map[l.id] = {
-          type: "Trip Leg",
-          name: `${tripName} — ${legLabel}`,
-          href: `/trips/${l.tripId}`,
-        };
-      }
-      for (const r of reservations) {
-        const tripName = tripNameById.get(r.tripId) ?? "Unknown trip";
-        map[r.id] = {
-          type: "Reservation",
-          name: `${tripName} — ${r.name}`,
-          href: `/trips/${r.tripId}`,
-        };
-      }
-      for (const e of events) {
-        map[e.id] = { type: "Event", name: e.title, href: "/calendar" };
-      }
-      for (const t of tasks) {
-        map[t.id] = { type: "Task", name: t.title, href: "/tasks" };
-      }
-      for (const v of visits) {
-        const date = new Date(v.visitAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-        map[v.id] = {
-          type: "Medical visit",
-          name: `${v.title || (v.kind ? v.kind.charAt(0) + v.kind.slice(1).toLowerCase().replace("_", " ") : "Visit")} — ${date}`,
-          href: "/health",
-        };
-      }
-      for (const l of labs) {
-        map[l.id] = { type: "Lab result", name: l.panel || l.testName, href: "/health" };
-      }
-      for (const c of careItems) {
-        map[c.id] = { type: "Care item", name: c.title, href: "/health" };
-      }
-      for (const p of pregnancies) {
-        map[p.id] = { type: "Pregnancy", name: `${personNameById.get(p.personId) ?? ""} pregnancy`.trim(), href: "/health" };
-      }
-      for (const p of people) {
-        map[p.id] = { type: "Person", name: p.name };
-      }
-      for (const p of pets) {
-        map[p.id] = { type: "Pet", name: p.name };
-      }
-      for (const m of petMeds) {
-        map[m.id] = { type: "Pet medication", name: `${petNameById.get(m.petId) ?? "Pet"} — ${m.name}` };
-      }
-      for (const v of petVaccines) {
-        map[v.id] = { type: "Pet vaccine", name: `${petNameById.get(v.petId) ?? "Pet"} — ${v.name}` };
-      }
+      const map = attachmentParents({ trips, legs, reservations, events, tasks, visits, labs, careItems, pregnancies, people, pets, petMeds, petVaccines });
 
       setParentMap(map);
     } catch (err) {
@@ -250,33 +164,7 @@ export default function AttachmentsPage() {
     }
   }
 
-  const filtered = useMemo(() => {
-    let result = attachments;
-
-    if (filterType !== ALL) {
-      result = result.filter((a) => a.parentType === filterType);
-    }
-
-    if (search.trim()) {
-      const q = search.toLowerCase().trim();
-      result = result.filter((a) => {
-        const parent = parentMap[a.parentId];
-        const haystack = [
-          a.filename,
-          a.caption,
-          a.contentType,
-          parent?.name,
-          parent?.type,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        return haystack.includes(q);
-      });
-    }
-
-    return result;
-  }, [attachments, filterType, search, parentMap]);
+  const filtered = useMemo(() => filterAttachments(attachments, { type: filterType, q: search }, parentMap), [attachments, filterType, search, parentMap]);
 
   return (
     <DefaultLayout>

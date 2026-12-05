@@ -15,6 +15,8 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/admin/usage?days=30")).toBe("/more/usage?days=30");
     expect(appRouteForWebPath("/photos?album=a1&favorites=1")).toBe("/more/photos?album=a1&favorites=1");
     expect(appRouteForWebPath("/albums")).toBe("/more/photos?tab=albums");
+    expect(appRouteForWebPath("/security")).toBe("/more/security");
+    expect(appRouteForWebPath("/attachments?type=TRIP")).toBe("/more/attachments?type=TRIP");
     expect(appRouteForWebPath("/albums/a1")).toBe("/more/photos/album/a1");
     expect(appRouteForWebPath("/calendar?event=e1&view=day")).toBe("/calendar?event=e1");
     expect(appRouteForWebPath("/tasks?task=k1")).toBe("/more/tasks?task=k1");
@@ -38,11 +40,11 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/finance/budget?period=2026-10")).toBe("/finance/budget");
     expect(appRouteForWebPath("/notes?q=wifi")).toBe("/more/notes");
     expect(appRouteForWebPath("/")).toBe("/");
-    expect(appRouteForWebPath("/security")).toBeNull();
+    expect(appRouteForWebPath("/admin/faces")).toBeNull();
   });
   it("only takes over our own web links", () => {
     expect(appPathForIncomingUrl("https://home.cristinegennaro.com/tasks?task=k1")).toBe("/more/tasks?task=k1");
-    expect(appPathForIncomingUrl("https://home.cristinegennaro.com/security")).toBe("/");
+    expect(appPathForIncomingUrl("https://home.cristinegennaro.com/admin/faces")).toBe("/");
     expect(appPathForIncomingUrl("https://evil.example/tasks")).toBe("/");
     expect(appPathForIncomingUrl("/more/tasks")).toBe("/more/tasks");
     expect(appPathForIncomingUrl("homehub://more/tasks")).toBe("homehub://more/tasks");
