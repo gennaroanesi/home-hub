@@ -1,4 +1,5 @@
-// "More" tab. A launcher for features that don't earn their own bottom-tab
+// "More" tab. A launcher, in the web sidebar's sections (To-do, Events, People,
+// Home, Finance, Files, Media), for features that don't earn their own bottom-tab
 // slot, the web sidebar's settings pages (Settings, Calendar feeds,
 // Security, Usage), and sign-out.
 
@@ -22,64 +23,100 @@ interface FeatureRow {
   sub?: { label: string; route: string }[];
 }
 
-const FEATURE_ROWS: FeatureRow[] = [
-  { label: "Tasks", icon: "checkmark-circle-outline", route: "/more/tasks" },
-  { label: "Notes", icon: "document-outline", route: "/more/notes" },
+// Grouped like the web sidebar (config/nav.ts NAV_SECTIONS), so the list reads in sections.
+const FEATURE_SECTIONS: { label: string; rows: FeatureRow[] }[] = [
   {
-    label: "Photos",
-    icon: "images-outline",
-    route: "/more/photos",
-    sub: [
-      { label: "Photos", route: "/more/photos" },
-      { label: "Albums", route: "/more/photos?tab=albums" },
+    label: "To-do",
+    rows: [
+      { label: "Tasks", icon: "checkmark-circle-outline", route: "/more/tasks" },
+      { label: "Shopping", icon: "cart-outline", route: "/more/shopping" },
+      { label: "Checklists", icon: "checkbox-outline", route: "/more/checklists" },
+      { label: "Reminders", icon: "alarm-outline", route: "/more/reminders" },
     ],
   },
-  { label: "Home devices", icon: "home-outline", route: "/more/home" },
-  { label: "Shopping", icon: "cart-outline", route: "/more/shopping" },
-  { label: "Reminders", icon: "alarm-outline", route: "/more/reminders" },
-  { label: "Checklists", icon: "checkbox-outline", route: "/more/checklists" },
-  { label: "Trips", icon: "airplane-outline", route: "/more/trips" },
+  {
+    label: "Events",
+    rows: [
+      { label: "Trips", icon: "airplane-outline", route: "/more/trips" },
+    ],
+  },
+  {
+    label: "People",
+    rows: [
+      { label: "Health", icon: "medkit-outline", route: "/more/health" },
+      { label: "Household", icon: "home-outline", route: "/more/household" },
+      {
+        label: "Contacts",
+        icon: "people-outline",
+        route: "/more/contacts",
+        sub: [
+          { label: "People", route: "/more/contacts?tab=people" },
+          { label: "Businesses", route: "/more/contacts?tab=businesses" },
+        ],
+      },
+      { label: "Pets", icon: "paw-outline", route: "/more/pets" },
+    ],
+  },
+  {
+    label: "Home",
+    rows: [
+      { label: "Map", icon: "map-outline", route: "/more/map" },
+      { label: "Home devices", icon: "home-outline", route: "/more/home" },
+      { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
+      { label: "Invoices", icon: "receipt-outline", route: "/more/invoices" },
+      {
+        label: "Wardrobe",
+        icon: "shirt-outline",
+        route: "/more/wardrobe",
+        sub: [
+          { label: "Closet", route: "/more/wardrobe?tab=closet" },
+          { label: "Looks", route: "/more/wardrobe?tab=looks" },
+          { label: "Suggest", route: "/more/wardrobe?tab=suggest" },
+          { label: "Trips", route: "/more/wardrobe?tab=trips" },
+        ],
+      },
+    ],
+  },
   {
     label: "Finance",
-    icon: "wallet-outline",
-    route: "/finance",
-    sub: [
-      { label: "Overview", route: "/finance" },
-      { label: "Transactions", route: "/finance/transactions" },
-      { label: "Budget", route: "/finance/budget" },
-      { label: "Scheduled", route: "/finance/scheduled" },
-      { label: "Goals", route: "/finance/goals" },
-      { label: "Accounts", route: "/finance/accounts" },
+    rows: [
+      {
+        label: "Finance",
+        icon: "wallet-outline",
+        route: "/finance",
+        sub: [
+          { label: "Overview", route: "/finance" },
+          { label: "Transactions", route: "/finance/transactions" },
+          { label: "Budget", route: "/finance/budget" },
+          { label: "Scheduled", route: "/finance/scheduled" },
+          { label: "Goals", route: "/finance/goals" },
+          { label: "Accounts", route: "/finance/accounts" },
+        ],
+      },
     ],
   },
   {
-    label: "Wardrobe",
-    icon: "shirt-outline",
-    route: "/more/wardrobe",
-    sub: [
-      { label: "Closet", route: "/more/wardrobe?tab=closet" },
-      { label: "Looks", route: "/more/wardrobe?tab=looks" },
-      { label: "Suggest", route: "/more/wardrobe?tab=suggest" },
-      { label: "Trips", route: "/more/wardrobe?tab=trips" },
+    label: "Files",
+    rows: [
+      { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
+      { label: "Notes", icon: "document-outline", route: "/more/notes" },
+      { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },
     ],
   },
-  { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
-  { label: "Invoices", icon: "receipt-outline", route: "/more/invoices" },
-  { label: "Health", icon: "medkit-outline", route: "/more/health" },
-  { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
-  { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },
-  { label: "Map", icon: "map-outline", route: "/more/map" },
-  { label: "Pets", icon: "paw-outline", route: "/more/pets" },
   {
-    label: "Contacts",
-    icon: "people-outline",
-    route: "/more/contacts",
-    sub: [
-      { label: "People", route: "/more/contacts?tab=people" },
-      { label: "Businesses", route: "/more/contacts?tab=businesses" },
+    label: "Media",
+    rows: [
+      {
+        label: "Photos",
+        icon: "images-outline",
+        route: "/more/photos",
+        sub: [
+          { label: "Photos", route: "/more/photos" },
+          { label: "Albums", route: "/more/photos?tab=albums" },
+        ],
+      },
     ],
   },
-  { label: "Household", icon: "home-outline", route: "/more/household" },
 ];
 
 // The web sidebar's account links (config/nav.ts ACCOUNT_LINKS), shown to everyone like there.
@@ -117,9 +154,11 @@ export default function More() {
         .catch(() => {});
     }, []),
   );
-  const rows = useMemo(
+  const sections = useMemo(
     () =>
-      FEATURE_ROWS.map((r) =>
+      FEATURE_SECTIONS.map((sec) => ({
+        ...sec,
+        rows: sec.rows.map((r) =>
         r.route === "/more/pets" && pets.length
           ? {
               ...r,
@@ -132,7 +171,8 @@ export default function More() {
               ],
             }
           : r,
-      ),
+        ),
+      })),
     [pets],
   );
   const personState = usePerson();
@@ -148,54 +188,58 @@ export default function More() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <Text style={styles.heading}>More</Text>
 
-        <Text style={styles.sectionTitle}>Features</Text>
-        <View style={styles.card}>
-          {rows.map((r, i) => {
-            const expanded = !!r.sub && open.has(r.route);
-            const last = i === rows.length - 1;
-            return (
-              <Fragment key={r.route}>
-                <Pressable
-                  onPress={() => (r.sub ? toggle(r.route) : router.push(r.route as any))}
-                  style={({ pressed }) => [
-                    styles.row,
-                    (!last || expanded) && styles.rowDivider,
-                    pressed && styles.rowPressed,
-                  ]}
-                  accessibilityState={r.sub ? { expanded } : undefined}
-                >
-                  <View style={styles.rowLeft}>
-                    <Ionicons name={r.icon} size={20} color="#735f55" />
-                    <Text style={styles.rowLabel}>{r.label}</Text>
-                  </View>
-                  <Ionicons
-                    name={r.sub ? (expanded ? "chevron-up" : "chevron-down") : "chevron-forward"}
-                    size={18}
-                    color="#bbb"
-                  />
-                </Pressable>
-                {expanded &&
-                  r.sub!.map((s, j) => (
+        {sections.map(({ label, rows }) => (
+          <Fragment key={label}>
+            <Text style={styles.sectionTitle}>{label}</Text>
+            <View style={styles.card}>
+              {rows.map((r, i) => {
+                const expanded = !!r.sub && open.has(r.route);
+                const last = i === rows.length - 1;
+                return (
+                  <Fragment key={r.route}>
                     <Pressable
-                      key={s.route}
-                      // Finance's Overview goes back to the Finance home, even with
-                      // another finance screen open (lib/tab-home.ts).
-                      onPress={() => (s.route === "/finance" ? goFinanceHome(navigation.getParent() as any) : router.push(s.route as any))}
+                      onPress={() => (r.sub ? toggle(r.route) : router.push(r.route as any))}
                       style={({ pressed }) => [
                         styles.row,
-                        styles.subRow,
-                        (!last || j < r.sub!.length - 1) && styles.rowDivider,
+                        (!last || expanded) && styles.rowDivider,
                         pressed && styles.rowPressed,
                       ]}
+                      accessibilityState={r.sub ? { expanded } : undefined}
                     >
-                      <Text style={styles.subLabel}>{s.label}</Text>
-                      <Ionicons name="chevron-forward" size={16} color="#ccc" />
+                      <View style={styles.rowLeft}>
+                        <Ionicons name={r.icon} size={20} color="#735f55" />
+                        <Text style={styles.rowLabel}>{r.label}</Text>
+                      </View>
+                      <Ionicons
+                        name={r.sub ? (expanded ? "chevron-up" : "chevron-down") : "chevron-forward"}
+                        size={18}
+                        color="#bbb"
+                      />
+                    </Pressable>
+                    {expanded &&
+                      r.sub!.map((s, j) => (
+                        <Pressable
+                          key={s.route}
+                          // Finance's Overview goes back to the Finance home, even with
+                          // another finance screen open (lib/tab-home.ts).
+                          onPress={() => (s.route === "/finance" ? goFinanceHome(navigation.getParent() as any) : router.push(s.route as any))}
+                          style={({ pressed }) => [
+                            styles.row,
+                            styles.subRow,
+                            (!last || j < r.sub!.length - 1) && styles.rowDivider,
+                            pressed && styles.rowPressed,
+                          ]}
+                        >
+                          <Text style={styles.subLabel}>{s.label}</Text>
+                          <Ionicons name="chevron-forward" size={16} color="#ccc" />
                     </Pressable>
                   ))}
               </Fragment>
             );
           })}
         </View>
+          </Fragment>
+        ))}
 
         <Text style={styles.sectionTitle}>Settings</Text>
         <View style={styles.card}>
