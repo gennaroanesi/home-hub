@@ -31,6 +31,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../../lib/amplify";
@@ -90,6 +91,8 @@ import { TripPicker } from "../../../../../components/wardrobe/TripPicker";
 type DaySheet = { kind: "activity"; n: number } | { kind: "look"; n: number };
 
 export default function TripLooksScreen() {
+  // Back: the screen under this one, or /more/wardrobe when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/wardrobe");
   const params = useLocalSearchParams<{ tripId: string; personId?: string }>();
   const tripId = params.tripId ?? "";
   const data = useWardrobe();
@@ -141,6 +144,23 @@ export default function TripLooksScreen() {
   const copiesOf = (p: WardrobeItem) => packCount(p, looks, planPicks);
   const review = ready?.mode === "PICKED" ? parseJsonField<TripReview | null>(ready.review, null) : null;
   const savedLook = (id?: string | null) => (id ? data.looks.find((l) => l.id === id) : undefined);
+  // The setup form (luggage, picks, activities…): open to plan, folded into a
+  // summary line once there's a plan (null = follow that rule; true / false =
+  // opened or hidden by hand until the next plan finishes or the person changes).
+  const [setupChoice, setSetupChoice] = useState<boolean | null>(null);
+  const setupOpen = setupChoice ?? (!ready || plan?.status === "FAILED");
+  useEffect(() => {
+    if (!working) setSetupChoice(null);
+  }, [working, personId]);
+  const activityCount = form.activities.filter((a) => a.text.trim()).length;
+  const setupSummary = [
+    form.capacity === "PIECES" ? `${form.maxPieces} pieces` : TRIP_CAPACITY_LABELS[form.capacity],
+    form.mode === "PICKED" ? `your picks (${form.picks.itemIds.length})` : "stylist picks",
+    form.perDay ? "a look for each day" : "mix-and-match looks",
+    activityCount ? `${activityCount} activit${activityCount === 1 ? "y" : "ies"}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   // Sheets and modals.
   const [daySheet, setDaySheet] = useState<DaySheet | null>(null);
@@ -241,7 +261,7 @@ export default function TripLooksScreen() {
   return (
     <SafeAreaView style={ws.screen} edges={["top"]}>
       <View style={ws.header}>
-        <Pressable onPress={() => router.back()} hitSlop={12} style={ws.backBtn}>
+        <Pressable onPress={() => leave()} hitSlop={12} style={ws.backBtn}>
           <Ionicons name="chevron-back" size={28} color={ACCENT} />
         </Pressable>
         <View style={{ flex: 1 }}>
@@ -280,7 +300,25 @@ export default function TripLooksScreen() {
               </View>
             )}
 
+            {!setupOpen && (
+              <View style={[ws.card, { gap: 8 }]}>
+                <Text style={ws.meta}>
+                  {trip.destination?.city ?? "No destination set"} · {dates.length} day{dates.length === 1 ? "" : "s"} · {setupSummary}
+                </Text>
+                <Pressable
+                  onPress={() => setSetupChoice(true)}
+                  disabled={working}
+                  style={[ws.btn, ws.btnFlat, ws.btnSmall, { alignSelf: "flex-start" }, working && ws.disabled]}
+                >
+                  <Ionicons name="sparkles" size={14} color={ACCENT} />
+                  <Text style={[ws.btnFlatText, ws.btnSmallText]}>Change picks or settings</Text>
+                </Pressable>
+                {working && <Text style={ws.meta}>Working on the plan… You can leave this screen; it&apos;s saved when it&apos;s done.</Text>}
+              </View>
+            )}
+
             {/* Form */}
+            {setupOpen && (
             <View style={ws.card}>
               <Text style={ws.body}>
                 Plans what {person.name} should pack and wear each day, from the destination&apos;s weather (the forecast within 16 days, otherwise
@@ -390,7 +428,13 @@ export default function TripLooksScreen() {
                 )}
               </View>
               {working && <Text style={ws.meta}>Takes a minute or two (longer for long trips). You can leave this screen or the app; the plan is saved when it&apos;s done.</Text>}
+              {ready && !working && (
+                <Pressable onPress={() => setSetupChoice(false)} hitSlop={8} style={{ alignSelf: "flex-start" }}>
+                  <Text style={{ color: ACCENT, fontWeight: "500" }}>Hide</Text>
+                </Pressable>
+              )}
             </View>
+            )}
 
             {plan?.status === "FAILED" && !working && <Text style={styles.error}>{plan.error ?? "Planning failed. Try again."}</Text>}
 

@@ -16,6 +16,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
@@ -47,6 +48,8 @@ interface PetData {
 }
 
 export default function PetDetail() {
+  // Back: the screen under this one, or /more/pets when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/pets");
   const { id } = useLocalSearchParams<{ id: string }>();
   const [data, setData] = useState<PetData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -105,7 +108,7 @@ export default function PetDetail() {
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => leave()}
           hitSlop={12}
           style={styles.backBtn}
         >

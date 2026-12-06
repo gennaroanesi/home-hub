@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../../lib/amplify";
@@ -26,6 +27,8 @@ import type { Schema } from "../../../../../../amplify/data/resource";
 type Trip = Schema["homeTrip"]["type"];
 
 export default function AlbumScreen() {
+  // Back: the screen under this one, or /more/photos when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/photos");
   const { id, person } = useLocalSearchParams<{ id: string; person?: string }>();
   const personId = person || "";
   const lib = usePhotoLibrary();
@@ -68,7 +71,7 @@ export default function AlbumScreen() {
           const client = getClient();
           for (const j of lib.joins.filter((x) => x.albumId === album.id)) await client.models.homeAlbumPhoto.delete({ id: j.id });
           await client.models.homeAlbum.delete({ id: album.id });
-          router.back();
+          leave();
         },
       },
     ]);

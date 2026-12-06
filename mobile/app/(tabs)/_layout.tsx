@@ -9,7 +9,7 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
-import { goFinanceHome } from "../../lib/finance-home";
+import { goTabHome } from "../../lib/tab-home";
 
 export default function TabsLayout() {
   return (
@@ -53,7 +53,7 @@ export default function TabsLayout() {
         listeners={({ navigation }) => ({
           tabPress: (e) => {
             e.preventDefault();
-            goFinanceHome(navigation);
+            goTabHome(navigation, "finance");
           },
         })}
         options={{
@@ -74,6 +74,14 @@ export default function TabsLayout() {
       />
       <Tabs.Screen
         name="more"
+        // Like Finance: the More tab always shows the menu, even when a
+        // screen was opened from a notification or another tab.
+        listeners={({ navigation }) => ({
+          tabPress: (e) => {
+            e.preventDefault();
+            goTabHome(navigation, "more");
+          },
+        })}
         options={{
           title: "More",
           tabBarIcon: ({ color, size }) => (

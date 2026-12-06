@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Dimensions, Linking, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -25,6 +26,8 @@ type Detail = OpResultOf<"get_inventory_item">;
 const STATUS: Record<string, string> = { OWNED: "Owned", WISHLIST: "Wishlist", SOLD: "Sold", GIVEN_AWAY: "Given away", DRAFT: "Draft" };
 
 export default function InventoryItemScreen() {
+  // Back: the screen under this one, or /more/inventory when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/inventory");
   const { id } = useLocalSearchParams<{ id: string }>();
   const refs = useInventoryRefs();
   const [d, setD] = useState<Detail | null>(null);
@@ -129,7 +132,7 @@ export default function InventoryItemScreen() {
         {i.status === "DRAFT" && (
           <View style={{ flexDirection: "row", gap: 8 }}>
             <Action label="Approve" icon="checkmark-circle-outline" busy={busy} onPress={() => void act(() => callOp("review_inventory_drafts", { action: "approve", itemIds: [i.id] }))} />
-            <Action label="Discard" icon="trash-outline" busy={busy} danger onPress={() => void act(() => callOp("review_inventory_drafts", { action: "discard", itemIds: [i.id] }), () => router.back())} />
+            <Action label="Discard" icon="trash-outline" busy={busy} danger onPress={() => void act(() => callOp("review_inventory_drafts", { action: "discard", itemIds: [i.id] }), () => leave())} />
           </View>
         )}
 
@@ -202,7 +205,7 @@ export default function InventoryItemScreen() {
         onClose={() => setEditing(false)}
         onSaved={(saved) => {
           setEditing(false);
-          if (!saved) router.back();
+          if (!saved) leave();
           else if (saved.id !== i.id) router.replace({ pathname: "/more/inventory/[id]", params: { id: saved.id } } as any); // eslint-disable-line @typescript-eslint/no-explicit-any
           else void load();
         }}

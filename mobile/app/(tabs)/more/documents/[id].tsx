@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
@@ -43,6 +44,8 @@ import { DocumentFormModal } from "../../../../components/DocumentFormModal";
 import { NotesText } from "../../../../components/NotesField";
 
 export default function DocumentDetail() {
+  // Back: the screen under this one, or /more/documents when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/documents");
   const { id } = useLocalSearchParams<{ id: string }>();
   const { people } = usePeople();
   const personState = usePerson();
@@ -158,13 +161,7 @@ export default function DocumentDetail() {
     );
   }
 
-  // Deep links from outside the app (agent DM, push notification) land
-  // here with no back stack, so router.back() would no-op. Fall through
-  // to the list page in that case.
-  function goBack() {
-    if (router.canGoBack()) router.back();
-    else router.replace("/(tabs)/more/documents");
-  }
+  const goBack = leave;
 
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>

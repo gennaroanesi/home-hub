@@ -5,6 +5,11 @@
 
 import { Stack } from "expo-router";
 
+// A More screen opened from elsewhere (a notification, a shared link,
+// another tab) still has the menu underneath, so Back and the More tab
+// reach it (lib/tab-home.ts).
+export const unstable_settings = { initialRouteName: "index" };
+
 export default function MoreLayout() {
   return <Stack screenOptions={{ headerShown: false }} />;
 }

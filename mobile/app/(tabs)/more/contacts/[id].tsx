@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
@@ -39,6 +40,8 @@ type Person = Schema["homePerson"]["type"];
 const ACCENT = "#735f55";
 
 export default function ContactDetail() {
+  // Back: the screen under this one, or /more/contacts when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/contacts");
   const { id } = useLocalSearchParams<{ id: string }>();
   const [people, setPeople] = useState<Person[]>([]);
   const [rels, setRels] = useState<RelationshipRow[]>([]);
@@ -92,7 +95,7 @@ export default function ContactDetail() {
               );
               const { errors } = await client.models.homePerson.delete({ id: person.id });
               if (errors?.length) throw new Error(errors[0].message);
-              router.back();
+              leave();
             } catch (err: any) {
               Alert.alert("Couldn't delete", err?.message ?? String(err));
               setDeleting(false);
@@ -109,7 +112,7 @@ export default function ContactDetail() {
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={12} style={styles.backBtn}>
+        <Pressable onPress={() => leave()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={28} color={ACCENT} />
         </Pressable>
         <Text style={styles.heading} numberOfLines={1}>
@@ -201,7 +204,7 @@ export default function ContactDetail() {
               source={person}
               people={people}
               disabled={deleting}
-              onMerged={() => router.back()}
+              onMerged={() => leave()}
             />
           )}
 

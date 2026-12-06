@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
@@ -14,6 +15,8 @@ import { AUTO_ATTACH_LABEL, progress, type Checklist, type ChecklistItem } from 
 import { ChecklistBody, openChecklistMenu } from "../../../../components/checklists/ChecklistBody";
 
 export default function ChecklistDetail() {
+  // Back: the screen under this one, or /more/checklists when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/checklists");
   const params = useLocalSearchParams<{ id: string }>();
   const checklistId = String(params.id ?? "");
   const [loading, setLoading] = useState(true);
@@ -39,7 +42,7 @@ export default function ChecklistDetail() {
   const stats = useMemo(() => progress(items), [items]);
 
   const back = (
-    <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headerBtn}>
+    <Pressable onPress={() => leave()} hitSlop={12} style={styles.headerBtn}>
       <Ionicons name="chevron-back" size={28} color="#735f55" />
     </Pressable>
   );
@@ -65,9 +68,9 @@ export default function ChecklistDetail() {
             openChecklistMenu(checklist, items.length, {
               onChanged: (patch) => {
                 setChecklist((c) => (c ? { ...c, ...patch } : c));
-                if (patch.isArchived === true) router.back();
+                if (patch.isArchived === true) leave();
               },
-              onDeleted: () => router.back(),
+              onDeleted: () => leave(),
               onOpenTemplate: (id) => router.push(`/more/checklists/${id}` as any), // eslint-disable-line @typescript-eslint/no-explicit-any
             })
           }

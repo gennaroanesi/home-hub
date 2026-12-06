@@ -4,6 +4,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp, type OpCallResult } from "../../../../lib/ops";
@@ -21,6 +22,8 @@ type Note = Extract<OpCallResult<"list_notes">, { result: unknown }>["result"]["
 const PARENT_LABELS: Record<string, string> = { TASK: "a task", EVENT: "an event", TRIP: "a trip", VISIT: "a visit", PROVIDER: "a provider" };
 
 export default function NoteScreen() {
+  // Back: the screen under this one, or /more/notes when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/notes");
   const { id } = useLocalSearchParams<{ id: string }>();
   const { people } = usePeople();
   const [note, setNote] = useState<Note | null | undefined>(undefined);
@@ -46,7 +49,7 @@ export default function NoteScreen() {
         onPress: async () => {
           const r = await getClient().models.homeNote.delete({ id: note.id });
           if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
-          router.back();
+          leave();
         },
       },
     ]);

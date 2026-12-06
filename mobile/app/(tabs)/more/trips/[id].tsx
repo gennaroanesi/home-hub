@@ -22,6 +22,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
+import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
@@ -60,6 +61,8 @@ interface TripData {
 }
 
 export default function TripDetail() {
+  // Back: the screen under this one, or /more/trips when opened from outside (lib/tab-home.ts).
+  const leave = useBack("/more/trips");
   const { id } = useLocalSearchParams<{ id: string }>();
   const { people } = usePeople();
   const [data, setData] = useState<TripData | null>(null);
@@ -124,7 +127,7 @@ export default function TripDetail() {
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={12} style={styles.backBtn}>
+        <Pressable onPress={() => leave()} hitSlop={12} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={28} color="#735f55" />
         </Pressable>
         <Text style={styles.heading} numberOfLines={1}>
@@ -266,7 +269,7 @@ export default function TripDetail() {
             // bounce back to the list. Otherwise refresh in place.
             if (info?.toast === "Trip deleted") {
               if (info?.toast) setToast(info.toast);
-              router.back();
+              leave();
               return;
             }
             void load();

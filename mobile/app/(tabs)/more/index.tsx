@@ -4,7 +4,7 @@
 
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useNavigation } from "expo-router";
-import { goFinanceHome } from "../../../lib/finance-home";
+import { goFinanceHome } from "../../../lib/tab-home";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -178,7 +178,7 @@ export default function More() {
                     <Pressable
                       key={s.route}
                       // Finance's Overview goes back to the Finance home, even with
-                      // another finance screen open (lib/finance-home.ts).
+                      // another finance screen open (lib/tab-home.ts).
                       onPress={() => (s.route === "/finance" ? goFinanceHome(navigation.getParent() as any) : router.push(s.route as any))}
                       style={({ pressed }) => [
                         styles.row,
