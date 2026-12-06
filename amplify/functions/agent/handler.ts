@@ -797,7 +797,7 @@ const legacyTools: Anthropic.Tool[] = [
   {
     name: "attach_file",
     description:
-      "Attach a file the user sent with THIS message (image, PDF, video, audio) to a record so it's kept there: a medical visit (ultrasound stills/clips, recordings), lab result (the report), care item, pregnancy, person, pet / pet medication / pet vaccine, trip, trip leg, reservation, event or task. Pick files by fileIndex from the '[Files sent with this message]' list; omit fileIndex to attach all of them. For a lab panel, attach to one of its lab result rows. If the user sends a scan or clip from an appointment, find the visit (get_medical_history) and attach it there; log the visit first if it doesn't exist.",
+      "Attach a file the user sent with THIS message (image, PDF, video, audio) to a record so it's kept there: a medical visit (ultrasound stills/clips, recordings), lab result (the report), care item, pregnancy, person, pet / pet medication / pet vaccine, trip, trip leg, reservation, event or task. A photo of a person meant for their contact is their profile picture: use save_contact photoFromMessage, not this. Pick files by fileIndex from the '[Files sent with this message]' list; omit fileIndex to attach all of them. For a lab panel, attach to one of its lab result rows. If the user sends a scan or clip from an appointment, find the visit (get_medical_history) and attach it there; log the visit first if it doesn't exist.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -1250,7 +1250,8 @@ function describeCurrentFiles(files: CurrentFile[]): string {
   return (
     `\n\n[Files sent with this message:\n${lines.join("\n")}\n` +
     (unseen ? "You can't see or hear video/audio files — ask what they are if it isn't clear, don't guess their contents. " : "") +
-    "To keep a file on a record (visit, care item, pet, trip…), call attach_file with its fileIndex.]"
+    "To keep a file on a record (visit, care item, pet, trip…), call attach_file with its fileIndex. " +
+    "A photo meant as someone's contact picture goes to save_contact photoFromMessage instead.]"
   );
 }
 

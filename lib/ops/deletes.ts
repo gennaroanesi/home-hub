@@ -239,7 +239,7 @@ export const deleteContact = defineOp({
   name: "delete_contact",
   domain: "contacts",
   access: "write",
-  description: "Delete a contact (someone outside the household) and their relationships; their photo tags are unlinked. Household members can't be deleted here.",
+  description: "Delete a contact (someone outside the household), their relationships and the files attached to them; their photo tags are unlinked. Household members can't be deleted here.",
   input: z.object({ personId: z.string() }),
   output: Done,
   async run(ctx, { personId }) {
@@ -250,6 +250,7 @@ export const deleteContact = defineOp({
     for (const f of await rows(ctx, "homePhotoFace", { personId: { eq: personId } })) {
       await ctx.client.models.homePhotoFace.update({ id: f.id, personId: null });
     }
+    await deleteHangingOff(ctx, personId);
     await deleteRow(ctx, "homePerson", personId);
     return { deleted: { id: personId, name: person.name ?? null } };
   },

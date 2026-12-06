@@ -76,5 +76,13 @@ export function createS3ImageStorage(s3: S3Client, bucket: string | undefined, f
       await s3.send(new CopyObjectCommand({ Bucket: b, Key: key, CopySource: `${b}/${src}` }));
       return key;
     },
+    async copyStored(srcKey, prefix) {
+      const b = need();
+      const dot = srcKey.lastIndexOf(".");
+      const ext = dot > srcKey.lastIndexOf("/") ? srcKey.slice(dot).toLowerCase() : ".jpg";
+      const key = `${prefix}${randomUUID()}${ext}`;
+      await s3.send(new CopyObjectCommand({ Bucket: b, Key: key, CopySource: `${b}/${encodeURI(srcKey)}` }));
+      return key;
+    },
   };
 }

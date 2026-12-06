@@ -79,6 +79,7 @@ import { callOp } from "@/lib/ops-client";
 import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
 import { NotesField } from "@/components/notes-field";
+import { AttachmentSection } from "@/components/attachment-section";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -608,6 +609,12 @@ export default function ContactsPage() {
                       onChanged={load}
                       flushRef={relFlush}
                     />
+                  )}
+                  {editing && (
+                    <div>
+                      <p className="text-xs font-medium text-default-500 mb-1">Files</p>
+                      <AttachmentSection parentType="PERSON" parentId={editing.id} />
+                    </div>
                   )}
                 </ModalBody>
                 <ModalFooter>

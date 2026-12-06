@@ -104,6 +104,22 @@ describe("save_contact", () => {
     const member: any = await runOp(ctx, "save_contact", { contactId: "h1", imageUrl: "https://cdn/y.jpg" });
     expect(member.error).toMatch(/household member/);
   });
+
+  it("uses the photo sent with the message as the picture", async () => {
+    const { ctx, people } = setup({ people: [marco] });
+    ctx.storage = {
+      storeFromUrl: async () => "",
+      copyUpload: async () => "",
+      copyStored: async (key, prefix) => `${prefix}from-${key.split("/").pop()}`,
+    };
+    const none: any = await runOp(ctx, "save_contact", { contactId: "c1", photoFromMessage: 1 });
+    expect(none.error).toMatch(/No photo/);
+    ctx.messageImageKeys = ["home/whatsapp/in/a.jpg", "home/whatsapp/in/b.png"];
+    await runOp(ctx, "save_contact", { contactId: "c1", photoFromMessage: 2 });
+    expect(people[0].photoKey).toBe("home/people/from-b.png");
+    const out: any = await runOp(ctx, "save_contact", { contactId: "c1", photoFromMessage: 3 });
+    expect(out.error).toMatch(/1–2/);
+  });
 });
 
 describe("businesses", () => {

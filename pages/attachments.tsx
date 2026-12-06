@@ -24,6 +24,7 @@ import {
 
 import DefaultLayout from "@/layouts/default";
 import { photoUrl, originalPhotoUrl } from "@/lib/image-loader";
+import { openFile } from "@/components/file-links";
 import { attachmentKind } from "@/lib/attachment-types";
 import { listAllPages } from "@/lib/list-all";
 import { callOp } from "@/lib/ops-client";
@@ -244,6 +245,10 @@ export default function AttachmentsPage() {
                       target="_blank"
                       rel="noopener noreferrer"
                       className="shrink-0"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void openFile(att.s3Key, originalPhotoUrl(att.s3Key));
+                      }}
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
@@ -291,15 +296,15 @@ export default function AttachmentsPage() {
                   </div>
 
                   {/* Actions */}
-                  <a
-                    href={originalPhotoUrl(att.s3Key)}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Button
+                    size="sm"
+                    isIconOnly
+                    variant="light"
+                    aria-label="Open"
+                    onPress={() => void openFile(att.s3Key, isImage(att.contentType) ? originalPhotoUrl(att.s3Key) : undefined)}
                   >
-                    <Button size="sm" isIconOnly variant="light" as="span">
-                      <FaDownload size={12} />
-                    </Button>
-                  </a>
+                    <FaDownload size={12} />
+                  </Button>
                   <Button
                     size="sm"
                     isIconOnly

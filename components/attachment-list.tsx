@@ -28,6 +28,7 @@ import {
 } from "@/lib/attachment-types";
 import type { Schema } from "@/amplify/data/resource";
 import { callOp } from "@/lib/ops-client";
+import { useFileLinks } from "@/components/file-links";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -183,6 +184,9 @@ export function AttachmentList({
     }
   }
 
+  // Signed links: the image CDN can't serve PDFs, video or audio.
+  const links = useFileLinks(attachments.map((a) => a.s3Key));
+
   return (
     <div className="space-y-2">
       {/* Existing attachments */}
@@ -190,7 +194,7 @@ export function AttachmentList({
         <div className="space-y-1.5">
           {attachments.map((att) => {
             const kind = attachmentKind(att.contentType);
-            const url = originalPhotoUrl(att.s3Key);
+            const url = links[att.s3Key] ?? (kind === "image" ? originalPhotoUrl(att.s3Key) : undefined);
             const expanded = expandedId === att.id;
             return (
               <div key={att.id} className="rounded-md bg-default-50 border border-default-200">
@@ -214,7 +218,7 @@ export function AttachmentList({
                     >
                       {/* First frame as a poster; #t nudges Safari to render one. */}
                       <video
-                        src={`${url}#t=0.1`}
+                        src={url ? `${url}#t=0.1` : undefined}
                         preload="metadata"
                         muted
                         playsInline
@@ -239,8 +243,8 @@ export function AttachmentList({
                   </div>
 
                   {/* Actions */}
-                  <a href={url} target="_blank" rel="noopener noreferrer" download={att.filename}>
-                    <Button size="sm" isIconOnly variant="light" as="span" aria-label="Download">
+                  <a href={url} target="_blank" rel="noopener noreferrer" download={att.filename} aria-disabled={!url}>
+                    <Button size="sm" isIconOnly variant="light" as="span" aria-label="Download" isDisabled={!url}>
                       <FaDownload size={10} />
                     </Button>
                   </a>

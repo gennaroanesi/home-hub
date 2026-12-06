@@ -26,6 +26,7 @@ import { getClient } from "../../../../lib/amplify";
 import { callOp } from "../../../../lib/ops";
 import { resizedImageUrl } from "../../../../lib/image";
 import { ContactFormModal } from "../../../../components/ContactFormModal";
+import { AttachmentSection } from "../../../../components/AttachmentSection";
 import { RelationshipsSection } from "../../../../components/RelationshipsSection";
 import { MergePersonButton } from "../../../../components/MergePersonButton";
 import { Markdown } from "../../../../components/Markdown";
@@ -186,6 +187,11 @@ export default function ContactDetail() {
             )}
           </View>
 
+          <Text style={styles.filesTitle}>Files</Text>
+          <View style={styles.card}>
+            <AttachmentSection parentType="PERSON" parentId={person.id} />
+          </View>
+
           <RelationshipsSection
             person={person}
             people={people}
@@ -255,6 +261,7 @@ function InfoRow({
 }
 
 const styles = StyleSheet.create({
+  filesTitle: { fontSize: 13, fontWeight: "600", color: "#888", textTransform: "uppercase", letterSpacing: 0.5, marginTop: 16, marginBottom: 6, marginHorizontal: 4 },
   screen: { flex: 1, backgroundColor: "#f7f7f7" },
   header: {
     flexDirection: "row",
