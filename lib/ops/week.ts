@@ -29,7 +29,7 @@ import {
 } from "../week-plan";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
-import { hasFeature } from "../person-features";
+import { CARE_STATUSES, hasFeature } from "../person-features";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -335,36 +335,57 @@ export const setDayStatus = defineOp({
   name: "set_day_status",
   domain: "calendar",
   description:
-    "Set where a household member is on one or more days: WORKING_OFFICE, WORKING_HOME, PTO, TRAVEL, VACATION, CHOICE_DAY or WEEKEND_HOLIDAY ('Gennaro is in the office Tuesday and Thursday'). status null clears the day. Notes are kept unless given.",
+    "Set where a household member is on one or more days: WORKING_OFFICE, WORKING_HOME, PTO, TRAVEL, VACATION, CHOICE_DAY or WEEKEND_HOLIDAY ('Gennaro is in the office Tuesday and Thursday'); " +
+    "DAYCARE, NANNY, WITH_US or FAMILY_CARE for someone with care (a baby). status null clears the status; the day is kept while it still has notes, a trip, a place or PTO. " +
+    "Notes, ptoFraction (1 = a full PTO day, 0.5 = half), tripId, location and timezone change only when given.",
   access: "write",
   input: z.object({
     dates: z.array(DATE).min(1).max(31),
-    status: z.enum(PERSON_DAY_STATUSES).nullable().describe("Office / home… for an adult; DAYCARE, NANNY, WITH_US or FAMILY_CARE for a baby / kid (care)"),
+    status: z.enum(PERSON_DAY_STATUSES).nullable().optional().describe("Office / home… for an adult; DAYCARE, NANNY, WITH_US or FAMILY_CARE for a baby / kid (care). Left out = unchanged"),
     personId: z.string().optional(),
     personName: z.string().optional(),
-    notes: z.string().optional(),
+    notes: z.string().nullable().optional(),
+    ptoFraction: z.number().min(0).max(1).nullable().optional(),
+    tripId: z.string().nullable().optional(),
+    location: z
+      .object({ city: z.string().nullable().optional(), country: z.string().nullable().optional(), latitude: z.number().nullable().optional(), longitude: z.number().nullable().optional(), timezone: z.string().nullable().optional() })
+      .nullable()
+      .optional(),
+    timezone: z.string().nullable().optional(),
   }),
   output: z.object({ person: z.string(), status: z.string().nullable(), dates: z.array(z.string()) }),
   async run(ctx, input) {
     const p = await onePerson(ctx, input);
+    if (input.status && (CARE_STATUSES as readonly string[]).includes(input.status) && !hasFeature(p, "CARE"))
+      throw new OpError(`${p.name} doesn't have care (turn on Care on their profile) — use an office / home status`);
+    if (input.status && !(CARE_STATUSES as readonly string[]).includes(input.status) && hasFeature(p, "CARE") && !hasFeature(p, "WORK"))
+      throw new OpError(`${p.name} takes care statuses (DAYCARE, NANNY, WITH_US, FAMILY_CARE), not ${input.status}`);
     const dates = [...new Set(input.dates)].sort();
-    const existing = await listAllPages<DayRow>(ctx.client.models.homeCalendarDay, {
+    const existing = await listAllPages<DayRow & Record<string, any>>(ctx.client.models.homeCalendarDay, {
       filter: { personId: { eq: p.id }, date: { between: [dates[0], dates[dates.length - 1]] } },
     });
+    const patch: Record<string, unknown> = {};
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.notes !== undefined) patch.notes = input.notes?.trim() || null;
+    if (input.ptoFraction !== undefined) patch.ptoFraction = input.ptoFraction;
+    if (input.tripId !== undefined) patch.tripId = input.tripId || null;
+    if (input.location !== undefined) patch.location = input.location;
+    if (input.timezone !== undefined) patch.timezone = input.timezone || null;
     for (const date of dates) {
       const row = existing.find((d) => d.date === date);
-      const notes = input.notes !== undefined ? input.notes || null : row?.notes ?? null;
+      const next = { ...(row ?? {}), ...patch } as Record<string, any>;
+      const empty = !next.status && !next.notes && !next.tripId && !next.location && !next.ptoFraction;
       let r: any = null;
-      if (input.status === null && !notes) {
+      if (empty) {
         if (row) r = await ctx.client.models.homeCalendarDay.delete({ id: row.id });
       } else if (row) {
-        r = await ctx.client.models.homeCalendarDay.update({ id: row.id, status: input.status, notes });
+        r = await ctx.client.models.homeCalendarDay.update({ id: row.id, ...patch });
       } else {
-        r = await ctx.client.models.homeCalendarDay.create({ date, personId: p.id, status: input.status, notes });
+        r = await ctx.client.models.homeCalendarDay.create({ date, personId: p.id, ...patch });
       }
       if (r?.errors?.length) throw new Error(`${date}: ${r.errors[0].message}`);
     }
-    return { person: p.name, status: input.status, dates };
+    return { person: p.name, status: input.status ?? null, dates };
   },
 });
 

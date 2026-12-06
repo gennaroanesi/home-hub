@@ -17,7 +17,6 @@ import { RRule } from "rrule";
 import DefaultLayout from "@/layouts/default";
 import { TaskModal } from "@/components/task-modal";
 import { callOp } from "@/lib/ops-client";
-import { toggleTaskCompleted } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
 import { loginHref } from "@/lib/login-redirect";
@@ -112,7 +111,9 @@ export default function TasksPage() {
     if (pendingIds[task.id]) return;
     setPendingIds((prev) => ({ ...prev, [task.id]: true }));
     try {
-      const { title, description } = await toggleTaskCompleted(client, task);
+      const res = await callOp(client, "complete_task", { taskId: task.id, done: !task.isCompleted });
+      if ("error" in res) throw new Error(res.error);
+      const { title, description } = res.result;
       addToast({ title, description, color: task.isCompleted ? "default" : "success" });
       await loadTasks();
     } catch (err: any) {

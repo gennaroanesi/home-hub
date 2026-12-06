@@ -129,6 +129,8 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
             country: form.destinationCountry || null,
             latitude: form.destinationLat,
             longitude: form.destinationLon,
+            timezone: form.destinationTimezone,
+            airportCode: form.destinationAirport,
           }
         : null;
 
@@ -159,8 +161,12 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
     }
 
     if (saved?.id) {
-      await syncLegs(saved.id, form.legs, allLegs);
-      await syncReservations(saved.id, form.reservations, allReservations);
+      try {
+        await syncLegs(saved.id, form.legs, allLegs);
+        await syncReservations(saved.id, form.reservations, allReservations);
+      } catch (err) {
+        addToast({ title: "Trip saved, but a leg or reservation wasn't", description: err instanceof Error ? err.message : String(err), color: "danger" });
+      }
       // Auto checklists + the "last look" reminder before departure.
       const prep = await ensureTripPrepQuietly(client, saved.id);
       if (prep?.checklistsAdded.length) addToast({ title: "Checklists added", description: prep.checklistsAdded.join(", ") });
@@ -215,7 +221,7 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
           : `${form.startDate}T12:00:00.000Z`;
         const endAt = r.endAt ? `${r.endAt}:00.000Z` : null;
 
-        const { data, errors } = await client.models.homeCalendarEvent.create({
+        const res = await callOp(client, "create_event", {
           title: r.name,
           description: description || null,
           startAt,
@@ -225,13 +231,11 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
           tripId: form.id,
           assignedPersonIds: form.participantIds,
         });
-        if (errors && errors.length > 0) {
-          addToast({
-            title: "Failed to create event",
-            description: errors.map((e) => e.message).join(", "),
-          });
+        if ("error" in res) {
+          addToast({ title: "Failed to create event", description: res.error });
           return;
         }
+        const data = res.result.event;
         addToast({
           title: "Event created",
           description: data?.title ?? r.name,
@@ -302,13 +306,15 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
         label="Destination"
         placeholder="Rome, Italy"
         value={form.destination}
-        onValueChange={(v) => setForm((f) => ({ ...f, destination: v }))}
+        // Typing a city by hand drops the old place's coordinates and zone; picking one fills them.
+        onValueChange={(v) => setForm((f) => ({ ...f, destination: v, destinationLat: null, destinationLon: null, destinationTimezone: null }))}
         onSelect={(r) =>
           setForm((f) => ({
             ...f,
             destinationLat: r.latitude,
             destinationLon: r.longitude,
             destinationCountry: r.country,
+            destinationTimezone: r.timezone,
           }))
         }
       />
@@ -906,16 +912,31 @@ function TripPhotosSection({
   );
 }
 
-// Helper used by save() — diffs the form's leg list against existing legs
+// Helpers used by save(): diff the form's legs / reservations against the
+// stored ones and write the differences through the shared ops
+// (lib/ops/trip-items.ts: merged locations, trip prep, delete cleanup).
+// Rows the form didn't change aren't sent.
+
+/** True when every field in `payload` already matches the stored row (locations compared on the parts sent). */
+function unchanged(stored: Record<string, any> | undefined, payload: Record<string, any>): boolean {
+  if (!stored) return false;
+  return Object.entries(payload).every(([k, v]) => {
+    const was = stored[k] ?? null;
+    if (v && typeof v === "object") return was && Object.entries(v).every(([kk, vv]) => (was[kk] ?? null) === (vv ?? null));
+    return was === (v ?? null);
+  });
+}
+
+async function opOrThrow(res: { error: string } | { result: unknown }): Promise<void> {
+  if ("error" in res) throw new Error(res.error);
+}
 async function syncLegs(tripId: string, formLegs: LegFormRow[], existingAll: TripLeg[]) {
   const existing = existingAll.filter((l) => l.tripId === tripId);
   const formIds = new Set(formLegs.map((l) => l.id).filter((id) => id !== ""));
 
   // Delete legs that are no longer in the form
   for (const ex of existing) {
-    if (!formIds.has(ex.id)) {
-      await client.models.homeTripLeg.delete({ id: ex.id });
-    }
+    if (!formIds.has(ex.id)) await opOrThrow(await callOp(client, "delete_trip_leg", { legId: ex.id }));
   }
 
   // Create or update each form leg
@@ -942,7 +963,6 @@ async function syncLegs(tripId: string, formLegs: LegFormRow[], existingAll: Tri
           }
         : null;
     const payload = {
-      tripId,
       mode: leg.mode,
       // Trip leg times are local wall-clock at the airport — never run
       // through Date(), which would reinterpret the string in the browser's
@@ -962,9 +982,9 @@ async function syncLegs(tripId: string, formLegs: LegFormRow[], existingAll: Tri
       sortOrder: i,
     };
     if (leg.id) {
-      await client.models.homeTripLeg.update({ id: leg.id, ...payload });
+      if (!unchanged(existing.find((x) => x.id === leg.id), payload)) await opOrThrow(await callOp(client, "update_trip_leg", { legId: leg.id, ...payload }));
     } else {
-      await client.models.homeTripLeg.create(payload);
+      await opOrThrow(await callOp(client, "create_trip_leg", { tripId, ...payload }));
     }
   }
 }
@@ -980,9 +1000,7 @@ async function syncReservations(
   const formIds = new Set(formRes.map((r) => r.id).filter((id) => id !== ""));
 
   for (const ex of existing) {
-    if (!formIds.has(ex.id)) {
-      await client.models.homeTripReservation.delete({ id: ex.id });
-    }
+    if (!formIds.has(ex.id)) await opOrThrow(await callOp(client, "delete_trip_reservation", { reservationId: ex.id }));
   }
 
   for (let i = 0; i < formRes.length; i++) {
@@ -999,7 +1017,6 @@ async function syncReservations(
         : null;
     const cost = r.cost.trim() === "" ? null : Number(r.cost);
     const payload = {
-      tripId,
       type: r.type,
       name: r.name,
       // Reservation times follow the SAME local-wall-clock-at-the-
@@ -1017,9 +1034,9 @@ async function syncReservations(
       sortOrder: i,
     };
     if (r.id) {
-      await client.models.homeTripReservation.update({ id: r.id, ...payload });
+      if (!unchanged(existing.find((x) => x.id === r.id), payload)) await opOrThrow(await callOp(client, "update_trip_reservation", { reservationId: r.id, ...payload }));
     } else {
-      await client.models.homeTripReservation.create(payload);
+      await opOrThrow(await callOp(client, "create_trip_reservation", { tripId, ...payload }));
     }
   }
 }

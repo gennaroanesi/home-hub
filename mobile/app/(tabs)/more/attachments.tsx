@@ -15,6 +15,7 @@ import * as WebBrowser from "expo-web-browser";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { callOp } from "../../../lib/ops";
 import { fetchFileLinks } from "../../../lib/file-links";
 import { ScreenHeader } from "../../../components/ScreenHeader";
 import { OptionSheet } from "../../../components/wardrobe/shared";
@@ -131,8 +132,8 @@ export default function Attachments() {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const { errors } = await getClient().models.homeAttachment.delete({ id: att.id });
-          if (errors?.length) return Alert.alert("Delete failed", errors[0].message);
+          const r = await callOp("delete_attachment", { attachmentId: att.id });
+          if ("error" in r) return Alert.alert("Delete failed", r.error);
           setRows((prev) => prev.filter((a) => a.id !== att.id));
         },
       },

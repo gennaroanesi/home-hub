@@ -251,24 +251,17 @@ export function EventFormModal({
         startAt: startIso,
         endAt: endIso,
         isAllDay: allDay,
-        assignedPersonIds: assignedIds.length > 0 ? assignedIds : null,
+        assignedPersonIds: assignedIds,
         recurrence: recurrence || null,
         location: locationPayload(locationText, event?.location as any),
         tripId: tripId || null,
         // Only an app event picks its calendar; a feed's event stays in its own.
         ...(event?.feedId || !targets.length ? {} : { pushToFeedId: pushTarget }),
       };
-      const client = getClient();
-      if (event) {
-        const { errors } = await client.models.homeCalendarEvent.update({
-          id: event.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-      } else {
-        const { errors } = await client.models.homeCalendarEvent.create(payload);
-        if (errors?.length) throw new Error(errors[0].message);
-      }
+      const res = event
+        ? await callOp("update_event", { eventId: event.id, ...payload })
+        : await callOp("create_event", payload);
+      if ("error" in res) throw new Error(res.error);
       onSaved();
       onClose();
     } catch (err: any) {

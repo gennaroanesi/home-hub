@@ -111,7 +111,7 @@ describe("reminders made of sections", () => {
     const { ctx } = setup();
     const bad: any = await runOp(ctx, "save_reminder", { name: "x", blocks: [{ id: "a", title: "A", tool: "save_reminder" }], rrule: "FREQ=DAILY" });
     expect(bad.error).toMatch(/can only read/);
-    const odd: any = await runOp(ctx, "save_reminder", { name: "x", blocks: [{ id: "a", title: "A", tool: "create_task" }], rrule: "FREQ=DAILY" });
+    const odd: any = await runOp(ctx, "save_reminder", { name: "x", blocks: [{ id: "a", title: "A", tool: "send_whatsapp_message" }], rrule: "FREQ=DAILY" });
     expect(odd.error).toMatch(/isn't a read tool/);
     const old: any = await runOp(ctx, "save_reminder", { name: "x", contentKind: "MORNING_SUMMARY", rrule: "FREQ=DAILY" });
     expect(old.error).toBeDefined();

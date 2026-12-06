@@ -22,7 +22,6 @@ import { WeekSectionCards } from "@/components/week/week-sections";
 import { WeekNotes } from "@/components/week/week-notes";
 import { EventModal } from "@/components/event-modal";
 import { TaskModal } from "@/components/task-modal";
-import { toggleTaskCompleted } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
 import { callOp, type OpCallResult } from "@/lib/ops-client";
 import { resolveCurrentPerson } from "@/lib/current-person";
@@ -133,7 +132,9 @@ export default function WeekPage() {
   const newTask = (date?: string, personIds: string[] = []) => setTaskModal({ defaults: { dueDate: date ? `${date}T17:00` : undefined, assignedPersonIds: personIds } });
   const completeTask = async (t: { id: string; recurring: boolean }) => {
     try {
-      const r = await toggleTaskCompleted(client, { id: t.id, isCompleted: false, recurrence: t.recurring ? "recurring" : null });
+      const res = await callOp(client, "complete_task", { taskId: t.id, done: true });
+      if ("error" in res) throw new Error(res.error);
+      const r = res.result;
       addToast({ title: r.title, description: r.description, color: "success" });
     } catch (e) {
       addToast({ title: "Couldn't complete it", description: e instanceof Error ? e.message : String(e), color: "danger" });

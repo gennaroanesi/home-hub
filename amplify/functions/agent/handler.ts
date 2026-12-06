@@ -342,16 +342,6 @@ async function getHouseholdMembers(): Promise<PersonLite[]> {
   return household.length > 0 ? household : people;
 }
 
-/** The feed name when an event comes from a read-only (non-CalDAV) feed; null when the app can edit it. */
-async function readOnlyFeedName(eventId: string): Promise<string | null> {
-  const client = await getDataClient();
-  const { data: ev } = await client.models.homeCalendarEvent.get({ id: eventId });
-  if (!ev?.feedId) return null;
-  const { data: feed } = await client.models.homeCalendarFeed.get({ id: ev.feedId });
-  if (!feed || eventEditable(ev, [feed])) return null;
-  return feed.name;
-}
-
 async function resolvePersonIds(names?: string[] | null): Promise<string[]> {
   if (!names || names.length === 0) return [];
   const people = await getPeople();
@@ -378,62 +368,6 @@ async function resolvePersonIds(names?: string[] | null): Promise<string[]> {
 
 const legacyTools: Anthropic.Tool[] = [
   {
-    name: "create_task",
-    description: "Create a household task. Use recurrence for repeating tasks (RRULE format).",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        title: { type: "string" },
-        assignedPeople: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household tasks.",
-        },
-        description: { type: "string" },
-        dueDate: { type: "string", description: "ISO 8601 datetime" },
-        recurrence: { type: "string", description: "RRULE string, e.g. RRULE:FREQ=WEEKLY;BYDAY=MO" },
-      },
-      required: ["title"],
-    },
-  },
-  {
-    name: "complete_task",
-    description: "Mark a task as completed by its ID.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        taskId: { type: "string" },
-      },
-      required: ["taskId"],
-    },
-  },
-  {
-    name: "update_task",
-    description: "Update fields on an existing task by its ID. Only the fields you pass are changed; omit fields to leave them untouched. To mark complete use complete_task instead.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        taskId: { type: "string" },
-        title: { type: "string" },
-        description: { type: "string" },
-        assignedPeople: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household.",
-        },
-        dueDate: {
-          type: "string",
-          description: "ISO 8601 datetime. Pass empty string to clear.",
-        },
-        recurrence: {
-          type: "string",
-          description: "RRULE string, e.g. RRULE:FREQ=WEEKLY;BYDAY=MO. Pass empty string to clear.",
-        },
-      },
-      required: ["taskId"],
-    },
-  },
-  {
     name: "list_tasks",
     description: "List open (incomplete) tasks. Optionally filter by person name.",
     input_schema: {
@@ -441,63 +375,6 @@ const legacyTools: Anthropic.Tool[] = [
       properties: {
         person: { type: "string", description: "Person name to filter by" },
       },
-    },
-  },
-  {
-    name: "create_event",
-    description: "Create a calendar event.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        title: { type: "string" },
-        startAt: { type: "string", description: "ISO 8601 datetime" },
-        endAt: { type: "string", description: "ISO 8601 datetime" },
-        isAllDay: { type: "boolean" },
-        assignedPeople: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household.",
-        },
-        recurrence: { type: "string" },
-        location: { type: "string" },
-        reminderMinutes: { type: "integer" },
-      },
-      required: ["title", "startAt"],
-    },
-  },
-  {
-    name: "update_event",
-    description: "Update fields on an existing calendar event by its ID. Only the fields you pass are changed; omit fields to leave them untouched.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        eventId: { type: "string" },
-        title: { type: "string" },
-        description: { type: "string" },
-        startAt: { type: "string", description: "ISO 8601 datetime" },
-        endAt: {
-          type: "string",
-          description: "ISO 8601 datetime. Pass empty string to clear.",
-        },
-        isAllDay: { type: "boolean" },
-        assignedPeople: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household.",
-        },
-        recurrence: {
-          type: "string",
-          description: "RRULE string. Pass empty string to clear.",
-        },
-        location: { type: "string" },
-        url: { type: "string" },
-        reminderMinutes: { type: "integer" },
-        tripId: {
-          type: "string",
-          description: "ID of a homeTrip to link this event to. Pass empty string to clear.",
-        },
-      },
-      required: ["eventId"],
     },
   },
   {
@@ -604,153 +481,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "create_trip_leg",
-    description: "Add a transportation leg (flight, car, train, etc.) to a trip. Use this to record specific segments of travel alongside the parent trip. Airline/flightNumber apply to COMMERCIAL_FLIGHT; aircraft (tail number) applies to PERSONAL_FLIGHT. When the user mentions an airport by name or code (e.g. 'from Austin Bergstrom', 'KAUS', 'JFK', 'TX99'), fill fromLocation.airportCode / toLocation.airportCode — ICAO, IATA, or private field codes are all accepted and stored as the user provided.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
-        mode: {
-          type: "string",
-          enum: [
-            "COMMERCIAL_FLIGHT",
-            "PERSONAL_FLIGHT",
-            "CAR",
-            "TRAIN",
-            "BUS",
-            "BOAT",
-            "OTHER",
-          ],
-        },
-        departAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE ORIGIN AIRPORT, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The trailing Z is a syntactic placeholder required by the storage format — it is NOT a UTC assertion. Do NOT perform any timezone conversion. If the user says '4:22 PM depart from Austin on July 2 2026', write literally '2026-07-02T16:22:00.000Z'. The HH:mm is always the local wall-clock time at the origin airport. Never convert to UTC, never apply an offset, never call any timezone function — just take the local time the user stated and format it with a Z suffix.",
-        },
-        arriveAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE DESTINATION AIRPORT, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The trailing Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion. If the flight AUS->EWR arrives at 9:14 PM local Newark time on July 2 2026, write literally '2026-07-02T21:14:00.000Z'. Example of a round trip: AUS->EWR departing 4:22 PM AUS -> arriving 9:14 PM EWR on 2026-07-02 stores as departAt='2026-07-02T16:22:00.000Z' and arriveAt='2026-07-02T21:14:00.000Z'. Return EWR->AUS departing 7:27 PM EWR -> arriving 10:33 PM AUS stores as departAt='2026-07-XXT19:27:00.000Z' and arriveAt='2026-07-XXT22:33:00.000Z'.",
-        },
-        fromLocation: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-            airportCode: {
-              type: "string",
-              description: "Optional airport code (ICAO like KAUS, IATA like AUS, or private field code like TX99). Store as the user provided.",
-            },
-          },
-        },
-        toLocation: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-            airportCode: {
-              type: "string",
-              description: "Optional airport code (ICAO like KAUS, IATA like AUS, or private field code like TX99). Store as the user provided.",
-            },
-          },
-        },
-        confirmationCode: { type: "string" },
-        url: { type: "string" },
-        notes: { type: "string" },
-        airline: { type: "string" },
-        flightNumber: { type: "string" },
-        aircraft: { type: "string", description: "Tail number for PERSONAL_FLIGHT, e.g. N12345" },
-        sortOrder: { type: "integer" },
-      },
-      required: ["tripId"],
-    },
-  },
-  {
-    name: "update_trip_leg",
-    description: "Update fields on an existing trip leg by its ID. Only the fields you pass are changed; omit fields to leave them untouched. When the user mentions an airport by name or code (e.g. 'KAUS', 'AUS', 'TX99'), fill fromLocation.airportCode / toLocation.airportCode — ICAO, IATA, or private field codes are all accepted and stored as the user provided.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        legId: { type: "string" },
-        mode: {
-          type: "string",
-          enum: [
-            "COMMERCIAL_FLIGHT",
-            "PERSONAL_FLIGHT",
-            "CAR",
-            "TRAIN",
-            "BUS",
-            "BOAT",
-            "OTHER",
-          ],
-        },
-        departAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE ORIGIN AIRPORT, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion; write the HH:mm the user stated for the origin airport literally. Example: '4:22 PM depart Austin 2026-07-02' -> '2026-07-02T16:22:00.000Z'. Pass empty string to clear.",
-        },
-        arriveAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE DESTINATION AIRPORT, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion; write the HH:mm the user stated for the destination airport literally. Example: 'arrive 9:14 PM Newark 2026-07-02' -> '2026-07-02T21:14:00.000Z'. Pass empty string to clear.",
-        },
-        fromLocation: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-            airportCode: {
-              type: "string",
-              description: "Optional airport code (ICAO like KAUS, IATA like AUS, or private field code like TX99). Store as the user provided.",
-            },
-          },
-        },
-        toLocation: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-            airportCode: {
-              type: "string",
-              description: "Optional airport code (ICAO like KAUS, IATA like AUS, or private field code like TX99). Store as the user provided.",
-            },
-          },
-        },
-        confirmationCode: { type: "string", description: "Pass empty string to clear." },
-        url: { type: "string", description: "Pass empty string to clear." },
-        notes: { type: "string", description: "Pass empty string to clear." },
-        airline: { type: "string", description: "Pass empty string to clear." },
-        flightNumber: { type: "string", description: "Pass empty string to clear." },
-        aircraft: { type: "string", description: "Pass empty string to clear." },
-        sortOrder: { type: "integer" },
-      },
-      required: ["legId"],
-    },
-  },
-  {
-    name: "delete_trip_leg",
-    description: "Hard-delete a single trip leg (one flight/drive/etc.) by its ID. Does not delete the parent trip.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        legId: { type: "string" },
-      },
-      required: ["legId"],
-    },
-  },
-  {
     name: "list_trip_legs",
     description: "List all transportation legs for a given tripId, sorted by sortOrder then departAt. list_trips already inlines legs, so only call this when you have a specific tripId already and want just the legs.",
     input_schema: {
@@ -759,122 +489,6 @@ const legacyTools: Anthropic.Tool[] = [
         tripId: { type: "string" },
       },
       required: ["tripId"],
-    },
-  },
-  {
-    name: "create_trip_reservation",
-    description:
-      "Add a non-transportation reservation (hotel, car rental, ticket, tour, restaurant, activity, etc.) to a trip. For flights/trains/drives use create_trip_leg instead — reservations are for bookings that happen once you've already arrived somewhere.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
-        type: {
-          type: "string",
-          enum: [
-            "HOTEL",
-            "CAR_RENTAL",
-            "TICKET",
-            "TOUR",
-            "RESTAURANT",
-            "ACTIVITY",
-            "OTHER",
-          ],
-        },
-        name: {
-          type: "string",
-          description: "Human-readable name, e.g. 'Hotel Roma' or 'Colosseum guided tour'.",
-        },
-        startAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE RESERVATION LOCATION, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The trailing Z is a syntactic placeholder required by the storage format — it is NOT a UTC assertion. Do NOT perform any timezone conversion. If the user says 'check in at 3:00 PM in Rome on July 2 2026', write literally '2026-07-02T15:00:00.000Z'. The HH:mm is always the local wall-clock time at the reservation location. Never convert to UTC, never apply an offset, never call any timezone function — just take the local time the user stated and format it with a Z suffix.",
-        },
-        endAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE RESERVATION LOCATION, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion. If the user says 'check out at 11:00 AM in Rome on July 5 2026', write literally '2026-07-05T11:00:00.000Z'. Example of a hotel stay: check-in 3:00 PM 2026-07-02, check-out 11:00 AM 2026-07-05 stores as startAt='2026-07-02T15:00:00.000Z' and endAt='2026-07-05T11:00:00.000Z'.",
-        },
-        location: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-          },
-        },
-        confirmationCode: { type: "string" },
-        url: { type: "string" },
-        cost: { type: "number" },
-        currency: { type: "string", description: "ISO currency code, e.g. USD, EUR." },
-        notes: { type: "string" },
-        sortOrder: { type: "integer" },
-      },
-      required: ["tripId", "name"],
-    },
-  },
-  {
-    name: "update_trip_reservation",
-    description:
-      "Update fields on an existing trip reservation by its ID. Only the fields you pass are changed; omit fields to leave them untouched.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        reservationId: { type: "string" },
-        type: {
-          type: "string",
-          enum: [
-            "HOTEL",
-            "CAR_RENTAL",
-            "TICKET",
-            "TOUR",
-            "RESTAURANT",
-            "ACTIVITY",
-            "OTHER",
-          ],
-        },
-        name: { type: "string" },
-        startAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE RESERVATION LOCATION, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion; write the HH:mm the user stated for the reservation location literally. Example: 'check in 3:00 PM Rome 2026-07-02' -> '2026-07-02T15:00:00.000Z'. Pass empty string to clear.",
-        },
-        endAt: {
-          type: "string",
-          description:
-            "Local wall-clock time AT THE RESERVATION LOCATION, formatted as YYYY-MM-DDTHH:mm:ss.sssZ. The Z is a syntactic placeholder — NOT UTC. Do NOT perform timezone conversion; write the HH:mm the user stated for the reservation location literally. Example: 'check out 11:00 AM Rome 2026-07-05' -> '2026-07-05T11:00:00.000Z'. Pass empty string to clear.",
-        },
-        location: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-          },
-        },
-        confirmationCode: { type: "string", description: "Pass empty string to clear." },
-        url: { type: "string", description: "Pass empty string to clear." },
-        cost: { type: "number" },
-        currency: { type: "string", description: "Pass empty string to clear." },
-        notes: { type: "string", description: "Pass empty string to clear." },
-        sortOrder: { type: "integer" },
-      },
-      required: ["reservationId"],
-    },
-  },
-  {
-    name: "delete_trip_reservation",
-    description: "Hard-delete a single trip reservation by its ID. Does not delete the parent trip.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        reservationId: { type: "string" },
-      },
-      required: ["reservationId"],
     },
   },
   {
@@ -890,7 +504,7 @@ const legacyTools: Anthropic.Tool[] = [
   },
   {
     name: "set_calendar_day",
-    description: "Upsert a homeCalendarDay row for a single (date, person) pair. If a row already exists it is updated; otherwise a new one is created. Use for marking PTO, remote/office days, travel days, etc. Returns whether the row was created or updated.",
+    description: "Set one person's day (one date): status, notes, PTO, trip, place. Same as set_day_status for a single date; prefer set_day_status.",
     input_schema: {
       type: "object" as const,
       properties: {
@@ -1858,87 +1472,6 @@ async function executeTool(
   }
 
   switch (name) {
-    case "create_task": {
-      const assignedPersonIds = await resolvePersonIds(input.assignedPeople);
-      const { data, errors } = await client.models.homeTask.create({
-        title: input.title,
-        description: input.description ?? null,
-        assignedPersonIds,
-        dueDate: input.dueDate ?? null,
-        isCompleted: false,
-        recurrence: input.recurrence ?? null,
-        createdBy: "agent",
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, taskId: data?.id, title: input.title });
-    }
-
-    case "complete_task": {
-      const { data: task } = await client.models.homeTask.get({ id: input.taskId });
-      if (!task) return JSON.stringify({ error: "Task not found" });
-
-      // Resolve the sender to a personId so the occurrence record
-      // attributes the completion to whoever messaged Janet, not just
-      // an opaque "agent" actor.
-      const byPersonId = (await resolvePersonIds([ctx.sender]))[0] ?? null;
-
-      if (task.recurrence) {
-        // Recurring: hand off to the shared mutation. Closes the open
-        // occurrence (lazy-creating one from the legacy dueDate if
-        // needed) and spawns the next.
-        const { data: result, errors } =
-          await client.mutations.taskOccurrenceAction({
-            action: "COMPLETE",
-            taskId: input.taskId,
-            byPersonId,
-          });
-        if (errors?.length) {
-          return JSON.stringify({ error: errors[0].message });
-        }
-        if (result && !result.ok) {
-          return JSON.stringify({ error: result.message ?? "rejected" });
-        }
-        return JSON.stringify({
-          success: true,
-          taskId: input.taskId,
-          occurrenceId: result?.occurrenceId ?? null,
-          nextOccurrenceId: result?.nextOccurrenceId ?? null,
-        });
-      }
-
-      // One-time: same path as the UI clients — flip isCompleted, pause
-      // any linked reminders.
-      await client.models.homeTask.update({
-        id: input.taskId,
-        isCompleted: true,
-        completedAt: new Date().toISOString(),
-      });
-      await pauseRemindersFor(client, input.taskId);
-      return JSON.stringify({ success: true, taskId: input.taskId });
-    }
-
-    case "update_task": {
-      const updates: { id: string } & Record<string, any> = { id: input.taskId };
-      if (input.title !== undefined) updates.title = input.title;
-      if (input.description !== undefined) updates.description = input.description || null;
-      if (input.assignedPeople !== undefined) {
-        updates.assignedPersonIds = await resolvePersonIds(input.assignedPeople);
-      }
-      if (input.dueDate !== undefined) updates.dueDate = input.dueDate || null;
-      if (input.recurrence !== undefined) updates.recurrence = input.recurrence || null;
-      const { data: before } = await client.models.homeTask.get({ id: input.taskId });
-      const { data, errors } = await client.models.homeTask.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      // A recurring task moved: move its open occurrence too (tasks page, week planner read it).
-      if (data?.recurrence && data.dueDate && (!before?.dueDate || new Date(before.dueDate).getTime() !== new Date(data.dueDate).getTime())) {
-        const { data: result, errors: rescheduleErrors } = await client.mutations.taskOccurrenceAction({ action: "RESCHEDULE", taskId: data.id, scheduledFor: data.dueDate });
-        if (rescheduleErrors?.length || (result && !result.ok)) {
-          return JSON.stringify({ success: true, taskId: data.id, title: data.title, warning: `Saved, but its next occurrence wasn't moved: ${rescheduleErrors?.[0]?.message ?? result?.message}` });
-        }
-      }
-      return JSON.stringify({ success: true, taskId: data?.id, title: data?.title });
-    }
-
     case "list_tasks": {
       const { data: tasks } = await client.models.homeTask.list({
         filter: { isCompleted: { eq: false } },
@@ -1954,51 +1487,6 @@ async function executeTool(
         }
       }
       return JSON.stringify({ tasks: filtered });
-    }
-
-    case "create_event": {
-      const assignedPersonIds = await resolvePersonIds(input.assignedPeople);
-      const { data, errors } = await client.models.homeCalendarEvent.create({
-        title: input.title,
-        description: input.description ?? null,
-        startAt: input.startAt,
-        endAt: input.endAt ?? null,
-        isAllDay: input.isAllDay ?? false,
-        assignedPersonIds,
-        recurrence: input.recurrence ?? null,
-        location: input.location ?? null,
-        reminderMinutes: input.reminderMinutes ?? null,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, eventId: data?.id, title: input.title });
-    }
-
-    case "update_event": {
-      const updates: { id: string } & Record<string, any> = { id: input.eventId };
-      if (input.title !== undefined) updates.title = input.title;
-      if (input.description !== undefined) updates.description = input.description || null;
-      if (input.startAt !== undefined) updates.startAt = input.startAt;
-      if (input.endAt !== undefined) updates.endAt = input.endAt || null;
-      if (input.isAllDay !== undefined) updates.isAllDay = input.isAllDay;
-      if (input.assignedPeople !== undefined) {
-        updates.assignedPersonIds = await resolvePersonIds(input.assignedPeople);
-      }
-      if (input.recurrence !== undefined) updates.recurrence = input.recurrence || null;
-      if (input.location !== undefined) updates.location = input.location || null;
-      if (input.url !== undefined) updates.url = input.url || null;
-      if (input.reminderMinutes !== undefined) updates.reminderMinutes = input.reminderMinutes;
-      if (input.tripId !== undefined) updates.tripId = input.tripId || null;
-      // A read-only feed's event (an ICS subscription) keeps its synced
-      // fields: the next sync would undo the change. Who it's for, its
-      // reminder and trip are the app's own and can change.
-      const synced = ["title", "description", "startAt", "endAt", "isAllDay", "recurrence", "location", "url"];
-      if (synced.some((k) => k in updates)) {
-        const locked = await readOnlyFeedName(input.eventId);
-        if (locked) return JSON.stringify({ error: `This event comes from the read-only calendar "${locked}"; change it there.` });
-      }
-      const { data, errors } = await client.models.homeCalendarEvent.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, eventId: data?.id, title: data?.title });
     }
 
     case "list_calendar_events": {
@@ -2101,54 +1589,6 @@ async function executeTool(
       return JSON.stringify({ success: true, tripId: data?.id, name: data?.name });
     }
 
-    case "create_trip_leg": {
-      const { data, errors } = await client.models.homeTripLeg.create({
-        tripId: input.tripId,
-        mode: input.mode ?? null,
-        departAt: input.departAt ?? null,
-        arriveAt: input.arriveAt ?? null,
-        fromLocation: input.fromLocation ?? null,
-        toLocation: input.toLocation ?? null,
-        confirmationCode: input.confirmationCode ?? null,
-        url: input.url ?? null,
-        notes: input.notes ?? null,
-        airline: input.airline ?? null,
-        flightNumber: input.flightNumber ?? null,
-        aircraft: input.aircraft ?? null,
-        sortOrder: input.sortOrder ?? 0,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      await ensureTripPrepQuietly(client, input.tripId);
-      return JSON.stringify({ success: true, legId: data?.id, tripId: input.tripId });
-    }
-
-    case "update_trip_leg": {
-      const updates: { id: string } & Record<string, any> = { id: input.legId };
-      if (input.mode !== undefined) updates.mode = input.mode;
-      if (input.departAt !== undefined) updates.departAt = input.departAt || null;
-      if (input.arriveAt !== undefined) updates.arriveAt = input.arriveAt || null;
-      if (input.fromLocation !== undefined) updates.fromLocation = input.fromLocation || null;
-      if (input.toLocation !== undefined) updates.toLocation = input.toLocation || null;
-      if (input.confirmationCode !== undefined)
-        updates.confirmationCode = input.confirmationCode || null;
-      if (input.url !== undefined) updates.url = input.url || null;
-      if (input.notes !== undefined) updates.notes = input.notes || null;
-      if (input.airline !== undefined) updates.airline = input.airline || null;
-      if (input.flightNumber !== undefined) updates.flightNumber = input.flightNumber || null;
-      if (input.aircraft !== undefined) updates.aircraft = input.aircraft || null;
-      if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
-      const { data, errors } = await client.models.homeTripLeg.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      if (data?.tripId) await ensureTripPrepQuietly(client, data.tripId);
-      return JSON.stringify({ success: true, legId: data?.id });
-    }
-
-    case "delete_trip_leg": {
-      const { errors } = await client.models.homeTripLeg.delete({ id: input.legId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, legId: input.legId });
-    }
-
     case "list_trip_legs": {
       const { data: legs } = await client.models.homeTripLeg.list({
         filter: { tripId: { eq: input.tripId } },
@@ -2160,56 +1600,6 @@ async function executeTool(
         return (a.departAt ?? "").localeCompare(b.departAt ?? "");
       });
       return JSON.stringify({ legs: sorted });
-    }
-
-    case "create_trip_reservation": {
-      const { data, errors } = await client.models.homeTripReservation.create({
-        tripId: input.tripId,
-        type: input.type ?? null,
-        name: input.name,
-        startAt: input.startAt ?? null,
-        endAt: input.endAt ?? null,
-        location: input.location ?? null,
-        confirmationCode: input.confirmationCode ?? null,
-        url: input.url ?? null,
-        cost: input.cost ?? null,
-        currency: input.currency ?? null,
-        notes: input.notes ?? null,
-        sortOrder: input.sortOrder ?? 0,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({
-        success: true,
-        reservationId: data?.id,
-        tripId: input.tripId,
-      });
-    }
-
-    case "update_trip_reservation": {
-      const updates: { id: string } & Record<string, any> = { id: input.reservationId };
-      if (input.type !== undefined) updates.type = input.type;
-      if (input.name !== undefined) updates.name = input.name;
-      if (input.startAt !== undefined) updates.startAt = input.startAt || null;
-      if (input.endAt !== undefined) updates.endAt = input.endAt || null;
-      if (input.location !== undefined) updates.location = input.location || null;
-      if (input.confirmationCode !== undefined)
-        updates.confirmationCode = input.confirmationCode || null;
-      if (input.url !== undefined) updates.url = input.url || null;
-      if (input.cost !== undefined) updates.cost = input.cost;
-      if (input.currency !== undefined) updates.currency = input.currency || null;
-      if (input.notes !== undefined) updates.notes = input.notes || null;
-      if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
-      const { data, errors } = await client.models.homeTripReservation.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, reservationId: data?.id });
-    }
-
-    case "delete_trip_reservation": {
-      const { errors } = await client.models.homeTripReservation.delete({
-        id: input.reservationId,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, reservationId: input.reservationId });
     }
 
     case "list_trip_reservations": {
@@ -2226,56 +1616,9 @@ async function executeTool(
     }
 
     case "set_calendar_day": {
-      const personIds = await resolvePersonIds([input.person]);
-      if (personIds.length === 0) {
-        return JSON.stringify({ error: `No person matching "${input.person}"` });
-      }
-      const personId = personIds[0];
-      // Find an existing row for (date, personId). Filter on date first
-      // (secondary index) then match personId client-side.
-      const { data: existingRows } = await client.models.homeCalendarDay.list({
-        filter: { date: { eq: input.date } },
-      });
-      const existing = (existingRows ?? []).find((r) => r.personId === personId);
-
-      const payload: Record<string, any> = {
-        date: input.date,
-        personId,
-      };
-      if (input.status !== undefined) payload.status = input.status;
-      if (input.timezone !== undefined) payload.timezone = input.timezone || null;
-      if (input.location !== undefined) payload.location = input.location || null;
-      if (input.notes !== undefined) payload.notes = input.notes || null;
-      if (input.ptoFraction !== undefined) payload.ptoFraction = input.ptoFraction;
-      if (input.tripId !== undefined) payload.tripId = input.tripId || null;
-
-      if (existing) {
-        const { data, errors } = await client.models.homeCalendarDay.update({
-          id: existing.id,
-          ...payload,
-        });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({
-          success: true,
-          action: "updated",
-          dayId: data?.id,
-          date: input.date,
-          person: input.person,
-        });
-      }
-
-      const { data, errors } = await client.models.homeCalendarDay.create({
-        ...payload,
-        ptoFraction: input.ptoFraction ?? 0,
-      } as any);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({
-        success: true,
-        action: "created",
-        dayId: data?.id,
-        date: input.date,
-        person: input.person,
-      });
+      // Kept for API clients; the rules are set_day_status's (lib/ops/week.ts).
+      const { date, person, ...rest } = input;
+      return executeTool("set_day_status", { dates: [date], personName: person, ...rest }, ctx);
     }
 
     case "list_calendar_days": {

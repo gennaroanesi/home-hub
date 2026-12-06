@@ -21,7 +21,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
-import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
 import {
   RESERVATION_EMOJI,
@@ -163,7 +163,6 @@ export function TripReservationFormModal({
     }
     setBusy(true);
     try {
-      const client = getClient();
       const payload = {
         type,
         name: name.trim(),
@@ -176,22 +175,11 @@ export function TripReservationFormModal({
         currency: currency.trim() || null,
         notes: notes.trim() || null,
       };
-      if (reservation) {
-        const { errors } = await client.models.homeTripReservation.update({
-          id: reservation.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        onSaved({ toast: "Reservation updated" });
-      } else {
-        const { errors } = await client.models.homeTripReservation.create({
-          tripId,
-          sortOrder: 0,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        onSaved({ toast: "Reservation added" });
-      }
+      const res = reservation
+        ? await callOp("update_trip_reservation", { reservationId: reservation.id, ...payload })
+        : await callOp("create_trip_reservation", { tripId, ...payload });
+      if ("error" in res) throw new Error(res.error);
+      onSaved({ toast: reservation ? "Reservation updated" : "Reservation added" });
       onClose();
     } catch (err: any) {
       Alert.alert("Save failed", err?.message ?? String(err));
@@ -213,11 +201,8 @@ export function TripReservationFormModal({
           onPress: async () => {
             setBusy(true);
             try {
-              const client = getClient();
-              const { errors } = await client.models.homeTripReservation.delete(
-                { id: reservation.id }
-              );
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_trip_reservation", { reservationId: reservation.id });
+              if ("error" in res) throw new Error(res.error);
               onSaved({ toast: "Reservation deleted" });
               onClose();
             } catch (err: any) {

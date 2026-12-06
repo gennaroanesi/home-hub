@@ -26,6 +26,7 @@ import DefaultLayout from "@/layouts/default";
 import { photoUrl, originalPhotoUrl } from "@/lib/image-loader";
 import { attachmentKind } from "@/lib/attachment-types";
 import { listAllPages } from "@/lib/list-all";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
@@ -157,10 +158,11 @@ export default function AttachmentsPage() {
   async function handleDelete(att: Attachment) {
     if (!confirm(`Delete "${att.caption || att.filename}"?`)) return;
     try {
-      await client.models.homeAttachment.delete({ id: att.id });
+      const res = await callOp(client, "delete_attachment", { attachmentId: att.id });
+      if ("error" in res) throw new Error(res.error);
       setAttachments((prev) => prev.filter((a) => a.id !== att.id));
     } catch (err) {
-      console.error("Failed to delete:", err);
+      alert(`Couldn't delete: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

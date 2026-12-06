@@ -192,6 +192,10 @@ export interface TripFormState {
   destinationLat: number | null;
   destinationLon: number | null;
   destinationCountry: string;
+  /** IANA zone, from the city pick (weather, local times). */
+  destinationTimezone: string | null;
+  /** No field on the web form; kept from the phone / Janet so a save doesn't drop it. */
+  destinationAirport: string | null;
   notes: string;
   participantIds: string[];
   legs: LegFormRow[];
@@ -268,6 +272,8 @@ export function newTripFormState(): TripFormState {
     destinationLat: null,
     destinationLon: null,
     destinationCountry: "",
+    destinationTimezone: null,
+    destinationAirport: null,
     notes: "",
     participantIds: [],
     legs: [],
@@ -420,6 +426,8 @@ export function tripToFormState(
     destinationLat: dest.latitude ?? null,
     destinationLon: dest.longitude ?? null,
     destinationCountry: dest.country ?? "",
+    destinationTimezone: dest.timezone ?? null,
+    destinationAirport: dest.airportCode ?? null,
     notes: trip.notes ?? "",
     participantIds: (trip.participantIds ?? []).filter((id): id is string => !!id),
     legs: tripLegs,

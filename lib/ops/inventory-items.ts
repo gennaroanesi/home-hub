@@ -190,9 +190,10 @@ const detailsOut = (type: DetailType | null, row: Record<string, any> | undefine
 
 // ── Consumable restock ───────────────────────────────────────────────────────
 
-async function restockIfLow(ctx: OpContext, item: any, detail: Record<string, any> | null | undefined, lists?: any[]) {
+/** A low consumable onto its shopping list (once: not when it's already open there). `force` skips the low-stock check (a person asked). */
+async function restockIfLow(ctx: OpContext, item: any, detail: Record<string, any> | null | undefined, lists?: any[], force = false) {
   const none = { lowStock: false, addedToList: null as string | null, alreadyOnList: false };
-  if (!detail || item.status !== "OWNED" || !isLowStock(item.quantity, detail.lowStockThreshold)) return none;
+  if (!detail || (!force && (item.status !== "OWNED" || !isLowStock(item.quantity, detail.lowStockThreshold)))) return none;
   const all = lists ?? (await shoppingLists(ctx));
   const list = (detail.shoppingListId && all.find((l) => l.id === detail.shoppingListId)) || matchShoppingList(all, null);
   if (!list) return { ...none, lowStock: true };
@@ -961,6 +962,26 @@ export const adjustInventoryQuantity = defineOp({
   },
 });
 
+export const restockInventoryItem = defineOp({
+  name: "restock_inventory_item",
+  domain: "inventory",
+  access: "write",
+  description:
+    "Put a consumable on its shopping list now (its restock list, else the supermarket list), unless it's already open there. Low consumables are added on their own when their quantity changes.",
+  input: z.object({ itemId: z.string().optional(), query: z.string().optional() }),
+  output: z.object({ name: z.string(), restock: RestockOut }),
+  async run(ctx, input) {
+    const viewer = await viewerOf(ctx);
+    const store = await loadInventoryStore(ctx.client, { viewer: viewer.username });
+    const item = matchItem(store.items, input.itemId, input.query);
+    if (!item) throw new OpError(`No inventory item matching "${input.itemId ?? input.query ?? ""}"`);
+    const d = store.details.get(item.id);
+    const restock = await restockIfLow(ctx, item, d?.row ?? {}, undefined, true);
+    if (!restock.addedToList && !restock.alreadyOnList) throw new OpError("No shopping list to add it to");
+    return { name: item.name, restock };
+  },
+});
+
 // ── add_inventory_photo ──────────────────────────────────────────────────────
 
 export const addInventoryPhoto = defineOp({
@@ -1165,6 +1186,7 @@ export const inventoryItemOps = [
   addInventoryItems,
   reviewInventoryDrafts,
   adjustInventoryQuantity,
+  restockInventoryItem,
   addInventoryPhoto,
   getAmmoSummary,
   logAmmoUse,

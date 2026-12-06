@@ -206,30 +206,20 @@ export default function ContactsPage() {
     if (!form.name.trim()) return;
     // A relationship filled in but not "Add"ed is saved too (or blocks).
     if (relFlush.current && !(await relFlush.current())) return;
-    const payload = {
+    const res = await callOp(client, "save_contact", {
+      ...(editing ? { contactId: editing.id } : {}),
       name: form.name.trim(),
-      circle: form.circle || null,
+      circle: (form.circle || null) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
       birthday: form.birthday || null,
       phoneNumber: form.phoneNumber.trim() || null,
       email: form.email.trim() || null,
       notes: form.notes.trim() || null,
       color: form.color,
       emoji: form.emoji || null,
-      photoKey: form.photoKey || null,
-    };
-    const res = editing
-      ? await client.models.homePerson.update({ id: editing.id, ...payload })
-      : await client.models.homePerson.create({
-          ...payload,
-          active: true,
-          groups: [],
-        });
-    if (res.errors?.length) {
-      addToast({
-        title: "Couldn't save",
-        description: res.errors[0].message,
-        color: "danger",
-      });
+      ...(form.photoKey ? (form.photoKey !== editing?.photoKey ? { photoKey: form.photoKey } : {}) : editing?.photoKey ? { removePhoto: true } : {}),
+    });
+    if ("error" in res) {
+      addToast({ title: "Couldn't save", description: res.error, color: "danger" });
       return;
     }
     onClose();

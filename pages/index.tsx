@@ -47,7 +47,6 @@ import {
   type ChecklistProgress,
   type EntityType,
 } from "@/lib/checklist";
-import { toggleTaskCompleted } from "@/lib/task-actions";
 import {
   addLocalDays,
   bucketTasks,
@@ -68,6 +67,7 @@ import { formatUsd, wishlistSummary, type WishlistSummary } from "@/lib/inventor
 import { babyProfileFor, careUrgency, gestationalAge } from "@/lib/pregnancy";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { callOp } from "@/lib/ops-client";
 import { MoneyCard } from "@/components/home/money-card";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -307,7 +307,9 @@ export default function HomeDashboard() {
     if (completingIds.has(task.id)) return;
     setCompletingIds((prev) => new Set(prev).add(task.id));
     try {
-      const { title, description } = await toggleTaskCompleted(client, task);
+      const res = await callOp(client, "complete_task", { taskId: task.id, done: !task.isCompleted });
+      if ("error" in res) throw new Error(res.error);
+      const { title, description } = res.result;
       addToast({ title, description, color: "success" });
       loadTasks();
     } catch (err: any) {

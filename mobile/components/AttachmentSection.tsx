@@ -31,6 +31,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as WebBrowser from "expo-web-browser";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import {
   uploadAttachmentFile,
   type AttachmentParentType,
@@ -206,7 +207,7 @@ export function AttachmentSection({
   function confirmDelete(att: Attachment) {
     Alert.alert(
       `Delete "${att.caption || att.filename}"?`,
-      "The DB row is removed. The S3 file is left in place.",
+      undefined,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -214,11 +215,8 @@ export function AttachmentSection({
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              const { errors } = await client.models.homeAttachment.delete({
-                id: att.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const r = await callOp("delete_attachment", { attachmentId: att.id });
+              if ("error" in r) throw new Error(r.error);
               await load();
             } catch (err) {
               Alert.alert(

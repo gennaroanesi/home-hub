@@ -26,7 +26,7 @@ import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForTask } from "@/lib/reminder-defaults";
 import { resolveCurrentPerson } from "@/lib/current-person";
-import { rescheduleIfMoved } from "@/lib/task-actions";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import { ShareLinkButton } from "@/components/share-link";
 
@@ -93,30 +93,26 @@ export function TaskModal({ isOpen, onOpenChange, task, people: allPeople, onSav
   async function saveTaskDraft(): Promise<string | null> {
     if (!formTitle.trim()) return null;
 
-    if (editingTask) {
-      const dueDate = formDueDate ? new Date(formDueDate).toISOString() : null;
-      await client.models.homeTask.update({
-        id: editingTask.id,
-        title: formTitle,
-        description: formDescription || null,
-        assignedPersonIds: formAssignedIds,
-        dueDate,
-        recurrence: formRecurrence || null,
-      });
-      await rescheduleIfMoved(client, { id: editingTask.id, recurrence: formRecurrence || null, dueDate }, editingTask.dueDate);
-      return editingTask.id;
-    }
-    const { data } = await client.models.homeTask.create({
+    const fields = {
       title: formTitle,
       description: formDescription || null,
       assignedPersonIds: formAssignedIds,
       dueDate: formDueDate ? new Date(formDueDate).toISOString() : null,
       recurrence: formRecurrence || null,
-      isCompleted: false,
-      createdBy: "ui",
-    });
-    if (data) setEditingTask(data);
-    return data?.id ?? null;
+    };
+    const res = editingTask
+      ? await callOp(client, "update_task", { taskId: editingTask.id, ...fields })
+      : await callOp(client, "create_task", fields);
+    if ("error" in res) {
+      addToast({ title: "Couldn't save the task", description: res.error, color: "danger" });
+      return null;
+    }
+    if (res.result.warning) addToast({ title: "Saved", description: res.result.warning, color: "warning" });
+    if (!editingTask) {
+      const { data } = await client.models.homeTask.get({ id: res.result.task.id });
+      if (data) setEditingTask(data);
+    }
+    return res.result.task.id;
   }
 
   async function saveTask(onClose: () => void) {

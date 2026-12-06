@@ -379,23 +379,10 @@ export default function InventoryPage() {
   }
 
   async function addToShoppingList(item: Item) {
-    const listId = item.details?.shoppingListId as string | undefined;
-    const list = lists.find((l) => l.id === listId) ?? lists.find((l) => /supermarket|grocer/i.test(l.name)) ?? lists[0];
-    if (!list) {
-      addToast({ title: "No shopping list to add to", color: "warning" });
-      return;
-    }
-    const unit = item.details?.unit as string | undefined;
-    const { errors } = await client.models.homeShoppingItem.create({
-      listId: list.id,
-      name: item.name,
-      notes: `Low stock (${item.quantity ?? 0}${unit ? ` ${unit}` : ""} left)`,
-      isChecked: false,
-      addedBy: "inventory",
-      sortOrder: 0,
-    });
-    if (errors?.length) return failed("Couldn't add to list", errors[0].message);
-    addToast({ title: `Added to ${list.name}`, color: "success" });
+    const r = await callOp(client, "restock_inventory_item", { itemId: item.id });
+    if ("error" in r) return failed("Couldn't add to list", r.error);
+    const { addedToList, alreadyOnList } = r.result.restock ?? {};
+    addToast({ title: alreadyOnList ? "Already on the shopping list" : `Added to ${addedToList}`, color: alreadyOnList ? "default" : "success" });
   }
 
   function openNew() {

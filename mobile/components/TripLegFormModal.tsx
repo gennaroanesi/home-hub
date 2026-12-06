@@ -27,9 +27,8 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
-import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
-import { ensureTripPrepQuietly } from "../../lib/trip-prep";
 import {
   LEG_MODE_EMOJI,
   LEG_MODE_LABEL,
@@ -170,7 +169,6 @@ export function TripLegFormModal({
   async function save() {
     setBusy(true);
     try {
-      const client = getClient();
       const payload = {
         mode,
         departAt: departAt || null,
@@ -184,24 +182,12 @@ export function TripLegFormModal({
         url: url.trim() || null,
         notes: notes.trim() || null,
       };
-      if (leg) {
-        const { errors } = await client.models.homeTripLeg.update({
-          id: leg.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        onSaved({ toast: "Leg updated" });
-      } else {
-        const { errors } = await client.models.homeTripLeg.create({
-          tripId,
-          sortOrder: 0,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        onSaved({ toast: "Leg added" });
-      }
-      // The departure reminder follows the first leg (lib/trip-prep.ts).
-      await ensureTripPrepQuietly(client, tripId);
+      // The op re-runs trip prep (the departure reminder follows the first leg).
+      const res = leg
+        ? await callOp("update_trip_leg", { legId: leg.id, ...payload })
+        : await callOp("create_trip_leg", { tripId, ...payload });
+      if ("error" in res) throw new Error(res.error);
+      onSaved({ toast: leg ? "Leg updated" : "Leg added" });
       onClose();
     } catch (err: any) {
       Alert.alert("Save failed", err?.message ?? String(err));
@@ -220,11 +206,8 @@ export function TripLegFormModal({
         onPress: async () => {
           setBusy(true);
           try {
-            const client = getClient();
-            const { errors } = await client.models.homeTripLeg.delete({
-              id: leg.id,
-            });
-            if (errors?.length) throw new Error(errors[0].message);
+            const res = await callOp("delete_trip_leg", { legId: leg.id });
+            if ("error" in res) throw new Error(res.error);
             onSaved({ toast: "Leg deleted" });
             onClose();
           } catch (err: any) {

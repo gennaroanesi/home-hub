@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import type { OpContext } from "./context";
+import { runOp } from "./registry";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// In-memory tables: list (eq / contains / between), get, create, update, delete; mutations are recorded.
+function fakeCtx(seed: Record<string, any[]>, via: OpContext["actor"]["via"] = "web") {
+  const tables: Record<string, Map<string, any>> = {};
+  const table = (name: string) => (tables[name] ??= new Map());
+  for (const [name, rows] of Object.entries(seed)) for (const r of rows) table(name).set(r.id, { ...r });
+  let n = 0;
+  const cond = (v: any, c: any) =>
+    "eq" in c ? v === c.eq : "between" in c ? v >= c.between[0] && v <= c.between[1] : (v ?? []).includes(c.contains);
+  const match = (row: any, filter: Record<string, any> = {}) => Object.entries(filter).every(([k, c]) => cond(row[k], c));
+  const models = new Proxy({} as Record<string, any>, {
+    get: (_, name: string) => ({
+      async list({ filter }: { filter?: any } = {}) {
+        return { data: [...table(name).values()].filter((r) => match(r, filter)), nextToken: null };
+      },
+      async get({ id }: { id: string }) {
+        return { data: table(name).get(id) ?? null };
+      },
+      async create(row: any) {
+        const saved = { id: `${name}-${++n}`, ...row };
+        table(name).set(saved.id, saved);
+        return { data: saved };
+      },
+      async update(patch: any) {
+        const next = { ...table(name).get(patch.id), ...patch };
+        table(name).set(patch.id, next);
+        return { data: next };
+      },
+      async delete({ id }: { id: string }) {
+        table(name).delete(id);
+        return { data: { id } };
+      },
+    }),
+  });
+  const calls: any[] = [];
+  const deletedFiles: string[] = [];
+  const ctx: OpContext = {
+    client: { models, mutations: { taskOccurrenceAction: async (a: any) => (calls.push(a), { data: { ok: true } }) } },
+    storage: { storeFromUrl: async () => "", copyUpload: async () => "", deleteObject: async (k) => void deletedFiles.push(k) },
+    actor: { via, username: "gennaro" },
+  };
+  const rows = (name: string) => [...table(name).values()];
+  return { ctx, tables, rows, calls, deletedFiles };
+}
+
+const household = [
+  { id: "g", name: "Gennaro", cognitoUsername: "gennaro", groups: ["home-users"], features: ["WORK", "FINANCE", "WARDROBE", "CHORES", "BOTH"] },
+  { id: "c", name: "Cristine", cognitoUsername: "cristine", groups: ["home-users"], features: ["WORK", "FINANCE", "WARDROBE", "CHORES", "BOTH"] },
+  { id: "b", name: "Baby", groups: ["home-users"], features: ["CARE"] },
+];
+
+describe("task ops", () => {
+  it("'both' means the adults; a baby picked by name is refused", async () => {
+    const f = fakeCtx({ homePerson: household });
+    const ok: any = await runOp(f.ctx, "create_task", { title: "Filters", assignedPeople: ["both"] });
+    expect(ok.result.task.assignedPersonIds.sort()).toEqual(["c", "g"]);
+    expect(f.rows("homeTask")[0].createdBy).toBe("ui");
+    const bad: any = await runOp(f.ctx, "create_task", { title: "Nap", assignedPeople: ["Baby"] });
+    expect(bad.error).toMatch(/doesn't take chores/);
+    expect(((await runOp(f.ctx, "create_task", { title: "X", assignedPeople: ["Nobody"] })) as any).error).toMatch(/No one called/);
+  });
+
+  it("moving a repeating task's date moves its occurrence; an unmoved one doesn't", async () => {
+    const f = fakeCtx({ homePerson: household, homeTask: [{ id: "t1", title: "Filters", recurrence: "RRULE:FREQ=MONTHLY", dueDate: "2026-12-10T15:00:00.000Z" }] });
+    await runOp(f.ctx, "update_task", { taskId: "t1", title: "Air filters" });
+    expect(f.calls).toEqual([]);
+    await runOp(f.ctx, "update_task", { taskId: "t1", dueDate: "2026-12-12T15:00:00.000Z" });
+    expect(f.calls).toEqual([{ action: "RESCHEDULE", taskId: "t1", scheduledFor: "2026-12-12T15:00:00.000Z" }]);
+  });
+
+  it("done: a repeating task completes its occurrence by the caller; a one-off is marked and reopened", async () => {
+    const f = fakeCtx({
+      homePerson: household,
+      homeTask: [{ id: "r", title: "Trash", recurrence: "RRULE:FREQ=WEEKLY" }, { id: "o", title: "Call plumber", isCompleted: false }],
+    });
+    await runOp(f.ctx, "complete_task", { taskId: "r" });
+    expect(f.calls).toEqual([{ action: "COMPLETE", taskId: "r", byPersonId: "g" }]);
+    const done: any = await runOp(f.ctx, "complete_task", { taskId: "o" });
+    expect(done.result).toMatchObject({ title: "Task completed", task: { isCompleted: true } });
+    const reopened: any = await runOp(f.ctx, "complete_task", { taskId: "o", done: false });
+    expect(reopened.result).toMatchObject({ title: "Task reopened", task: { isCompleted: false } });
+  });
+});
+
+describe("event ops", () => {
+  it("checks the dates and the trip", async () => {
+    const f = fakeCtx({ homePerson: household });
+    expect(((await runOp(f.ctx, "create_event", { title: "Dinner", startAt: "2026-12-10T19:00:00Z", endAt: "2026-12-10T18:00:00Z" })) as any).error).toMatch(/before the start/);
+    expect(((await runOp(f.ctx, "create_event", { title: "Dinner", startAt: "nope" })) as any).error).toMatch(/isn't a date/);
+    expect(((await runOp(f.ctx, "create_event", { title: "Dinner", startAt: "2026-12-10T19:00:00Z", tripId: "t9" })) as any).error).toMatch(/No trip/);
+    const ok: any = await runOp(f.ctx, "create_event", { title: "Dinner", startAt: "2026-12-10T19:00:00Z", location: "Uchi", assignedPeople: ["Cristine"] });
+    expect(ok.result.event).toMatchObject({ title: "Dinner", assignedPersonIds: ["c"] });
+    expect(f.rows("homeCalendarEvent")[0].location).toEqual({ city: "Uchi" });
+  });
+
+  it("a read-only feed's event keeps its details but can be assigned", async () => {
+    const f = fakeCtx({
+      homePerson: household,
+      homeCalendarFeed: [{ id: "f1", name: "School" }],
+      homeCalendarEvent: [{ id: "e1", title: "Holiday", startAt: "2026-12-21T00:00:00.000Z", isAllDay: true, feedId: "f1" }],
+    });
+    expect(((await runOp(f.ctx, "update_event", { eventId: "e1", title: "Break" })) as any).error).toMatch(/read-only calendar "School"/);
+    const ok: any = await runOp(f.ctx, "update_event", { eventId: "e1", title: "Holiday", assignedPersonIds: ["g"] });
+    expect(ok.result.event).toMatchObject({ title: "Holiday", assignedPersonIds: ["g"] });
+  });
+
+  it("reminderMinutes makes, moves and removes one reminder", async () => {
+    const f = fakeCtx({ homePerson: household });
+    const made: any = await runOp(f.ctx, "create_event", { title: "OB visit", startAt: "2026-12-10T15:00:00Z", assignedPersonIds: ["c"], reminderMinutes: 60 });
+    expect(made.error).toBeUndefined();
+    const id = made.result.event.id;
+    expect(f.rows("homeReminder")).toHaveLength(1);
+    expect(f.rows("homeReminder")[0]).toMatchObject({ kind: "event", parentId: id, scheduledAt: "2026-12-10T14:00:00.000Z" });
+    await runOp(f.ctx, "update_event", { eventId: id, reminderMinutes: 30 });
+    expect(f.rows("homeReminder")).toHaveLength(1);
+    expect(f.rows("homeReminder")[0].scheduledAt).toBe("2026-12-10T14:30:00.000Z");
+    await runOp(f.ctx, "update_event", { eventId: id, reminderMinutes: null });
+    expect(f.rows("homeReminder")).toHaveLength(0);
+  });
+});
+
+describe("trip leg / reservation ops", () => {
+  it("keeps wall-clock times and merges locations", async () => {
+    const f = fakeCtx({ homeTrip: [{ id: "t1", name: "Rome" }], homeTripLeg: [{ id: "l0", tripId: "t1", sortOrder: 4 }] });
+    const made: any = await runOp(f.ctx, "create_trip_leg", {
+      tripId: "t1",
+      mode: "COMMERCIAL_FLIGHT",
+      departAt: "2026-07-02T16:22",
+      toLocation: { city: "Rome", country: "Italy", airportCode: "FCO" },
+    });
+    const leg = f.tables.homeTripLeg.get(made.result.legId);
+    expect(leg).toMatchObject({ departAt: "2026-07-02T16:22:00.000Z", sortOrder: 5 });
+    await runOp(f.ctx, "update_trip_leg", { legId: leg.id, toLocation: { city: "Roma", latitude: 41.9 } });
+    expect(f.tables.homeTripLeg.get(leg.id).toLocation).toEqual({ city: "Roma", country: "Italy", airportCode: "FCO", latitude: 41.9 });
+    expect(((await runOp(f.ctx, "update_trip_leg", { legId: leg.id, arriveAt: "July 2" })) as any).error).toMatch(/should look like/);
+  });
+
+  it("delete takes what hangs off the reservation", async () => {
+    const f = fakeCtx({
+      homeTripReservation: [{ id: "r1", tripId: "t1", name: "Hotel" }],
+      homeAttachment: [{ id: "a1", parentId: "r1", s3Key: "home/attachments/RES/r1/c.pdf" }],
+      homeReminder: [{ id: "x", parentId: "r1" }],
+    });
+    await runOp(f.ctx, "delete_trip_reservation", { reservationId: "r1" });
+    expect(f.rows("homeTripReservation")).toEqual([]);
+    expect(f.rows("homeReminder")).toEqual([]);
+    expect(f.deletedFiles).toEqual(["home/attachments/RES/r1/c.pdf"]);
+  });
+});
+
+describe("set_day_status", () => {
+  it("keeps care statuses for people with care, and a day with notes", async () => {
+    const f = fakeCtx({ homePerson: household });
+    expect(((await runOp(f.ctx, "set_day_status", { personId: "g", dates: ["2026-12-07"], status: "DAYCARE" })) as any).error).toMatch(/doesn't have care/);
+    expect(((await runOp(f.ctx, "set_day_status", { personId: "b", dates: ["2026-12-07"], status: "WORKING_OFFICE" })) as any).error).toMatch(/takes care statuses/);
+    await runOp(f.ctx, "set_day_status", { personId: "g", dates: ["2026-12-07"], status: "WORKING_OFFICE", notes: "Late meeting" });
+    await runOp(f.ctx, "set_day_status", { personId: "g", dates: ["2026-12-07"], status: null });
+    expect(f.rows("homeCalendarDay")).toMatchObject([{ date: "2026-12-07", status: null, notes: "Late meeting" }]);
+    await runOp(f.ctx, "set_day_status", { personId: "g", dates: ["2026-12-07"], notes: null });
+    expect(f.rows("homeCalendarDay")).toEqual([]);
+  });
+});
+
+describe("delete_attachment", () => {
+  it("deletes the file unless another attachment uses it", async () => {
+    const f = fakeCtx({
+      homeAttachment: [
+        { id: "a1", parentId: "x", s3Key: "home/attachments/shared.pdf", filename: "a.pdf" },
+        { id: "a2", parentId: "y", s3Key: "home/attachments/shared.pdf" },
+      ],
+    });
+    expect(((await runOp(f.ctx, "delete_attachment", { attachmentId: "a1" })) as any).result.fileDeleted).toBe(false);
+    expect(((await runOp(f.ctx, "delete_attachment", { attachmentId: "a2" })) as any).result.fileDeleted).toBe(true);
+    expect(f.deletedFiles).toEqual(["home/attachments/shared.pdf"]);
+  });
+});

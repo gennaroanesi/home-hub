@@ -1,5 +1,7 @@
 "use client";
 
+import { addToast } from "@heroui/react";
+import { callOp } from "@/lib/ops-client";
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
@@ -539,23 +541,9 @@ export default function CalendarPage() {
   }
 
   async function setDayStatus(personId: string, status: StatusKey | null) {
-    const existing = (days.get(dayEditorDate) ?? []).find((d) => d.personId === personId);
-    if (existing) {
-      if (status === null) {
-        await client.models.homeCalendarDay.delete({ id: existing.id });
-      } else {
-        await client.models.homeCalendarDay.update({
-          id: existing.id,
-          status,
-        });
-      }
-    } else if (status !== null) {
-      await client.models.homeCalendarDay.create({
-        date: dayEditorDate,
-        personId,
-        status,
-      });
-    }
+    // The shared op keeps a day that still has notes, a trip, a place or PTO when the status is cleared.
+    const res = await callOp(client, "set_day_status", { personId, dates: [dayEditorDate], status: status as any }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    if ("error" in res) addToast({ title: "Couldn't set the day", description: res.error, color: "danger" });
     await loadAll();
   }
 

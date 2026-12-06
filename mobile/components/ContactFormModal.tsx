@@ -139,14 +139,10 @@ export function ContactFormModal({ visible, contact, onClose, onSaved }: Props) 
         phoneNumber: phoneNumber.trim() || null,
         email: email.trim() || null,
         notes: notes.trim() || null,
-        ...(removePhoto ? { removePhoto: true } : {}),
+        ...(removePhoto ? { removePhoto: true } : newKey ? { photoKey: newKey } : {}),
       });
       if ("error" in r) throw new Error(r.error);
       const id = r.result.contact.id;
-      if (newKey) {
-        const { errors } = await getClient().models.homePerson.update({ id, photoKey: newKey });
-        if (errors?.length) throw new Error(`Saved, but the photo didn't stick: ${errors[0].message}`);
-      }
       onSaved(id);
       onClose();
     } catch (err: any) {

@@ -27,6 +27,7 @@ import {
   type AttachmentParentType,
 } from "@/lib/attachment-types";
 import type { Schema } from "@/amplify/data/resource";
+import { callOp } from "@/lib/ops-client";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -174,14 +175,12 @@ export function AttachmentList({
   async function handleDelete(attachment: Attachment) {
     if (!confirm(`Delete "${attachment.caption || attachment.filename}"?`)) return;
     try {
-      await client.models.homeAttachment.delete({ id: attachment.id });
+      const res = await callOp(client, "delete_attachment", { attachmentId: attachment.id });
+      if ("error" in res) throw new Error(res.error);
       onChanged();
     } catch (err) {
-      console.error("Failed to delete attachment:", err);
+      alert(`Couldn't delete: ${err instanceof Error ? err.message : String(err)}`);
     }
-    // Note: we don't delete the S3 object — orphaned files are cheap and
-    // keeping them avoids needing S3 permissions on the frontend. A cleanup
-    // sweep can be added later if storage becomes a concern.
   }
 
   return (

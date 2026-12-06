@@ -18,6 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { callOp } from "../../../lib/ops";
 import { resolveCurrentPerson } from "../../../lib/current-person";
 import { formatRecurrence } from "../../../lib/recurrence";
 import { formatAssignees, usePeople, type Person } from "../../../lib/use-people";
@@ -142,13 +143,11 @@ export default function Tasks() {
             : t
         )
       );
-      const { errors } = await client.models.homeTask.update({
-        id: task.id,
-        isCompleted: next,
-        completedAt: next ? new Date().toISOString() : null,
-      });
-      if (errors?.length) throw new Error(errors[0].message);
-      setToast(next ? "Task completed" : "Task reopened");
+      // Through the op: a repeating task rolls on, a one-off one's reminders pause / resume.
+      const res = await callOp("complete_task", { taskId: task.id, done: next });
+      if ("error" in res) throw new Error(res.error);
+      setToast(res.result.title);
+      if (task.recurrence) void load();
     } catch (err: any) {
       Alert.alert("Update failed", err?.message ?? String(err));
       void load();

@@ -76,7 +76,7 @@ async function deleteChecklistsFor(ctx: OpContext, entityId: string): Promise<nu
 }
 
 /** Notes, reminders, attachments and checklists hanging off a record. */
-async function deleteHangingOff(ctx: OpContext, id: string): Promise<{ attachments: number; checklists: number }> {
+export async function deleteHangingOff(ctx: OpContext, id: string): Promise<{ attachments: number; checklists: number }> {
   await cascadeDeleteRemindersFor(ctx.client, id);
   await cascadeDeleteNotesFor(ctx.client, id);
   const attachments = await deleteAttachmentsFor(ctx, id);
@@ -329,7 +329,24 @@ export const deletePaycheck = defineOp({
   },
 });
 
+export const deleteAttachment = defineOp({
+  name: "delete_attachment",
+  domain: "attachments",
+  access: "write",
+  description: "Delete one attachment by its ID, with its file (kept when another attachment still uses it).",
+  input: z.object({ attachmentId: z.string() }),
+  output: Done.extend({ fileDeleted: z.boolean() }),
+  async run(ctx, { attachmentId }) {
+    const a = await mustGet(ctx, "homeAttachment", attachmentId, "attachment");
+    await deleteRow(ctx, "homeAttachment", attachmentId);
+    const shared = a.s3Key ? await rows(ctx, "homeAttachment", { s3Key: { eq: a.s3Key } }) : [];
+    const fileDeleted = !shared.length && (await deleteFile(ctx, a.s3Key));
+    return { deleted: { id: attachmentId, name: a.caption || a.filename || null }, fileDeleted };
+  },
+});
+
 export const deleteOps = [
+  deleteAttachment,
   deleteTrip,
   deleteDocument,
   deleteDocumentFile,

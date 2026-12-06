@@ -42,16 +42,6 @@ import { AttachmentSection } from "./AttachmentSection";
 import { RemindersSection } from "./RemindersSection";
 import { LinkedNotesSection } from "./LinkedNotesSection";
 import { buildReminderDefaultsForTask } from "../../lib/reminder-defaults";
-import { pauseRemindersFor } from "../../lib/reminder-parent";
-
-const RESCHEDULE = /* GraphQL */ `
-  mutation Reschedule($taskId: ID!, $scheduledFor: AWSDateTime) {
-    taskOccurrenceAction(action: "RESCHEDULE", taskId: $taskId, scheduledFor: $scheduledFor) {
-      ok
-      message
-    }
-  }
-`;
 
 type Task = Schema["homeTask"]["type"];
 
@@ -120,39 +110,18 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
     }
     setBusy(true);
     try {
-      const client = getClient();
       const payload = {
         title: title.trim(),
         description: description.trim() || null,
-        assignedPersonIds: assignedIds.length > 0 ? assignedIds : null,
+        assignedPersonIds: assignedIds,
         dueDate: dueDate ? dueDate.toISOString() : null,
         recurrence: recurrence || null,
       };
-      if (task) {
-        const { errors } = await client.models.homeTask.update({
-          id: task.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        // Recurring task moved: move its open occurrence too, or the
-        // home screen and the tasks list / week planner disagree.
-        const moved = payload.dueDate && (!task.dueDate || new Date(task.dueDate).getTime() !== new Date(payload.dueDate).getTime());
-        if (payload.recurrence && moved) {
-          // Raw GraphQL: builds with an older bundled amplify_outputs.json
-          // don't know the scheduledFor argument and would drop it.
-          const r: any = await client.graphql({ query: RESCHEDULE, variables: { taskId: task.id, scheduledFor: payload.dueDate } });
-          const result = r.data?.taskOccurrenceAction;
-          if (r.errors?.length) throw new Error(r.errors[0].message);
-          if (result && !result.ok) throw new Error(result.message ?? "rescheduling failed");
-        }
-      } else {
-        const { errors } = await client.models.homeTask.create({
-          ...payload,
-          isCompleted: false,
-          createdBy: "mobile",
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-      }
+      const res = task
+        ? await callOp("update_task", { taskId: task.id, ...payload })
+        : await callOp("create_task", payload);
+      if ("error" in res) throw new Error(res.error);
+      if (res.result.warning) Alert.alert("Saved", res.result.warning);
       onSaved({ toast: task ? "Task updated" : "Task created" });
       onClose();
     } catch (err: any) {
@@ -166,30 +135,9 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
     if (!task) return;
     setBusy(true);
     try {
-      const client = getClient();
-      if (task.recurrence) {
-        const { person } = await resolveCurrentPerson();
-        const { data: result, errors } =
-          await client.mutations.taskOccurrenceAction({
-            action: "COMPLETE",
-            taskId: task.id,
-            byPersonId: person?.id ?? null,
-          });
-        if (errors?.length) throw new Error(errors[0].message);
-        if (result && !result.ok) {
-          throw new Error(result.message ?? "rejected");
-        }
-        onSaved({ toast: "Marked done · next cycle scheduled" });
-      } else {
-        const { errors } = await client.models.homeTask.update({
-          id: task.id,
-          isCompleted: true,
-          completedAt: new Date().toISOString(),
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        await pauseRemindersFor(client, task.id);
-        onSaved({ toast: "Task completed" });
-      }
+      const res = await callOp("complete_task", { taskId: task.id, done: true });
+      if ("error" in res) throw new Error(res.error);
+      onSaved({ toast: res.result.description ? `${res.result.title} · ${res.result.description.toLowerCase()}` : res.result.title });
       onClose();
     } catch (err: any) {
       Alert.alert("Update failed", err?.message ?? String(err));

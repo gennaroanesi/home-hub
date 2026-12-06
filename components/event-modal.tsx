@@ -181,14 +181,13 @@ export function EventModal({
     };
     try {
       const result = eventForm.id
-        ? await client.models.homeCalendarEvent.update({ id: eventForm.id, ...payload })
-        : await client.models.homeCalendarEvent.create(payload);
-      if (result.errors && result.errors.length > 0) {
-        console.error("Save event errors:", result.errors);
-        alert(`Failed to save: ${result.errors.map((e) => e.message).join(", ")}`);
+        ? await callOp(client, "update_event", { eventId: eventForm.id, ...payload })
+        : await callOp(client, "create_event", payload);
+      if ("error" in result) {
+        alert(`Failed to save: ${result.error}`);
         return null;
       }
-      const savedId = result.data?.id ?? null;
+      const savedId = result.result.event.id;
       if (savedId && !eventForm.id) {
         // Promote the form from create to edit mode so the reminders
         // section (and any follow-up saves) operate on the new row.

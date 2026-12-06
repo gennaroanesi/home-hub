@@ -160,15 +160,19 @@ export const saveContact = defineOp({
     imageUrl: z.string().optional().describe("https link to a picture of them; downloaded and stored as their profile picture (JPEG, PNG, WebP, HEIC or GIF, up to 10 MB)."),
     s3Key: z.string().optional().describe("Key returned by POST /uploads after the picture was PUT there; becomes their profile picture."),
     removePhoto: z.boolean().optional().describe("true removes the profile picture."),
+    photoKey: z.string().optional().describe("App screens: a picture already uploaded under home/people/; becomes their profile picture."),
+    color: z.string().nullable().optional().describe("Their color in the app, e.g. #3a5068"),
+    emoji: z.string().nullable().optional(),
   }),
   output: z.object({ action: z.enum(["created", "updated"]), contact: ContactOut }),
   async run(ctx, input) {
     const today = todayIso();
     const fields: Record<string, any> = Object.fromEntries(
-      (["name", "circle", "birthday", "phoneNumber", "email", "notes"] as const).filter((k) => input[k] !== undefined).map((k) => [k, typeof input[k] === "string" ? (input[k] as string).trim() || null : input[k]]),
+      (["name", "circle", "birthday", "phoneNumber", "email", "notes", "color", "emoji"] as const).filter((k) => input[k] !== undefined).map((k) => [k, typeof input[k] === "string" ? (input[k] as string).trim() || null : input[k]]),
     );
-    const photoSources = [input.imageUrl, input.s3Key, input.removePhoto ? true : undefined].filter((x) => x !== undefined && x !== "");
-    if (photoSources.length > 1) throw new OpError("Send one of imageUrl, s3Key or removePhoto");
+    if (input.photoKey && !input.photoKey.startsWith(PEOPLE_PREFIX)) throw new OpError(`photoKey must be under ${PEOPLE_PREFIX}`);
+    const photoSources = [input.imageUrl, input.s3Key, input.photoKey, input.removePhoto ? true : undefined].filter((x) => x !== undefined && x !== "");
+    if (photoSources.length > 1) throw new OpError("Send one of imageUrl, s3Key, photoKey or removePhoto");
     if (input.removePhoto && !input.contactId) throw new OpError("removePhoto needs contactId");
     if (input.contactId) {
       const { data: p } = await ctx.client.models.homePerson.get({ id: input.contactId });
@@ -176,6 +180,7 @@ export const saveContact = defineOp({
       if (inHousehold(p)) throw new OpError(`${p.name} is a household member; change them on the Household page`);
       if ("name" in fields && !fields.name) throw new OpError("name can't be empty");
       if (input.removePhoto) fields.photoKey = null;
+      else if (input.photoKey) fields.photoKey = input.photoKey;
       else if (photoSources.length) fields.photoKey = await storePhoto(ctx, input);
       const r = await ctx.client.models.homePerson.update({ id: p.id, ...fields });
       if (r.errors?.length) throw new Error(r.errors[0].message);
@@ -186,7 +191,8 @@ export const saveContact = defineOp({
     if (!name) throw new OpError("name is required to add a contact");
     const dup = (await allPeople(ctx)).find((p) => p.name.toLowerCase() === name.toLowerCase());
     if (dup) throw new OpError(`${dup.name} is already in the app; pass contactId to change them`, { contactId: dup.id });
-    if (photoSources.length) fields.photoKey = await storePhoto(ctx, input);
+    if (input.photoKey) fields.photoKey = input.photoKey;
+    else if (photoSources.length) fields.photoKey = await storePhoto(ctx, input);
     const r = await ctx.client.models.homePerson.create({ ...fields, name, active: true, groups: [] });
     if (r.errors?.length) throw new Error(r.errors[0].message);
     return { action: "created" as const, contact: contactOut(r.data, today) };

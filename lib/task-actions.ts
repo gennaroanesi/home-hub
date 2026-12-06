@@ -1,17 +1,16 @@
-// Completing / reopening a task, shared by the Tasks page and the home
-// dashboard so both follow the same rules:
-//   - recurring task → taskOccurrenceAction(COMPLETE), which logs the
+// The task rules, run by the task ops (lib/ops/tasks.ts: save_task,
+// set_task_done) for every surface:
+//   - recurring task done → taskOccurrenceAction(COMPLETE), which logs the
 //     occurrence and rolls the task to its next cycle server-side
-//   - one-off task   → mark completed + pause its reminders
-//   - reopen         → clear completion + resume its reminders
+//   - one-off task done   → mark completed + pause its reminders
+//   - reopen              → clear completion + resume its reminders
 //   - a recurring task's date edited → taskOccurrenceAction(RESCHEDULE),
 //     so its open occurrence moves too (rescheduleIfMoved)
 //
-// Returns the toast copy for the caller to show; toasts stay in the UI.
-// The client is `any` for the same reason as lib/reminder-parent.ts.
+// Screens don't call these: they call the ops. The client is `any` for the
+// same reason as lib/reminder-parent.ts.
 
-import { resolveCurrentPerson } from "@/lib/current-person";
-import { pauseRemindersFor, resumeRemindersFor } from "@/lib/reminder-parent";
+import { pauseRemindersFor, resumeRemindersFor } from "./reminder-parent";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DataClient = any;
@@ -27,37 +26,31 @@ export interface TaskActionResult {
   description?: string;
 }
 
-export async function toggleTaskCompleted(
+async function occurrenceAction(client: DataClient, args: Record<string, unknown>): Promise<void> {
+  const { data: result, errors } = await client.mutations.taskOccurrenceAction(args);
+  if (errors?.length) throw new Error(errors[0].message);
+  if (result && !result.ok) throw new Error(result.message ?? "rejected");
+}
+
+/** Marks a task done (done: true) or reopens it. `byPersonId` is who did it, for a recurring task's log. */
+export async function setTaskDone(
   client: DataClient,
   task: TaskRow,
+  done: boolean,
+  byPersonId: string | null,
 ): Promise<TaskActionResult> {
-  if (task.isCompleted) {
-    await client.models.homeTask.update({
-      id: task.id,
-      isCompleted: false,
-      completedAt: null,
-    });
+  if (!done) {
+    if (!task.isCompleted) return { title: "Task is open" };
+    await client.models.homeTask.update({ id: task.id, isCompleted: false, completedAt: null });
     await resumeRemindersFor(client, task.id);
     return { title: "Task reopened" };
   }
-
   if (task.recurrence) {
-    const me = await resolveCurrentPerson(client);
-    const { data: result, errors } = await client.mutations.taskOccurrenceAction({
-      action: "COMPLETE",
-      taskId: task.id,
-      byPersonId: me?.id ?? null,
-    });
-    if (errors?.length) throw new Error(errors[0].message);
-    if (result && !result.ok) throw new Error(result.message ?? "rejected");
+    await occurrenceAction(client, { action: "COMPLETE", taskId: task.id, byPersonId });
     return { title: "Marked done", description: "Next cycle scheduled" };
   }
-
-  await client.models.homeTask.update({
-    id: task.id,
-    isCompleted: true,
-    completedAt: new Date().toISOString(),
-  });
+  if (task.isCompleted) return { title: "Task already done" };
+  await client.models.homeTask.update({ id: task.id, isCompleted: true, completedAt: new Date().toISOString() });
   await pauseRemindersFor(client, task.id);
   return { title: "Task completed" };
 }
@@ -74,11 +67,5 @@ export async function rescheduleIfMoved(
 ): Promise<void> {
   if (!task.recurrence || !task.dueDate) return;
   if (previousDueDate && new Date(previousDueDate).getTime() === new Date(task.dueDate).getTime()) return;
-  const { data: result, errors } = await client.mutations.taskOccurrenceAction({
-    action: "RESCHEDULE",
-    taskId: task.id,
-    scheduledFor: task.dueDate,
-  });
-  if (errors?.length) throw new Error(errors[0].message);
-  if (result && !result.ok) throw new Error(result.message ?? "rejected");
+  await occurrenceAction(client, { action: "RESCHEDULE", taskId: task.id, scheduledFor: task.dueDate });
 }
