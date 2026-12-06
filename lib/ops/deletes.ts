@@ -301,12 +301,18 @@ export const deleteInvoice = defineOp({
   name: "delete_invoice",
   domain: "finance",
   access: "write",
-  description: "Delete an invoice and its links to payments. The stored PDF is kept.",
+  description: "Delete an invoice and its links to payments; inventory items it was the receipt for are unlinked. The stored PDF is kept.",
   input: z.object({ invoiceId: z.string() }),
   output: Done,
   async run(ctx, { invoiceId }) {
     const inv = await mustGet(ctx, "homeInvoice", invoiceId, "invoice");
     await deleteAll(ctx, "homeInvoiceLink", { invoiceId: { eq: invoiceId } });
+    for (const model of ["homeInventoryItem", "homePrivateInventoryItem"] as const) {
+      if (!(ctx.client.models as any)[model]) continue;
+      for (const r of await rows(ctx, model, { invoiceId: { eq: invoiceId } })) {
+        await (ctx.client.models as any)[model].update({ id: r.id, invoiceId: null });
+      }
+    }
     await deleteRow(ctx, "homeInvoice", invoiceId);
     return { deleted: { id: invoiceId, name: inv.vendor ?? inv.invoiceNumber ?? null } };
   },

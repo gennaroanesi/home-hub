@@ -73,6 +73,8 @@ export function InvoiceDetailModal({
   const [linksLoading, setLinksLoading] = useState(false);
   const [candidates, setCandidates] = useState<{ exact: any[]; loose: any[] } | null>(null);
   const [searching, setSearching] = useState(false);
+  // Inventory items this is the receipt for (linked from the item's form).
+  const [things, setThings] = useState<{ id: string; name: string }[]>([]);
 
   const accountName = useMemo(() => new Map(accounts.map((a) => [a.id, a.name as string])), [accounts]);
 
@@ -100,6 +102,10 @@ export function InvoiceDetailModal({
       return;
     }
     setForm(invoiceForm(invoice));
+    setThings([]);
+    callOp(financeClient, "list_invoices", { invoiceId: invoice.id, limit: 1 })
+      .then((r) => !("error" in r) && setThings(r.result.invoices[0]?.inventoryItems ?? []))
+      .catch(() => {});
     loadLinks(invoice.id).catch((e) => addToast({ title: "Couldn't load linked transactions", description: String(e), color: "danger" }));
     // Only when a different invoice opens: a reload after saving or linking
     // must not wipe edits in progress.
@@ -355,6 +361,18 @@ export function InvoiceDetailModal({
               </div>
             )}
           </div>
+          {things.length > 0 && (
+            <div>
+              <span className="text-sm font-semibold">Receipt for</span>
+              <div className="flex flex-wrap gap-1 mt-1">
+                {things.map((t) => (
+                  <Chip key={t.id} as="a" href={`/inventory?item=${t.id}`} size="sm" variant="flat" className="cursor-pointer">
+                    {t.name}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="text-xs text-default-400">
             {invoice.source === "EMAIL" ? `Emailed by ${invoice.emailFrom ?? "?"}${invoice.emailSubject ? ` · “${invoice.emailSubject}”` : ""}` : "Uploaded"}
             {invoice.receivedAt ? ` · ${fmtDate(invoice.receivedAt.slice(0, 10), { month: "short", day: "numeric", year: "numeric" })}` : ""}

@@ -73,6 +73,9 @@ const inventoryItemFields = {
   vendor: a.string(),
   acquiredAt: a.date(),
   pricePaid: a.float(), // per unit, USD
+  // The purchase receipt (FK → homeInvoice.id); one invoice can cover
+  // several items. delete_invoice clears it.
+  invoiceId: a.id(),
   // Disposal (SOLD / GIVEN_AWAY).
   disposedAt: a.date(),
   priceSold: a.float(),

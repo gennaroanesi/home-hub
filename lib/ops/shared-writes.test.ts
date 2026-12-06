@@ -359,3 +359,26 @@ describe("delete_business", () => {
     expect(f.rows("homeBusiness")).toHaveLength(0);
   });
 });
+
+describe("inventory receipts", () => {
+  it("links an invoice the caller can see, lists the item on it, and unlinks on delete", async () => {
+    const f = fakeCtx({
+      homePerson: household,
+      homeInventoryCategory: [{ id: "cat", name: "Electronics" }],
+      homeInventoryItem: [{ id: "tv", name: "TV", status: "OWNED", categoryId: "cat" }],
+      homeInvoice: [
+        { id: "inv1", vendor: "Best Buy", total: 999, s3KeyPdf: "k1" },
+        { id: "secret", vendor: "Jeweler", private: true, ownerPersonIds: ["c"], s3KeyPdf: "k2" },
+      ],
+    });
+    const hidden: any = await runOp(f.ctx, "manage_inventory_item", { action: "update", itemId: "tv", invoiceId: "secret" });
+    expect(hidden.error).toMatch(/No invoice secret/);
+    const ok: any = await runOp(f.ctx, "manage_inventory_item", { action: "update", itemId: "tv", invoiceId: "inv1" });
+    expect(ok.error).toBeUndefined();
+    expect(ok.result.item.invoiceId).toBe("inv1");
+    const inv: any = await runOp(f.ctx, "list_invoices", { invoiceId: "inv1" });
+    expect(inv.result.invoices[0].inventoryItems).toEqual([{ id: "tv", name: "TV" }]);
+    await runOp(f.ctx, "delete_invoice", { invoiceId: "inv1" });
+    expect(f.tables.homeInventoryItem.get("tv").invoiceId).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@
 // their owner (docs/inventory-specialized.md, section 4).
 
 import { z } from "zod/v4";
+import { invoiceVisibleTo } from "../finance/invoice-owner";
 import { approveDrafts } from "../inventory";
 import { DETAIL_SPECS, DETAIL_TYPES, detailSpec, detailSummary, type DetailField, type DetailType } from "../inventory-details";
 import { caliberKey, caliberTotals, planAmmoUse, thresholdChanges, lotsOldestFirst } from "../inventory-ammo";
@@ -256,6 +257,7 @@ const ItemOut = z.object({
   neededBy: z.string().nullable(),
   estimatedPrice: z.number().nullable(),
   pricePaid: z.number().nullable(),
+  invoiceId: z.string().nullable().describe("The purchase receipt (list_invoices invoiceId gives its PDF link)"),
   priceSold: z.number().nullable(),
   acquiredVia: z.string().nullable(),
   acquiredAt: z.string().nullable(),
@@ -313,6 +315,7 @@ function itemOutFactory(store: InventoryStore, roomRows: any[], folks: any[], pe
       neededBy: i.neededBy ?? null,
       estimatedPrice: i.estimatedPrice ?? null,
       pricePaid: i.pricePaid ?? null,
+      invoiceId: i.invoiceId ?? null,
       priceSold: i.priceSold ?? null,
       acquiredVia: i.acquiredVia ?? null,
       acquiredAt: i.acquiredAt ?? null,
@@ -595,6 +598,7 @@ const BaseIn = {
   vendor: z.string().nullable().optional(),
   acquiredAt: z.string().nullable().optional().describe("YYYY-MM-DD. Defaults to today on create as OWNED and on mark_owned."),
   pricePaid: z.number().nullable().optional().describe("Per unit, USD."),
+  invoiceId: z.string().nullable().optional().describe("The purchase receipt / invoice it came on (list_invoices); '' or null unlinks."),
   priceSold: z.number().nullable().optional(),
   disposedAt: z.string().nullable().optional().describe("YYYY-MM-DD; set to today when status becomes SOLD / GIVEN_AWAY."),
   barcode: z.string().nullable().optional(),
@@ -688,11 +692,16 @@ export const manageInventoryItem = defineOp({
       vendor: input.vendor,
       acquiredAt: input.acquiredAt,
       pricePaid: input.pricePaid,
+      invoiceId: input.invoiceId,
       priceSold: input.priceSold,
       barcode: input.barcode,
       disposedAt: input.disposedAt,
       ...(input.imageKeys ? { imageKeys: photoKeys(input.imageKeys) } : {}),
     });
+    if (base.invoiceId) {
+      const { data: inv } = await ctx.client.models.homeInvoice.get({ id: base.invoiceId });
+      if (!inv || !invoiceVisibleTo(inv, viewer.person?.id)) throw new OpError(`No invoice ${base.invoiceId}. Use list_invoices to find the id.`);
+    }
     const detailInput = { ...(input.details ?? {}), ...(input.shoppingListName !== undefined ? { shoppingListName: input.shoppingListName } : {}) };
 
     /** Owner-only items belong to the caller; check before writing one. */

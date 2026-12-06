@@ -32,6 +32,7 @@ import { householdMembers } from "@/lib/household";
 import { babyProfileFor } from "@/lib/pregnancy";
 import { listAllPages } from "@/lib/list-all";
 import { callOp } from "@/lib/ops-client";
+import { ReceiptPicker } from "@/components/inventory/receipt-picker";
 import type { OpOutput } from "@/lib/ops/registry";
 import {
   ACQUIRED_VIA_LABELS,
@@ -813,6 +814,7 @@ function ItemModal({
       acquiredAt: s(e?.acquiredAt),
       pricePaid: s(e?.pricePaid),
       priceSold: s(e?.priceSold),
+      invoiceId: s(e?.invoiceId),
     });
   }, [isOpen, editing, defaultStatus, defaultCategory, defaultOwner, defaultRoom]);
 
@@ -864,6 +866,8 @@ function ItemModal({
         acquiredAt: f.acquiredAt || (status === "OWNED" && editing?.status !== "OWNED" ? todayYmd() : ""),
         pricePaid: num("pricePaid"),
         priceSold: num("priceSold"),
+        // Untouched on a wishlist item (the field isn't shown there).
+        ...(status === "WISHLIST" ? {} : { invoiceId: f.invoiceId || null }),
         ...(detailType ? { details: Object.fromEntries(DETAIL_SPECS[detailType].fields.map((fl) => [fl.key, details[fl.key] ?? ""])) } : {}),
       });
       if ("error" in r) throw new Error(r.error);
@@ -1023,6 +1027,9 @@ function ItemModal({
               )}
               <Input label="Store" value={f.vendor ?? ""} onValueChange={set("vendor")} />
               <DateInput label="Date" value={f.acquiredAt ?? ""} onChange={set("acquiredAt")} />
+              <div className="col-span-2 sm:col-span-4">
+                <ReceiptPicker value={f.invoiceId ?? ""} onChange={set("invoiceId")} vendor={f.vendor} />
+              </div>
             </div>
           )}
           {status === "SOLD" && (

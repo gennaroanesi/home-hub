@@ -75,6 +75,10 @@ const InvoiceOut = z.object({
   items: z.array(ItemOut),
   payments: z.array(PaymentOut),
   pdfLink: z.string().nullable().describe("Signed link to the PDF, valid 15 minutes; null where it can't be signed"),
+  inventoryItems: z
+    .array(z.object({ id: z.string(), name: z.string() }))
+    .optional()
+    .describe("With invoiceId: the inventory items this is the receipt for (manage_inventory_item invoiceId links one)"),
 });
 
 type InvoiceView = z.infer<typeof InvoiceOut>;
@@ -172,6 +176,19 @@ async function invoiceView(ctx: OpContext, inv: any, links: any[], linkedIds: Se
   };
 }
 
+/** Inventory items whose receipt this is (owner-only ones only for their owner). */
+async function inventoryItemsFor(ctx: OpContext, invoiceId: string, viewer: Member | null): Promise<{ id: string; name: string }[]> {
+  const filter = { invoiceId: { eq: invoiceId } };
+  const M = ctx.client.models;
+  const [household, priv] = await Promise.all([
+    listAllPages<any>(M.homeInventoryItem, { filter }),
+    viewer?.cognitoUsername && M.homePrivateInventoryItem ? listAllPages<any>(M.homePrivateInventoryItem, { filter }) : Promise.resolve([]),
+  ]);
+  return [...household, ...priv.filter((i: any) => i.ownerUsername === viewer?.cognitoUsername)]
+    .map((i: any) => ({ id: i.id as string, name: i.name as string }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** The invoice, if the caller may see it (another member's private one reads as missing). */
 async function getInvoice(ctx: OpContext, id: string): Promise<any> {
   const { data } = await ctx.client.models.homeInvoice.get({ id });
@@ -220,7 +237,12 @@ export const listInvoices = defineOp({
       total: totals.sum,
       unpaid: totals.unpaid,
       needsReview: totals.review,
-      invoices: await Promise.all(page.map((inv) => invoiceView(ctx, inv, links, linkedIds, !!input.invoiceId, folks))),
+      invoices: await Promise.all(
+        page.map(async (inv) => ({
+          ...(await invoiceView(ctx, inv, links, linkedIds, !!input.invoiceId, folks)),
+          ...(input.invoiceId ? { inventoryItems: await inventoryItemsFor(ctx, inv.id, viewer) } : {}),
+        })),
+      ),
     };
   },
 });

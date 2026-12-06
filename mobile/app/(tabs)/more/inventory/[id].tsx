@@ -20,6 +20,8 @@ import { ACCENT, Card, FinanceHeader, HeaderButton, WARN, fs, type OpResultOf } 
 import { ItemFormModal } from "../../../../components/inventory/ItemFormModal";
 import { openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
 import { NotesText } from "../../../../components/NotesField";
+import { getClient } from "../../../../lib/amplify";
+import { openFinancePdf } from "../../../../components/finance/paycheck-screen-pdf";
 
 type Detail = OpResultOf<"get_inventory_item">;
 
@@ -134,6 +136,22 @@ export default function InventoryItemScreen() {
             <Action label="Approve" icon="checkmark-circle-outline" busy={busy} onPress={() => void act(() => callOp("review_inventory_drafts", { action: "approve", itemIds: [i.id] }))} />
             <Action label="Discard" icon="trash-outline" busy={busy} danger onPress={() => void act(() => callOp("review_inventory_drafts", { action: "discard", itemIds: [i.id] }), () => leave())} />
           </View>
+        )}
+
+        {i.invoiceId && (
+          <Action
+            label="Open the receipt"
+            icon="receipt-outline"
+            busy={busy}
+            onPress={() =>
+              void act(async () => {
+                const { data } = await getClient().models.homeInvoice.get({ id: i.invoiceId! });
+                if (!data) return { error: "That invoice is gone" };
+                await openFinancePdf(data.s3KeyPdf);
+                return {};
+              }, () => {})
+            }
+          />
         )}
 
         {fields.length > 0 && (

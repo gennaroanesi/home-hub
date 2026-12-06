@@ -19,13 +19,19 @@ import { ChipRow, DetailInputs } from "./DetailInputs";
 import { CategorySheet } from "./CategorySheet";
 import { forgetInventoryRefs } from "./refs";
 import { NotesField } from "../NotesField";
+import { getClient } from "../../lib/amplify";
+import { usePerson } from "../../lib/use-person";
+import { listAllPages } from "../../../lib/list-all";
+import { invoiceVisibleTo } from "../../../lib/finance/invoice-owner";
+import { receiptLabel, receiptOptions } from "../../../lib/inventory-receipts";
+import { openFinancePdf } from "../finance/paycheck-screen-pdf";
 
 export type InventoryItem = OpResultOf<"list_inventory">["items"][number];
 export type InventoryCategory = OpResultOf<"list_inventory_categories">["categories"][number];
 
 const STATUS_LABELS: Record<string, string> = { OWNED: "Owned", WISHLIST: "Wishlist", SOLD: "Sold", GIVEN_AWAY: "Given away", DRAFT: "Draft" };
 
-type Picker = null | "category" | "room" | "parent";
+type Picker = null | "category" | "room" | "parent" | "receipt";
 
 export function ItemFormModal({
   visible,
@@ -90,6 +96,7 @@ export function ItemFormModal({
       acquiredAt: s(e?.acquiredAt),
       pricePaid: s(e?.pricePaid),
       priceSold: s(e?.priceSold),
+      invoiceId: s(e?.invoiceId),
     });
   }, [visible, item, defaultStatus, defaultCategoryId]);
 
@@ -105,6 +112,16 @@ export function ItemFormModal({
   const parentOptions = useMemo(() => parentItemOptions(items, item?.id, f.categoryId, allCategories), [items, item, f.categoryId, allCategories]);
   const num = (k: string) => (f[k]?.trim() && !Number.isNaN(Number(f[k])) ? Number(f[k]) : null);
   const status = f.status;
+  // Invoices the viewer may see, for the receipt picker (Finance → Invoices).
+  const me = usePerson();
+  const viewerId = me.status === "found" ? me.person.id : null;
+  const [allInvoices, setAllInvoices] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!visible || allInvoices) return;
+    listAllPages<any>(getClient().models.homeInvoice).then(setAllInvoices, () => setAllInvoices([]));
+  }, [visible, allInvoices]);
+  const invoices = useMemo(() => allInvoices?.filter((i) => invoiceVisibleTo(i, viewerId)) ?? null, [allInvoices, viewerId]);
+  const receipt = invoices?.find((i) => i.id === f.invoiceId) ?? null;
   const ownerOptions = item?.pregnancyId ? [{ key: `baby:${item.pregnancyId}`, label: "Baby on the way" }, ...owners] : owners;
 
   async function save() {
@@ -137,6 +154,8 @@ export function ItemFormModal({
         acquiredAt: f.acquiredAt,
         pricePaid: num("pricePaid"),
         priceSold: num("priceSold"),
+        // Untouched on a wishlist item (the field isn't shown there).
+        ...(status === "WISHLIST" ? {} : { invoiceId: f.invoiceId || null }),
         ...(type ? { details: Object.fromEntries(DETAIL_SPECS[type].fields.map((fl) => [fl.key, details[fl.key] ?? ""])) } : {}),
       });
       if ("error" in r) throw new Error(r.error);
@@ -254,6 +273,19 @@ export function ItemFormModal({
           <Field label="Date">
             <DateField value={f.acquiredAt ?? ""} onChange={set("acquiredAt")} clearable />
           </Field>
+          <Field label="Receipt">
+            <PickerButton
+              label={receipt ? receiptLabel(receipt) : f.invoiceId ? "Linked invoice" : invoices ? "None" : "Loading invoices…"}
+              muted={!f.invoiceId}
+              onPress={() => setPicker("receipt")}
+              onClear={f.invoiceId ? () => set("invoiceId")("") : undefined}
+            />
+            {receipt?.s3KeyPdf ? (
+              <Pressable onPress={() => void openFinancePdf(receipt.s3KeyPdf)} hitSlop={6} style={{ marginTop: 6 }}>
+                <Text style={{ color: ACCENT, fontSize: 14, fontWeight: "600" }}>Open the receipt</Text>
+              </Pressable>
+            ) : null}
+          </Field>
         </>
       )}
       {status === "SOLD" && (
@@ -303,6 +335,14 @@ export function ItemFormModal({
           setCreated((prev) => [...prev, c]);
           forgetInventoryRefs();
         }}
+        onClose={() => setPicker(null)}
+      />
+      <OptionSheet
+        visible={picker === "receipt"}
+        title="Receipt"
+        options={receiptOptions(invoices ?? [], f.vendor).map((o) => ({ value: o.key, label: o.detail ? `${o.label} · ${o.detail}` : o.label }))}
+        selected={f.invoiceId}
+        onPick={set("invoiceId")}
         onClose={() => setPicker(null)}
       />
       <OptionSheet visible={picker === "room"} title="Room" options={rooms.map((r) => ({ value: r.id, label: r.label }))} selected={f.roomId} onPick={set("roomId")} onClose={() => setPicker(null)} />

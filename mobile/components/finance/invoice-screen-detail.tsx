@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, Switch, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 
 import { callOp } from "../../lib/ops";
 import { getClient } from "../../lib/amplify";
@@ -53,6 +54,15 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
   const [links, setLinks] = useState<Linked[] | null>(null);
   const [candidates, setCandidates] = useState<{ exact: any[]; loose: any[] } | null>(null);
   const [searching, setSearching] = useState(false);
+  // Inventory items this is the receipt for (linked from the item's form).
+  const [things, setThings] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    setThings([]);
+    if (!invoice?.id) return;
+    void callOp("list_invoices", { invoiceId: invoice.id, limit: 1 }).then((r) => {
+      if (!("error" in r)) setThings(r.result.invoices[0]?.inventoryItems ?? []);
+    });
+  }, [invoice?.id]);
   const groupSearch = useChipSearch(groups, (g) => g.name, (g) => g.id === form?.spendGroupId);
 
   useEffect(() => {
@@ -211,6 +221,18 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
             ) : null}
           </View>
           {invoice.parseError ? <Text style={[fs.text, { color: WARN }]}>{invoice.parseError}</Text> : null}
+          {things.length > 0 && (
+            <Field label="Receipt for">
+              <View style={[fs.chipRow, { flexWrap: "wrap" }]}>
+                {things.map((t) => (
+                  <Pressable key={t.id} onPress={() => router.push(`/more/inventory/${t.id}` as any)} style={ff.smallBtn}>
+                    <Ionicons name="cube-outline" size={16} color={ACCENT} />
+                    <Text style={ff.smallBtnText}>{t.name}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Field>
+          )}
           {invoice.parseStatus !== "PARSED" && (
             <Pressable onPress={() => void save(true)} disabled={saving} style={ff.smallBtn}>
               <Ionicons name="checkmark" size={16} color={ACCENT} />

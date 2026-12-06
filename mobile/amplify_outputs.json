@@ -2456,6 +2456,13 @@
               "isRequired": false,
               "attributes": [],
               "isReadOnly": true
+            },
+            "invoiceId": {
+              "name": "invoiceId",
+              "isArray": false,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": []
             }
           },
           "syncable": true,
@@ -3614,6 +3621,13 @@
               "isRequired": false,
               "attributes": [],
               "isReadOnly": true
+            },
+            "invoiceId": {
+              "name": "invoiceId",
+              "isArray": false,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": []
             }
           },
           "syncable": true,
