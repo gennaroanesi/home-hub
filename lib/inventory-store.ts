@@ -61,14 +61,14 @@ export async function loadInventoryStore(client: DataClient, opts: { viewer: str
     ...priv.filter(mine).map((i: any) => ({ ...i, table: "private" as const })),
   ];
   const nodes = new Map(categoryTree(categories).map((n) => [n.category.id, n]));
-  const ids = new Set(items.map((i) => i.id));
+  const byId = new Map(items.map((i) => [i.id, i]));
   const details = new Map<string, StoreDetail>();
   DETAIL_TYPES.forEach((type, k) => {
     for (const row of detailRows[k]) {
-      if (!ids.has(row.itemId)) continue;
+      const item = byId.get(row.itemId);
+      if (!item) continue;
       if (DETAIL_SPECS[type].private && !mine(row)) continue;
       // Prefer the row matching the item's current category type.
-      const item = items.find((i) => i.id === row.itemId)!;
       const want = detailTypeOfCategory(nodes, item.categoryId);
       const have = details.get(row.itemId);
       if (!have || (have.type !== want && type === want)) details.set(row.itemId, { type, row });

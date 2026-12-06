@@ -115,6 +115,11 @@ export default function InventoryPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<Item[]>([]);
+  // The items load only once something needs them (a drilled-in list, a
+  // tab, the item form, a ?item= link): the first view is the overview,
+  // whose counts and totals get_inventory_overview works out on the server.
+  const [itemsState, setItemsState] = useState<"idle" | "loading" | "loaded">("idle");
+  const itemsLoaded = itemsState === "loaded";
   const [categories, setCategories] = useState<Category[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [pregnancies, setPregnancies] = useState<Pregnancy[]>([]);
@@ -187,13 +192,33 @@ export default function InventoryPage() {
     setItemParam(it.id);
   }
 
+  async function loadOverview() {
+    const ov = await callOp(client, "get_inventory_overview", {});
+    if ("error" in ov) throw new Error(ov.error);
+    setOverview(ov.result);
+    return ov.result;
+  }
+
   async function loadItems() {
-    const [r, ov] = await Promise.all([callOp(client, "list_inventory", { status: "ALL", limit: 1000 }), callOp(client, "get_inventory_overview", {})]);
-    if ("error" in r) throw new Error(r.error);
-    if (!("error" in ov)) setOverview(ov.result);
-    setItems(r.result.items);
-    setVersion((v) => v + 1);
-    return r.result.items;
+    setItemsState((s) => (s === "loaded" ? s : "loading"));
+    try {
+      const [r] = await Promise.all([callOp(client, "list_inventory", { status: "ALL", limit: 1000 }), loadOverview().catch(() => null)]);
+      if ("error" in r) throw new Error(r.error);
+      setItems(r.result.items);
+      setItemsState("loaded");
+      setVersion((v) => v + 1);
+      return r.result.items;
+    } catch (err) {
+      console.error("Failed to load inventory items:", err);
+      addToast({ title: "Couldn't load the items", color: "danger" });
+      setItemsState((s) => (s === "loaded" ? s : "idle"));
+      return [];
+    }
+  }
+
+  /** After a change: the items too once they're in, else just the overview. */
+  function reload() {
+    return itemsLoaded ? loadItems() : loadOverview().catch(() => null);
   }
 
   async function loadAll() {
@@ -201,8 +226,11 @@ export default function InventoryPage() {
       // Rooms/floors are optional: an older amplify_outputs.json (before
       // the house map was deployed) simply doesn't have those models.
       const models = client.models as Partial<typeof client.models>;
-      const [it, ppl, preg, sl, rm, fl, cat] = await Promise.all([
-        loadItems(),
+      const [ov, ppl, preg, sl, rm, fl, cat] = await Promise.all([
+        loadOverview().catch((err) => {
+          console.error("Failed to load the inventory overview:", err);
+          return null;
+        }),
         listAllPages<Person>(client.models.homePerson),
         listAllPages<Pregnancy>(client.models.homePregnancy),
         listAllPages<ShoppingList>(client.models.homeShoppingList),
@@ -215,7 +243,7 @@ export default function InventoryPage() {
       setRooms(rm);
       setFloors(fl);
       // Drafts waiting: start there, unless the URL already says where to be.
-      if (it.some((i) => i.status === "DRAFT") && !new URLSearchParams(window.location.search).has("tab")) setTab("DRAFT");
+      if ((ov?.statusCounts.DRAFT ?? 0) > 0 && !new URLSearchParams(window.location.search).has("tab")) setTab("DRAFT");
       setPeople(ppl);
       setPregnancies(preg);
       setLists(sl.filter((l) => !l.isArchived).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)));
@@ -318,11 +346,16 @@ export default function InventoryPage() {
 
   const wish = useMemo(() => wishlistSummary(visible), [visible]);
   const spent = useMemo(() => spentTotal(visible), [visible]);
-  const lowCount = useMemo(() => items.filter((i) => i.lowStock).length, [items]);
+  const lowCount = useMemo(() => (itemsLoaded ? items.filter((i) => i.lowStock).length : (overview?.lowStock ?? 0)), [items, itemsLoaded, overview]);
   const hasAmmo = useMemo(() => visible.some((i) => i.detailType === "AMMO"), [visible]);
   // Nothing picked yet: the overview instead of every item.
   const browsing = tab === "OWNED" && !category && !owner && !roomFilter && !lowOnly && !search.trim() && !!overview;
   const filtered = tab === "OWNED" && !browsing;
+  // Off the overview, or about to edit / open one: now the items are needed.
+  const needItems = !loading && (!browsing || modalOpen || managerOpen || !!itemParam);
+  useEffect(() => {
+    if (needItems && itemsState === "idle") void loadItems();
+  }, [needItems, itemsState]); // eslint-disable-line react-hooks/exhaustive-deps
   const subcategories = useMemo(() => {
     if (!category || category === "none") return [];
     return categoryNodes
@@ -413,7 +446,11 @@ export default function InventoryPage() {
         {/* Tabs */}
         <div className="flex flex-wrap gap-2 mb-4">
           {TABS.map((t) => {
-            const count = items.filter((i) => (t.key === "PAST" ? i.status === "SOLD" || i.status === "GIVEN_AWAY" : i.status === t.key)).length;
+            const count = itemsLoaded
+              ? items.filter((i) => (t.key === "PAST" ? i.status === "SOLD" || i.status === "GIVEN_AWAY" : i.status === t.key)).length
+              : t.key === "OWNED"
+                ? (overview?.owned.count ?? 0)
+                : (overview?.statusCounts[t.key] ?? 0);
             if (t.key === "DRAFT" && count === 0 && tab !== "DRAFT") return null;
             return (
               <button
@@ -528,7 +565,7 @@ export default function InventoryPage() {
           </p>
         )}
 
-        {loading ? (
+        {loading || (!browsing && !itemsLoaded) ? (
           <div className="flex justify-center py-12">
             <Spinner label="Loading inventory..." />
           </div>
@@ -537,8 +574,8 @@ export default function InventoryPage() {
             overview={overview!}
             onPick={pick}
             onOpenItem={(id) => {
-              const it = items.find((i) => i.id === id);
-              if (it) openItem(it);
+              const it = items.find((i) => i.id === id) ?? overview?.recent.find((i) => i.id === id);
+              if (it) openItem(it as Item);
             }}
           />
         ) : grouped.length === 0 ? (
@@ -591,9 +628,14 @@ export default function InventoryPage() {
         roomOptions={roomOptions}
         defaultRoom={defaultRoom}
         lists={lists}
-        onSaved={() => void loadItems()}
+        onSaved={() => void reload()}
       />
-      <CategoryManager isOpen={managerOpen} onClose={() => setManagerOpen(false)} client={client} categories={categories} items={items} onChanged={loadAll} />
+      <CategoryManager isOpen={managerOpen} onClose={() => setManagerOpen(false)} client={client} categories={categories} items={items}
+        onChanged={async () => {
+          await loadAll();
+          if (itemsLoaded) await loadItems();
+        }}
+      />
     </DefaultLayout>
   );
 }
