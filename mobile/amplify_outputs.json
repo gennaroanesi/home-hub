@@ -15731,6 +15731,50 @@
             }
           }
         },
+        "readLabReport": {
+          "name": "readLabReport",
+          "isArray": false,
+          "type": "AWSJSON",
+          "isRequired": false,
+          "arguments": {
+            "personId": {
+              "name": "personId",
+              "isArray": false,
+              "type": "ID",
+              "isRequired": true
+            },
+            "s3Key": {
+              "name": "s3Key",
+              "isArray": false,
+              "type": "String",
+              "isRequired": true
+            },
+            "filename": {
+              "name": "filename",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false
+            },
+            "contentType": {
+              "name": "contentType",
+              "isArray": false,
+              "type": "String",
+              "isRequired": true
+            },
+            "careItemId": {
+              "name": "careItemId",
+              "isArray": false,
+              "type": "ID",
+              "isRequired": false
+            },
+            "visitId": {
+              "name": "visitId",
+              "isArray": false,
+              "type": "ID",
+              "isRequired": false
+            }
+          }
+        },
         "setPersonGroups": {
           "name": "setPersonGroups",
           "isArray": false,

@@ -159,6 +159,7 @@ export default function HealthPage() {
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<Visit | null>(null);
   const [labModalOpen, setLabModalOpen] = useState(false);
+  const [labReportOpen, setLabReportOpen] = useState(false);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
   const [pregnancyModalOpen, setPregnancyModalOpen] = useState(false);
@@ -512,6 +513,10 @@ export default function HealthPage() {
             <section className="mb-10">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold">Lab results</h2>
+                <div className="flex items-center gap-2">
+                <Button size="sm" variant="flat" color="primary" onPress={() => setLabReportOpen(true)}>
+                  Read a report
+                </Button>
                 <Button
                   size="sm"
                   variant="flat"
@@ -520,10 +525,11 @@ export default function HealthPage() {
                 >
                   Result
                 </Button>
+                </div>
               </div>
               {labGroups.length === 0 ? (
                 <p className="text-default-400 text-sm">
-                  No results yet. Send Janet a photo or PDF of the lab report and she'll log each value.
+                  No results yet. Use Read a report (a PDF or photo of the lab report), or send it to Janet, and each value is logged.
                 </p>
               ) : (
                 <div className="space-y-4">
@@ -669,6 +675,13 @@ export default function HealthPage() {
         isOpen={labModalOpen}
         onOpenChange={setLabModalOpen}
         personId={personId}
+        onSaved={loadAll}
+      />
+      <LabReportModal
+        isOpen={labReportOpen}
+        onOpenChange={setLabReportOpen}
+        personId={personId}
+        careItems={pregnancyCare}
         onSaved={loadAll}
       />
       <ProviderModal
@@ -1058,6 +1071,158 @@ function VisitModal({
     </Modal>
   );
 }
+
+// ── Read a lab report (upload → Claude reads every value) ───────────────
+
+function LabReportModal({
+  isOpen,
+  onOpenChange,
+  personId,
+  careItems,
+  onSaved,
+}: {
+  isOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+  personId: string;
+  careItems: CareItem[];
+  onSaved: () => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [careItemId, setCareItemId] = useState("");
+  const [stage, setStage] = useState<"idle" | "uploading" | "reading">("idle");
+  const [done, setDone] = useState<{ lines: string[]; panel: string | null; careItemStatus: string | null } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setFile(null);
+    setCareItemId("");
+    setStage("idle");
+    setDone(null);
+  }, [isOpen]);
+
+  const labItems = linkableCareItems(careItems).filter((c) => ["LAB", "SCREENING", "IMAGING"].includes(c.category ?? ""));
+
+  async function read() {
+    if (!file) return;
+    const contentType = file.type === "image/jpg" ? "image/jpeg" : file.type;
+    if (!LAB_REPORT_TYPES.includes(contentType)) {
+      addToast({ title: "Send a PDF, JPEG, PNG or WebP", description: contentType.includes("heic") ? "HEIC photos can't be read; export it as JPEG." : undefined, color: "warning" });
+      return;
+    }
+    try {
+      setStage("uploading");
+      const presign = await fetch("/api/attachments/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parentType: "PERSON", parentId: personId, filename: file.name, contentType, sizeBytes: file.size }),
+      });
+      if (!presign.ok) throw new Error((await presign.json().catch(() => ({})))?.error ?? "Couldn't start the upload");
+      const { uploadUrl, s3Key, contentType: signedType } = await presign.json();
+      const put = await fetch(uploadUrl, { method: "PUT", headers: { "Content-Type": signedType ?? contentType }, body: file });
+      if (!put.ok) throw new Error(`Upload failed (${put.status})`);
+
+      setStage("reading");
+      const res = await client.mutations.readLabReport({
+        personId,
+        s3Key,
+        filename: file.name,
+        contentType: signedType ?? contentType,
+        careItemId: careItemId || null,
+      });
+      let data: any = res.data;
+      while (typeof data === "string") data = JSON.parse(data);
+      if (res.errors?.length) throw new Error(res.errors[0].message);
+      if (!data || data.error) throw new Error(data?.error ?? "No answer");
+      setDone({ lines: data.lines ?? [], panel: data.panel ?? null, careItemStatus: data.careItemStatus ?? null });
+      onSaved();
+    } catch (err: any) {
+      const msg = err?.message ?? String(err);
+      addToast({
+        title: "Couldn't read the report",
+        description: /timed? ?out|timeout/i.test(msg) ? "It's taking longer than usual. The results may still appear here in a minute; refresh before trying again." : msg,
+        color: "danger",
+      });
+    } finally {
+      setStage("idle");
+    }
+  }
+
+  return (
+    <Modal isOpen={isOpen} onOpenChange={onOpenChange} size="lg" scrollBehavior="inside">
+      <ModalContent>
+        {(onClose) => (
+          <>
+            <ModalHeader>Read a lab report</ModalHeader>
+            <ModalBody>
+              {done ? (
+                <div className="space-y-2">
+                  <p className="text-sm">
+                    Saved {done.lines.length} result{done.lines.length === 1 ? "" : "s"}
+                    {done.panel ? ` (${done.panel})` : ""}. The report is in the panel&apos;s Files.
+                    {done.careItemStatus === "DONE" ? " The timeline item is marked done." : done.careItemStatus === "SCHEDULED" ? " Some results are still pending." : ""}
+                  </p>
+                  <ul className="text-sm space-y-0.5">
+                    {done.lines.map((l, i) => (
+                      <li key={i}>{l}</li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-default-400">Check them against the report; fix any row from its panel.</p>
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-default-500">
+                    A PDF or photo of the report. Every value on it is saved as a result (pending ones too, filled in when the next report comes),
+                    and the file is kept with them.
+                  </p>
+                  <input
+                    type="file"
+                    accept="application/pdf,image/jpeg,image/png,image/webp"
+                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                    className="text-sm"
+                  />
+                  {labItems.length > 0 && (
+                    <Select
+                      label="Timeline item it covers (optional)"
+                      selectedKeys={careItemId ? [careItemId] : []}
+                      onChange={(e) => setCareItemId(e.target.value)}
+                    >
+                      {labItems.map((c) => (
+                        <SelectItem key={c.id}>{c.title}</SelectItem>
+                      ))}
+                    </Select>
+                  )}
+                  {stage !== "idle" && (
+                    <p className="text-sm text-default-500 flex items-center gap-2">
+                      <Spinner size="sm" /> {stage === "uploading" ? "Uploading…" : "Reading the report (up to half a minute)…"}
+                    </p>
+                  )}
+                </>
+              )}
+            </ModalBody>
+            <ModalFooter>
+              {done ? (
+                <Button color="primary" onPress={onClose}>
+                  Done
+                </Button>
+              ) : (
+                <>
+                  <Button variant="light" onPress={onClose} isDisabled={stage !== "idle"}>
+                    Cancel
+                  </Button>
+                  <Button color="primary" isDisabled={!file} isLoading={stage !== "idle"} onPress={() => void read()}>
+                    Read it
+                  </Button>
+                </>
+              )}
+            </ModalFooter>
+          </>
+        )}
+      </ModalContent>
+    </Modal>
+  );
+}
+
+const LAB_REPORT_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
 
 // ── Lab result modal (single row; bulk entry goes through Janet) ─────────
 

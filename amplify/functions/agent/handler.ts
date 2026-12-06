@@ -53,6 +53,8 @@ import { loadSuggestContext, suggestOutfits } from "../../../lib/wardrobe-sugges
 import { listAllPages } from "../../../lib/list-all.js";
 import { eventEditable, eventsFor, type FeedSettings } from "../../../lib/calendar-feeds.js";
 import { ReplyChunker } from "../../../lib/reply-chunker.js";
+import { labResultLines, saveLabResults } from "../../../lib/lab-results.js";
+import { extractLabReport } from "../../../lib/lab-report-extract.js";
 import { hasFeature } from "../../../lib/person-features.js";
 import { OPS, findOp, opJsonSchemas, runOp, toolDefinition } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
@@ -4543,70 +4545,28 @@ async function executeTool(
         careItemTitle = match?.title ?? null;
       }
 
-      // Pending rows get filled in place rather than duplicated.
-      const { data: pending } = await client.models.homeLabResult.list({
-        filter: { personId: { eq: personId }, flag: { eq: "PENDING" } },
-        limit: 500,
+      // Shared with the "Read a lab report" upload (lib/lab-results.ts):
+      // pending rows filled in place, the timeline item closed when nothing's pending.
+      const out = await saveLabResults(client, {
+        personId,
+        results: results.map((r) => ({ ...r, testName: String(r.testName) })),
+        visitId: input.visitId ?? null,
+        careItemId,
+        panel: input.panel ?? null,
+        collectedAt: input.collectedAt ?? null,
+        resultedAt: input.resultedAt ?? null,
+        lab: input.lab ?? null,
+        documentId: input.documentId ?? null,
+        createdBy: "agent",
+        today: ymdInTimezone(HOUSEHOLD_TZ),
       });
-
-      const saved: { id: string; testName: string; updated: boolean }[] = [];
-      for (const r of results) {
-        const fields = {
-          testName: r.testName,
-          valueText: r.valueText ?? (r.valueNum != null ? String(r.valueNum) : null),
-          valueNum: typeof r.valueNum === "number" ? r.valueNum : null,
-          unit: r.unit ?? null,
-          referenceRange: r.referenceRange ?? null,
-          flag: r.flag ?? null,
-          notes: r.notes ?? null,
-          ...(input.visitId ? { visitId: input.visitId } : {}),
-          ...(careItemId ? { careItemId } : {}),
-          ...(input.panel ? { panel: input.panel } : {}),
-          ...(input.collectedAt ? { collectedAt: input.collectedAt } : {}),
-          ...(input.resultedAt ? { resultedAt: input.resultedAt } : {}),
-          ...(input.lab ? { lab: input.lab } : {}),
-          ...(input.documentId ? { documentId: input.documentId } : {}),
-        };
-        const existing = (pending ?? []).find(
-          (p) => p.testName.toLowerCase() === String(r.testName).toLowerCase(),
-        );
-        if (existing) {
-          const { data } = await client.models.homeLabResult.update({ id: existing.id, ...fields });
-          if (data) saved.push({ id: data.id, testName: data.testName, updated: true });
-        } else {
-          const { data, errors } = await client.models.homeLabResult.create({
-            personId,
-            ...fields,
-            createdBy: "agent",
-          });
-          if (errors) return JSON.stringify({ error: errors[0].message, savedSoFar: saved });
-          if (data) saved.push({ id: data.id, testName: data.testName, updated: false });
-        }
-      }
-
-      // Close the timeline item once none of its results are pending.
-      let careItemStatus: string | null = null;
-      if (careItemId) {
-        const { data: linked } = await client.models.homeLabResult.list({
-          filter: { careItemId: { eq: careItemId } },
-          limit: 200,
-        });
-        const anyPending = (linked ?? []).some((l) => l.flag === "PENDING");
-        careItemStatus = anyPending ? "SCHEDULED" : "DONE";
-        await client.models.homeCareItem.update({
-          id: careItemId,
-          status: careItemStatus as "SCHEDULED" | "DONE",
-          ...(careItemStatus === "DONE"
-            ? { completedAt: input.resultedAt ?? input.collectedAt ?? ymdInTimezone(HOUSEHOLD_TZ) }
-            : {}),
-        });
-      }
+      if (out.error) return JSON.stringify({ error: out.error, savedSoFar: out.saved });
 
       return JSON.stringify({
         success: true,
-        saved: saved.length,
-        updatedPending: saved.filter((s) => s.updated).length,
-        careItem: careItemId ? { title: careItemTitle, status: careItemStatus } : null,
+        saved: out.saved.length,
+        updatedPending: out.saved.filter((s) => s.updated).length,
+        careItem: careItemId ? { title: careItemTitle, status: out.careItemStatus } : null,
       });
     }
 
@@ -4888,11 +4848,71 @@ async function runWebTurn(args: AgentArgs & { conversationId: string }, context?
   if (errors?.length) console.error(`[agent] failed to save the reply for conversation ${conversationId}:`, errors);
 }
 
+// ── readLabReport mutation ─────────────────────────────────────────────────
+// The "Read a lab report" upload on /health and the phone's Health screen:
+// the file is already uploaded under home/attachments/; read it with Claude
+// (lib/lab-report-extract.ts), save every value like record_lab_results
+// (lib/lab-results.ts), and attach the report to the first saved row so the
+// panel's Files show it.
+async function readLabReport(
+  args: { personId?: string; s3Key?: string; filename?: string; contentType?: string; careItemId?: string | null; visitId?: string | null },
+  username: string | null,
+): Promise<object> {
+  const client = await getDataClient();
+  const s3Key = String(args.s3Key ?? "");
+  const personId = String(args.personId ?? "");
+  const contentType = String(args.contentType ?? "");
+  if (!personId) return { error: "Pick whose report it is" };
+  if (!s3Key.startsWith("home/attachments/")) return { error: "Upload the report first" };
+  const { data: person } = await client.models.homePerson.get({ id: personId });
+  if (!person) return { error: "That person isn't in the app" };
+
+  let file: Buffer;
+  try {
+    const obj = await s3.send(new GetObjectCommand({ Bucket: process.env.HOME_HUB_BUCKET!, Key: s3Key }));
+    file = Buffer.from(await obj.Body!.transformToByteArray());
+  } catch (err) {
+    return { error: `Couldn't open the uploaded file: ${err instanceof Error ? err.message : String(err)}` };
+  }
+  const { report, error } = await extractLabReport(file, contentType);
+  if (!report) return { error: error ?? "Couldn't read the report" };
+
+  const out = await saveLabResults(client, {
+    ...report,
+    personId,
+    careItemId: args.careItemId || null,
+    visitId: args.visitId || null,
+    createdBy: username ? `upload:${username}` : "upload",
+    today: ymdInTimezone(HOUSEHOLD_TZ),
+  });
+  const first = out.saved[0];
+  if (first) {
+    await client.models.homeAttachment.create({
+      parentType: "LAB_RESULT",
+      parentId: first.id,
+      s3Key,
+      filename: String(args.filename ?? "Lab report"),
+      contentType,
+      sizeBytes: file.length,
+    });
+  }
+  if (out.error) return { error: out.error, saved: out.saved.length };
+  return {
+    saved: out.saved.length,
+    updatedPending: out.saved.filter((x) => x.updated).length,
+    panel: report.panel ?? null,
+    collectedAt: report.collectedAt ?? null,
+    lines: labResultLines(report.results),
+    careItemStatus: out.careItemStatus,
+  };
+}
+
 export const handler = async (event: any, context?: any): Promise<AgentResponse | object | void> => {
   if (event?.apiListTools) return { tools: API_TOOL_LISTING };
   if (event?.apiTool) return handleApiTool(event.apiTool);
   if (event?.webTurn) return runWebTurn(event.webTurn, context);
   if (event?.composeReminder) return composeReminder(event.composeReminder, context);
+  if ((event?.fieldName ?? event?.info?.fieldName) === "readLabReport") return readLabReport(event.arguments ?? {}, event.identity?.username ?? null);
   if (event?.arguments?.conversationId) return startWebTurn(event.arguments, context);
 
   const isAsync = isAsyncInvoke(event);

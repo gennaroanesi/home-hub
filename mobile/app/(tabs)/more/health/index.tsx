@@ -60,6 +60,7 @@ import { CareItemFormModal } from "../../../../components/health/CareItemFormMod
 import { ProviderFormModal } from "../../../../components/health/ProviderFormModal";
 import { PregnancyFormModal } from "../../../../components/health/PregnancyFormModal";
 import { LabResultFormModal } from "../../../../components/health/LabResultFormModal";
+import { LabReportButton } from "../../../../components/health/LabReportButton";
 import type { Schema } from "../../../../../amplify/data/resource";
 import { notePreview } from "../../../../../lib/note-search";
 
@@ -326,12 +327,15 @@ export default function HealthScreen() {
           {/* ── Lab results ──────────────────────────────────────── */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionLabel}>Lab results</Text>
-            <Pressable onPress={() => setLabModalOpen(true)} hitSlop={12}>
-              <Ionicons name="add" size={20} color={ACCENT} />
-            </Pressable>
+            <View style={styles.sectionActions}>
+              <LabReportButton personId={personId} onSaved={() => load()} />
+              <Pressable onPress={() => setLabModalOpen(true)} hitSlop={12}>
+                <Ionicons name="add" size={20} color={ACCENT} />
+              </Pressable>
+            </View>
           </View>
           {labGroups.length === 0 ? (
-            <EmptyCard>No results yet. Send Janet a photo or PDF of the lab report and she'll log each value.</EmptyCard>
+            <EmptyCard>No results yet. Read a report (a photo or PDF), or send it to Janet, and each value is logged.</EmptyCard>
           ) : (
             labGroups.map((g) => {
               const filesOpen = openLabFiles === g.key;

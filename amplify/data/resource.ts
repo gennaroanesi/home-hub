@@ -2669,6 +2669,24 @@ const schema = a
       .returns(a.ref("homeAgentResponse"))
       .handler(a.handler.function(homeAgent)),
 
+    // "Read a lab report" on /health and the phone's Health screen: the file
+    // is uploaded as an attachment first (home/attachments/…), then the agent
+    // Lambda reads it with Claude, saves every value (lib/lab-results.ts) and
+    // attaches the report to the results. Returns { saved, lines, … } or { error }.
+    readLabReport: a
+      .mutation()
+      .authorization((allow) => [allow.group("home-users")])
+      .arguments({
+        personId: a.id().required(),
+        s3Key: a.string().required(),
+        filename: a.string(),
+        contentType: a.string().required(),
+        careItemId: a.id(),
+        visitId: a.id(),
+      })
+      .returns(a.json())
+      .handler(a.handler.function(homeAgent)),
+
     // ── Retroactive face match ──────────────────────────────────────────
     // Called from /admin/faces after enrolling a face to a person. The
     // lambda runs SearchFaces against every enrolled face for that person

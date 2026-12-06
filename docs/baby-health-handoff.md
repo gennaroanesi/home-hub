@@ -69,7 +69,7 @@ Status as of 2026-09-24. Everything below is on `main` and deployed to prod by A
 Do these first:
 1. **WhatsApp smoke test:** an appointment (check the calendar event appears), "ask the OB about…", a lab value, and "add a car seat to the baby wishlist, ~$350".
 2. **Backfill calendar events** for visits created before `074871d`. They get one the next time they're saved.
-3. **Lab reports as documents:** file lab PDFs/photos as MEDICAL `homeDocument`s (Duo-gated) and set `documentId` on the results. This is needed once the Oct 12 labs come back.
+3. ~~**Lab reports as documents.**~~ Done 2026-12-06 another way: "Read a report" on /health and the phone's Health screen uploads the PDF / photo as an attachment, the `readLabReport` mutation (agent Lambda, lib/lab-report-extract.ts) reads every value with Claude and saves them with `saveLabResults` (lib/lab-results.ts, shared with Janet's `record_lab_results`), and the report is attached to the panel (its Files). Not Duo-gated, like every other health attachment. The Oct 12 labs still need uploading.
 4. **Finances, in gennaroanesi.com:** a "Baby" spend group, a savings goal targeting the due date, and a "with baby" scenario **before November open enrollment**.
 
 Then:

@@ -209,7 +209,11 @@ agentLambda.addToRolePolicy(
   new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ["s3:GetObject"],
-    resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/documents/*`],
+    resources: [
+      `arn:aws:s3:::${HOME_HUB_BUCKET}/home/documents/*`,
+      // Lab reports uploaded for readLabReport (and any attachment Janet is asked to read).
+      `arn:aws:s3:::${HOME_HUB_BUCKET}/home/attachments/*`,
+    ],
   })
 );
 
