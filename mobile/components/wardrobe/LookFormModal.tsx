@@ -3,9 +3,10 @@
 // (wishlist allowed, retired hidden). Opened from a trip, the picker starts
 // on what's packed for it, with a toggle to the whole closet.
 //
-// Try-on images aren't generated here (web only). A saved image is kept
-// while the look still has exactly the pieces it was rendered from and
-// dropped otherwise, the same rule as the web.
+// Try-on: generate or regenerate the image here (TryOnButton, like the web's
+// look editor), with wearing instructions. An image is kept only while the
+// look still has exactly the pieces it was rendered from and dropped on save
+// otherwise, the same rule as the web; a new one reaches the look on Save.
 
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -28,6 +29,7 @@ import { resizedImageUrl } from "../../lib/image";
 import { formStyles } from "../person-form-styles";
 import { sameIdSet } from "../../../lib/wardrobe";
 import { ACCENT, ItemThumb, Swatch, type WardrobeItem, type WardrobeLook } from "./shared";
+import { TryOnButton, type TryOnResult } from "./TryOnButton";
 
 export interface LookDraft {
   title: string;
@@ -64,6 +66,10 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
   const [cat, setCat] = useState("");
   const [scoped, setScoped] = useState(true);
   const [saving, setSaving] = useState(false);
+  // The look's try-on image and the pieces it shows; a new render replaces it
+  // here and reaches the look on Save (Cancel discards it).
+  const [preview, setPreview] = useState<TryOnResult | null>(null);
+  const [instructions, setInstructions] = useState("");
 
   const src = editing ?? draft ?? null;
 
@@ -74,6 +80,9 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
     const start = scope ? items.filter((i) => scope.itemIds.includes(i.id)) : items;
     setCat(categories.find((c) => start.some((i) => i.category === c)) ?? categories[0] ?? "");
     setScoped(true);
+    const srcIds = ids(src?.itemIds as (string | null)[] | null | undefined);
+    setPreview(src?.previewImageKey ? { key: src.previewImageKey, jobId: src.tryOnJobId ?? "", itemIds: srcIds } : null);
+    setInstructions(src?.stylingInstructions ?? "");
   }, [visible, editing, draft]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
@@ -84,9 +93,9 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
-  const previewKey = src?.previewImageKey ?? null;
-  const previewIds = ids(src?.itemIds as (string | null)[] | null | undefined);
-  const keepPreview = !!previewKey && sameIdSet(previewIds, picked);
+  const previewKey = preview?.key ?? null;
+  const keepPreview = !!preview && sameIdSet(preview.itemIds, picked);
+  const unsavedPreview = !!preview && preview.key !== (src?.previewImageKey ?? null);
 
   async function save() {
     if (!f.title.trim() || picked.length < 2) {
@@ -105,8 +114,8 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
         itemIds: picked,
         // Never save an image of a different set of pieces.
         previewImageKey: keepPreview ? previewKey : null,
-        tryOnJobId: keepPreview ? (src?.tryOnJobId ?? null) : null,
-        stylingInstructions: src?.stylingInstructions ?? null,
+        tryOnJobId: keepPreview ? preview?.jobId || null : null,
+        stylingInstructions: instructions.trim() || null,
         generationBrief: src?.generationBrief ?? null,
       };
       const r = editing
@@ -156,18 +165,42 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
         </View>
 
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled">
-          {!!previewKey && (
-            <View>
-              <Image
-                source={{ uri: resizedImageUrl(previewKey, 640) }}
-                style={[local.preview, !keepPreview && { opacity: 0.35 }]}
-                contentFit="contain"
-              />
-              <Text style={[s.hint, !keepPreview && { color: "#9a6a12" }]}>
-                {keepPreview ? "AI-generated try-on · fit and details may vary" : "Pieces changed — this try-on is dropped on save."}
-              </Text>
-            </View>
-          )}
+          <View style={local.tryOn}>
+            {previewKey ? (
+              <>
+                <Image
+                  source={{ uri: resizedImageUrl(previewKey, 640) }}
+                  style={[local.preview, !keepPreview && { opacity: 0.35 }]}
+                  contentFit="contain"
+                />
+                <Text style={[s.hint, !keepPreview ? { color: "#9a6a12" } : unsavedPreview ? { color: ACCENT } : null]}>
+                  {!keepPreview
+                    ? "Pieces changed — regenerate, or this image is dropped on save."
+                    : unsavedPreview
+                      ? "New try-on — save the look to keep it."
+                      : "AI-generated try-on · fit and details may vary"}
+                </Text>
+              </>
+            ) : (
+              <Text style={s.hint}>No try-on image yet.</Text>
+            )}
+            <TextInput
+              style={[s.input, { marginTop: 4 }]}
+              value={instructions}
+              onChangeText={setInstructions}
+              placeholder="Wearing instructions: shirt tucked in, sleeves rolled…"
+              placeholderTextColor="#888"
+              editable={!saving}
+            />
+            <TryOnButton
+              personId={ownerPersonId}
+              itemIds={picked}
+              instructions={instructions}
+              label={previewKey ? "Regenerate try-on" : "Generate try-on"}
+              disabled={saving || picked.length < 2}
+              onReady={setPreview}
+            />
+          </View>
 
           <Text style={s.label}>Title</Text>
           <TextInput style={s.input} value={f.title} onChangeText={set("title")} placeholderTextColor="#888" editable={!saving} />
@@ -258,6 +291,7 @@ const s = formStyles;
 
 const local = StyleSheet.create({
   preview: { width: "100%", height: 320, borderRadius: 10, backgroundColor: "#fafafa" },
+  tryOn: { gap: 6, padding: 10, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ddd" },
   pickedRow: { gap: 8, paddingVertical: 4, minHeight: 72 },
   pickedItem: { width: 64 },
   pickedImg: { width: 64, height: 80, borderRadius: 6, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ddd" },
