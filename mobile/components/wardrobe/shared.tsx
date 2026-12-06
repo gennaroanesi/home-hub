@@ -3,7 +3,7 @@
 // (filters, labels, trip-plan edits) lives in the root lib/wardrobe*.ts.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import { Alert, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -177,51 +177,55 @@ export function OptionSheet({
   };
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
-      <Pressable style={styles.sheetBackdrop} onPress={close}>
-        <Pressable style={styles.sheet} onPress={() => {}}>
-          <Text style={styles.sheetTitle}>{title}</Text>
-          {searchable && (
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search"
-              placeholderTextColor="#999"
-              autoCorrect={false}
-              clearButtonMode="while-editing"
-              style={styles.sheetSearch}
-            />
-          )}
-          <ScrollView style={{ maxHeight: 420 }} keyboardShouldPersistTaps="handled">
-            {shown.length === 0 && <Text style={[styles.sheetRowText, { color: "#999", paddingVertical: 12 }]}>Nothing matches</Text>}
-            {shown.map((o) => {
-              const on = o.value === selected;
-              return (
-                <Pressable
-                  key={o.value}
-                  onPress={() => {
-                    onPick(o.value);
-                    close();
-                  }}
-                  style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: "#f3f3f3" }]}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.sheetRowText, on && { color: ACCENT, fontWeight: "600" }]}>{o.label}</Text>
-                    {o.description ? (
-                      <Text style={{ fontSize: 12, color: "#888", marginTop: 1 }} numberOfLines={2}>
-                        {o.description}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {on && <Ionicons name="checkmark" size={18} color={ACCENT} />}
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-          <Pressable onPress={close} style={styles.sheetCancel}>
-            <Text style={styles.sheetCancelText}>Cancel</Text>
+      {/* iOS: lift the sheet above the keyboard while searching, so a search with no matches (a short list) stays on screen. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <Pressable style={styles.sheetBackdrop} onPress={close}>
+          <Pressable style={[styles.sheet, { maxHeight: "92%" }]} onPress={() => {}}>
+            <Text style={styles.sheetTitle}>{title}</Text>
+            {searchable && (
+              <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Search"
+                placeholderTextColor="#999"
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                style={styles.sheetSearch}
+              />
+            )}
+            {/* Shrinks to the room left above the keyboard (flexShrink), keeping the search box and Cancel in view. */}
+            <ScrollView style={{ maxHeight: 420, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+              {shown.length === 0 && <Text style={[styles.sheetRowText, { color: "#999", paddingVertical: 12 }]}>Nothing matches</Text>}
+              {shown.map((o) => {
+                const on = o.value === selected;
+                return (
+                  <Pressable
+                    key={o.value}
+                    onPress={() => {
+                      onPick(o.value);
+                      close();
+                    }}
+                    style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: "#f3f3f3" }]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.sheetRowText, on && { color: ACCENT, fontWeight: "600" }]}>{o.label}</Text>
+                      {o.description ? (
+                        <Text style={{ fontSize: 12, color: "#888", marginTop: 1 }} numberOfLines={2}>
+                          {o.description}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {on && <Ionicons name="checkmark" size={18} color={ACCENT} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            <Pressable onPress={close} style={styles.sheetCancel}>
+              <Text style={styles.sheetCancelText}>Cancel</Text>
+            </Pressable>
           </Pressable>
         </Pressable>
-      </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
