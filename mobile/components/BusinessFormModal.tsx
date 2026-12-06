@@ -120,10 +120,10 @@ export function BusinessFormModal({ visible, business, onClose, onSaved }: Props
         style: "destructive",
         onPress: async () => {
           setBusy(true);
-          const { errors } = await getClient().models.homeBusiness.delete({ id: business.id });
+          const r = await callOp("delete_business", { businessId: business.id });
           setBusy(false);
-          if (errors?.length) {
-            Alert.alert("Couldn't delete", errors[0].message);
+          if ("error" in r) {
+            Alert.alert("Couldn't delete", r.error);
             return;
           }
           onSaved();

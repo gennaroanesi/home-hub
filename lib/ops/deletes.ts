@@ -491,7 +491,23 @@ export const deleteConversation = defineOp({
   },
 });
 
+export const deleteBusiness = defineOp({
+  name: "delete_business",
+  domain: "contacts",
+  access: "write",
+  description: "Delete a business / service provider from the contacts by its ID, with the notes, reminders and attachments on it.",
+  input: z.object({ businessId: z.string() }),
+  output: Done,
+  async run(ctx, { businessId }) {
+    const b = await mustGet(ctx, "homeBusiness", businessId, "business");
+    await deleteHangingOff(ctx, businessId);
+    await deleteRow(ctx, "homeBusiness", businessId);
+    return { deleted: { id: businessId, name: b.name ?? null } };
+  },
+});
+
 export const deleteOps = [
+  deleteBusiness,
   deletePetMedication,
   deletePetVaccine,
   deleteConversation,

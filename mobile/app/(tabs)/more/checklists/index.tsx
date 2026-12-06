@@ -26,12 +26,12 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { callOp } from "../../../../lib/ops";
 import { listAllPages } from "../../../../../lib/list-all";
 import { ChecklistBody, openChecklistMenu } from "../../../../components/checklists/ChecklistBody";
 import {
   AUTO_ATTACH_LABEL,
   checklistNameFromTemplate,
-  copyChecklist,
   ENTITY_TYPE_LABELS,
   ENTITY_TYPE_ORDER,
   ENTITY_TYPE_SINGULAR,
@@ -248,16 +248,14 @@ export default function ChecklistsList() {
     if (!name || !createEntityId) return;
     setCreating(true);
     try {
-      const client = getClient();
-      let created: { id: string } | null = null;
-      if (template) {
-        // Same copy as the web's "From template" (lib/checklist.ts).
-        created = await copyChecklist(client, template, { entityType: createType, entityId: createEntityId, name });
-      } else {
-        const res = await client.models.homeChecklist.create({ entityType: createType, entityId: createEntityId, name, sortOrder: 0 });
-        if (res.errors?.length) throw new Error(res.errors[0].message);
-        created = res.data;
-      }
+      const res = await callOp(
+        "manage_checklist",
+        template
+          ? { action: "from_template", templateId: template.id, entityType: createType, entityId: createEntityId, name }
+          : { action: "create", entityType: createType, entityId: createEntityId, name },
+      );
+      if ("error" in res) throw new Error(res.error);
+      const created = { id: res.result.checklistId };
       setCreateOpen(false);
       await load();
       // Opens in place, on the tab it belongs to.

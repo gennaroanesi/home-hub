@@ -8,6 +8,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@heroui/button";
+import { callOp } from "@/lib/ops-client";
 import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
@@ -75,11 +76,8 @@ export default function RulesPage() {
   async function copyBundled() {
     setBusy(true);
     try {
-      let order = 0;
-      for (const r of CATEGORY_RULES) {
-        const res = await financeClient.models.homeFinanceCategoryRule.create({ pattern: r.pattern, category: r.category, sortOrder: (order += 100), active: true });
-        if (res.errors?.length) throw new Error(res.errors[0].message);
-      }
+      const res = await callOp(financeClient, "copy_default_finance_rules", {});
+      if ("error" in res) throw new Error(res.error);
       addToast({ title: `Copied ${CATEGORY_RULES.length} rules`, color: "success" });
       await load();
       refs.reload();
@@ -91,17 +89,17 @@ export default function RulesPage() {
     }
   }
 
-  async function update(id: string, patch: Record<string, unknown>) {
-    const r = await financeClient.models.homeFinanceCategoryRule.update({ id, ...patch });
-    if (r.errors?.length) throw new Error(r.errors[0].message);
+  async function update(id: string, patch: { active?: boolean }) {
+    const r = await callOp(financeClient, "save_finance_rule", { ruleId: id, ...patch });
+    if ("error" in r) throw new Error(r.error);
   }
 
   async function move(index: number, dir: -1 | 1) {
-    const updates = moveRuleUpdates(rows, index, dir);
-    if (!updates.length) return;
+    if (!moveRuleUpdates(rows, index, dir).length) return;
     setBusy(true);
     try {
-      for (const u of updates) await update(u.id, { sortOrder: u.sortOrder });
+      const r = await callOp(financeClient, "move_finance_rule", { ruleId: rows[index].id, direction: dir < 0 ? "up" : "down" });
+      if ("error" in r) throw new Error(r.error);
       await load();
     } catch (e) {
       addToast({ title: "Couldn't reorder", description: e instanceof Error ? e.message : String(e), color: "danger" });
@@ -123,8 +121,8 @@ export default function RulesPage() {
 
   async function remove(rule: any) {
     if (!confirm(`Delete the rule "${rule.pattern}"?`)) return;
-    const r = await financeClient.models.homeFinanceCategoryRule.delete({ id: rule.id });
-    if (r.errors?.length) return addToast({ title: "Couldn't delete", description: r.errors[0].message, color: "danger" });
+    const r = await callOp(financeClient, "delete_finance_rule", { ruleId: rule.id });
+    if ("error" in r) return addToast({ title: "Couldn't delete", description: r.error, color: "danger" });
     load();
     refs.reload();
   }
@@ -310,15 +308,10 @@ function RuleModal({
     if (invalid) return addToast({ title: invalid, color: "warning" });
     setSaving(true);
     const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, accountIds, notes: notes.trim() || null };
-    let r;
-    if (isNew) {
-      const rows = await listCategoryRules(financeClient);
-      r = await financeClient.models.homeFinanceCategoryRule.create({ ...fields, active: true, sortOrder: newRuleSortOrder(rows, position) });
-    } else {
-      r = await financeClient.models.homeFinanceCategoryRule.update({ id: rule.id, ...fields });
-    }
+    const r = await callOp(financeClient, "save_finance_rule", isNew ? { ...fields, position } : { ruleId: rule.id, ...fields });
     setSaving(false);
-    if (r.errors?.length) return addToast({ title: "Couldn't save", description: r.errors[0].message, color: "danger" });
+    if ("error" in r) return addToast({ title: "Couldn't save", description: r.error, color: "danger" });
+    if (r.result.newCategories.length) refs.reload();
     onSaved();
   }
 

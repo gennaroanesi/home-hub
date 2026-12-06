@@ -2,7 +2,7 @@
 // ChecklistPanel on the trip page: each list as a card with its progress,
 // tapped open to tick items in place (the shared ChecklistBody, so it
 // behaves like the Checklists screen), with the same "⋯" menu. "+" makes a
-// new list, blank or from a template (copyChecklist, lib/checklist.ts).
+// new list, blank or from a template (manage_checklist, lib/ops/checklists.ts).
 // Archived lists stay on the Checklists screen.
 
 import { useCallback, useEffect, useState } from "react";
@@ -11,8 +11,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import { listAllPages } from "../../../lib/list-all";
-import { checklistNameFromTemplate, copyChecklist, isArchived, progress, type Checklist, type ChecklistItem } from "../../../lib/checklist";
+import { checklistNameFromTemplate, isArchived, progress, type Checklist, type ChecklistItem } from "../../../lib/checklist";
 import { ChecklistBody, openChecklistMenu } from "./ChecklistBody";
 
 const ACCENT = "#735f55";
@@ -45,16 +46,14 @@ export function TripChecklists({ entityType, entityId, entityName }: { entityTyp
   }, [load]);
 
   async function create(template: Checklist | null) {
-    const client = getClient();
     const make = async (name: string) => {
       try {
-        let id: string | undefined;
-        if (template) id = (await copyChecklist(client, template, { entityType, entityId, name })).id;
-        else {
-          const res = await client.models.homeChecklist.create({ entityType, entityId, name, sortOrder: lists.length });
-          if (res.errors?.length) throw new Error(res.errors[0].message);
-          id = res.data?.id;
-        }
+        const res = await callOp(
+          "manage_checklist",
+          template ? { action: "from_template", templateId: template.id, entityType, entityId, name } : { action: "create", entityType, entityId, name },
+        );
+        if ("error" in res) throw new Error(res.error);
+        const id = res.result.checklistId;
         await load();
         if (id) setOpen(id);
       } catch (e) {

@@ -85,4 +85,204 @@ export const addShoppingItem = defineOp({
   },
 });
 
-export const shoppingOps = [addShoppingItem] as const;
+async function allLists(ctx: OpContext): Promise<any[]> {
+  return listAllPages<any>(ctx.client.models.homeShoppingList);
+}
+
+/** A list by id, or by name among active (or, when archived, archived-first) lists. */
+async function pickList(ctx: OpContext, input: { listId?: string; listName?: string }, archived: boolean): Promise<any> {
+  const lists = await allLists(ctx);
+  if (input.listId) {
+    const l = lists.find((x) => x.id === input.listId);
+    if (!l) throw new OpError(`No shopping list ${input.listId}`);
+    return l;
+  }
+  if (!input.listName) throw new OpError("Name the list (listName) or pass listId");
+  const pool = lists.filter((l) => !!l.isArchived === archived);
+  const l = matchShoppingList(pool, input.listName) ?? (archived ? matchShoppingList(lists, input.listName) : null);
+  if (!l) throw new OpError(`No ${archived ? "" : "active "}list matching "${input.listName}"`);
+  return l;
+}
+
+function must<T>(r: { data?: T | null; errors?: { message: string }[] | null }, what: string): T {
+  if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? `Couldn't ${what}`);
+  return r.data;
+}
+
+const listRef = {
+  listId: z.string().optional().describe("Apps: the list by id"),
+  listName: z.string().optional().describe("The list's name (fuzzy matched)"),
+};
+const listOut = z.object({ success: z.boolean(), listId: z.string(), name: z.string() });
+const itemOut = z.object({ success: z.boolean(), itemId: z.string(), name: z.string().optional() });
+
+export const createShoppingList = defineOp({
+  name: "create_shopping_list",
+  domain: "shopping",
+  access: "write",
+  description: "Create a new shopping list. Only use when the user explicitly wants a new list that doesn't exist.",
+  input: z.object({
+    name: z.string().min(1),
+    emoji: z.string().optional().describe("Single emoji character for the list"),
+  }),
+  output: listOut,
+  async run(ctx, input) {
+    const name = input.name.trim();
+    if (!name) throw new OpError("A list needs a name");
+    const lists = await allLists(ctx);
+    const l = must<any>(
+      await ctx.client.models.homeShoppingList.create({
+        name,
+        emoji: input.emoji?.trim() || null,
+        sortOrder: lists.reduce((m, x) => Math.max(m, (x.sortOrder ?? 0) + 1), 0),
+      }),
+      "create the list",
+    );
+    return { success: true, listId: l.id, name: l.name };
+  },
+});
+
+export const updateShoppingList = defineOp({
+  name: "update_shopping_list",
+  domain: "shopping",
+  access: "write",
+  description: "Update fields on an existing shopping list by its ID. For archive/unarchive use archive_shopping_list / unarchive_shopping_list.",
+  input: z.object({
+    listId: z.string(),
+    name: z.string().optional(),
+    emoji: z.string().optional().describe("Empty string clears it"),
+    sortOrder: z.number().int().optional(),
+  }),
+  output: listOut,
+  async run(ctx, input) {
+    const patch: Record<string, unknown> = { id: input.listId };
+    if (input.name !== undefined) {
+      if (!input.name.trim()) throw new OpError("A list needs a name");
+      patch.name = input.name.trim();
+    }
+    if (input.emoji !== undefined) patch.emoji = input.emoji.trim() || null;
+    if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
+    const l = must<any>(await ctx.client.models.homeShoppingList.update(patch as any), "update the list");
+    return { success: true, listId: l.id, name: l.name };
+  },
+});
+
+export const archiveShoppingList = defineOp({
+  name: "archive_shopping_list",
+  domain: "shopping",
+  access: "write",
+  description: "Archive a shopping list (by name, fuzzy matched). Archived lists are hidden from the main view but kept as a record.",
+  input: z.object(listRef),
+  output: listOut,
+  async run(ctx, input) {
+    const list = await pickList(ctx, input, false);
+    must(await ctx.client.models.homeShoppingList.update({ id: list.id, isArchived: true, archivedAt: new Date().toISOString() }), "archive it");
+    return { success: true, listId: list.id, name: list.name };
+  },
+});
+
+export const unarchiveShoppingList = defineOp({
+  name: "unarchive_shopping_list",
+  domain: "shopping",
+  access: "write",
+  description: "Unarchive a previously archived shopping list.",
+  input: z.object(listRef),
+  output: listOut,
+  async run(ctx, input) {
+    const list = await pickList(ctx, input, true);
+    must(await ctx.client.models.homeShoppingList.update({ id: list.id, isArchived: false, archivedAt: null }), "unarchive it");
+    return { success: true, listId: list.id, name: list.name };
+  },
+});
+
+async function setChecked(ctx: OpContext, itemId: string, checked: boolean) {
+  const it = must<any>(
+    await ctx.client.models.homeShoppingItem.update({ id: itemId, isChecked: checked, checkedAt: checked ? new Date().toISOString() : null }),
+    checked ? "check it off" : "uncheck it",
+  );
+  return { success: true, itemId: it.id, name: it.name };
+}
+
+export const checkShoppingItem = defineOp({
+  name: "check_shopping_item",
+  domain: "shopping",
+  access: "write",
+  description: "Mark a shopping item as bought/checked by its ID.",
+  input: z.object({ itemId: z.string() }),
+  output: itemOut,
+  run: (ctx, input) => setChecked(ctx, input.itemId, true),
+});
+
+export const uncheckShoppingItem = defineOp({
+  name: "uncheck_shopping_item",
+  domain: "shopping",
+  access: "write",
+  description:
+    "Un-check a shopping item by its ID (sets isChecked=false and clears checkedAt). Mirror of check_shopping_item — use when the user says they did NOT actually buy something or want to restore it to the active list.",
+  input: z.object({ itemId: z.string() }),
+  output: itemOut,
+  run: (ctx, input) => setChecked(ctx, input.itemId, false),
+});
+
+export const updateShoppingItem = defineOp({
+  name: "update_shopping_item",
+  domain: "shopping",
+  access: "write",
+  description: "Update fields on an existing shopping item by its ID. For checking items off use check_shopping_item; to uncheck use uncheck_shopping_item.",
+  input: z.object({
+    itemId: z.string(),
+    name: z.string().optional(),
+    quantity: z.string().optional().describe("Pass empty string to clear."),
+    notes: z.string().optional().describe("Pass empty string to clear."),
+    sortOrder: z.number().int().optional(),
+  }),
+  output: itemOut,
+  async run(ctx, input) {
+    const patch: Record<string, unknown> = { id: input.itemId };
+    if (input.name !== undefined) {
+      if (!input.name.trim()) throw new OpError("An item needs a name");
+      patch.name = input.name.trim();
+    }
+    if (input.quantity !== undefined) patch.quantity = input.quantity.trim() || null;
+    if (input.notes !== undefined) patch.notes = input.notes.trim() || null;
+    if (input.sortOrder !== undefined) patch.sortOrder = input.sortOrder;
+    const it = must<any>(await ctx.client.models.homeShoppingItem.update(patch as any), "update the item");
+    return { success: true, itemId: it.id, name: it.name };
+  },
+});
+
+export const deleteShoppingItem = defineOp({
+  name: "delete_shopping_item",
+  domain: "shopping",
+  access: "write",
+  description:
+    "Hard-delete a shopping item by its ID (or several with itemIds, e.g. clearing the checked ones). Use when the user wants to fully remove an item (typo, added to the wrong list) rather than mark it as bought.",
+  input: z.object({
+    itemId: z.string().optional(),
+    itemIds: z.array(z.string()).optional().describe("Several items at once"),
+  }),
+  output: z.object({ success: z.boolean(), itemId: z.string().optional(), deleted: z.number() }),
+  async run(ctx, input) {
+    const ids = [...(input.itemId ? [input.itemId] : []), ...(input.itemIds ?? [])];
+    if (ids.length === 0) throw new OpError("Pass itemId or itemIds");
+    let deleted = 0;
+    for (const id of ids) {
+      const r = await ctx.client.models.homeShoppingItem.delete({ id });
+      if (r.errors?.length) throw new Error(r.errors[0].message);
+      deleted++;
+    }
+    return { success: true, itemId: input.itemId, deleted };
+  },
+});
+
+export const shoppingOps = [
+  addShoppingItem,
+  createShoppingList,
+  updateShoppingList,
+  archiveShoppingList,
+  unarchiveShoppingList,
+  checkShoppingItem,
+  uncheckShoppingItem,
+  updateShoppingItem,
+  deleteShoppingItem,
+] as const;

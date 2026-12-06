@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { callOp } from "../../../lib/ops";
 import { ACCENT, Card, Chip, DANGER, FinanceHeader, HeaderButton, fs, openFinance } from "../../../components/finance/ui";
 import { CategoryField, Field, FormSheet, Input, ff, forgetFinanceCategories } from "../../../components/finance/form";
 import { CATEGORY_RULES, rulesFromDbRows } from "../../../../lib/finance/categories";
@@ -43,9 +44,12 @@ function errorText(e: any): string {
   return e?.errors?.[0]?.message ?? e?.message ?? String(e);
 }
 
-function check(r: any) {
-  if (r?.errors?.length) throw new Error(r.errors[0].message);
+/** An op's result, or its error thrown. */
+function opCheck<T>(r: { result: T } | { error: string }): T {
+  if ("error" in r) throw new Error(r.error);
+  return r.result;
 }
+
 
 export default function FinanceRules() {
   useHideAmounts(); // redraw when the eye hides / shows amounts
@@ -90,8 +94,7 @@ export default function FinanceRules() {
   async function copyBundled() {
     setBusy(true);
     try {
-      let order = 0;
-      for (const r of CATEGORY_RULES) check(await db.models.homeFinanceCategoryRule.create({ pattern: r.pattern, category: r.category, sortOrder: (order += 100), active: true }));
+      opCheck(await callOp("copy_default_finance_rules", {}));
       Alert.alert(`Copied ${CATEGORY_RULES.length} rules`);
     } catch (e) {
       Alert.alert("Copy failed", errorText(e));
@@ -116,12 +119,12 @@ export default function FinanceRules() {
 
   const move = (i: number, dir: -1 | 1) =>
     run("Couldn't reorder", async () => {
-      for (const u of moveRuleUpdates(rows ?? [], i, dir)) check(await db.models.homeFinanceCategoryRule.update(u));
+      if (rows?.[i]) opCheck(await callOp("move_finance_rule", { ruleId: rows[i].id, direction: dir < 0 ? "up" : "down" }));
     });
 
   const toggle = (rule: any) =>
     run("Couldn't save", async () => {
-      check(await db.models.homeFinanceCategoryRule.update({ id: rule.id, active: rule.active === false }));
+      opCheck(await callOp("save_finance_rule", { ruleId: rule.id, active: rule.active === false }));
     });
 
   function remove(rule: any) {
@@ -132,7 +135,7 @@ export default function FinanceRules() {
         style: "destructive",
         onPress: () =>
           void run("Couldn't delete", async () => {
-            check(await db.models.homeFinanceCategoryRule.delete({ id: rule.id }));
+            opCheck(await callOp("delete_finance_rule", { ruleId: rule.id }));
           }),
       },
     ]);
@@ -290,17 +293,10 @@ function RuleSheet({ rule, people, accounts, onClose, onSaved }: { rule: any | n
   async function save() {
     const problem = ruleSaveError({ pattern, category, personId: person, ledger });
     if (problem) return Alert.alert(problem);
-    const db: any = getClient();
     setSaving(true);
     try {
       const fields = { pattern: pattern.trim(), category: category.trim() || null, personId: person || null, ledger: ledger || null, accountIds, notes: notes.trim() || null };
-      if (isNew) {
-        // Fresh list: the top / bottom position is relative to what's saved now.
-        const sortOrder = newRuleSortOrder(await listCategoryRules(db), position);
-        check(await db.models.homeFinanceCategoryRule.create({ ...fields, active: true, sortOrder }));
-      } else {
-        check(await db.models.homeFinanceCategoryRule.update({ id: rule.id, ...fields }));
-      }
+      opCheck(await callOp("save_finance_rule", isNew ? { ...fields, position } : { ruleId: rule.id, ...fields }));
       onSaved();
     } catch (e) {
       Alert.alert("Couldn't save", errorText(e));

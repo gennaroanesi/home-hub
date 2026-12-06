@@ -18,7 +18,6 @@ import {
 } from "../../../lib/reminder-parent.js";
 import { cascadeDeleteNotesFor } from "../../../lib/note-parent.js";
 import { ensureTripPrepQuietly } from "../../../lib/trip-prep.js";
-import { TEMPLATE_ENTITY_ID, copyChecklist } from "../../../lib/checklist.js";
 import {
   DEFAULT_ICAO,
   fetchAirportWeather,
@@ -36,13 +35,16 @@ import {
   gestationalAge,
   lmpFromDueDate,
   seedCareTimeline,
-  shiftCareTimeline,
+  updatePregnancy,
   ymdInTimezone,
 } from "../../../lib/pregnancy.js";
 import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
 import { blockOn, composeRequest, finishComposed, parseBlocks, resolveBlockInput, verbatimOnly, type BlockVars, type GatheredBlock } from "../../../lib/reminder-blocks.js";
 import {
+  archiveProvider,
+  cleanProviderPhones,
   completeCareItem,
+  deleteCareItem,
   linkVisitToCareItem,
   providerPhones,
   scheduleCareItem,
@@ -556,57 +558,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "update_shopping_list",
-    description: "Update fields on an existing shopping list by its ID. For archive/unarchive use archive_shopping_list / unarchive_shopping_list.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listId: { type: "string" },
-        name: { type: "string" },
-        emoji: { type: "string" },
-        sortOrder: { type: "integer" },
-      },
-      required: ["listId"],
-    },
-  },
-  {
-    name: "update_shopping_item",
-    description: "Update fields on an existing shopping item by its ID. For checking items off use check_shopping_item; to uncheck use uncheck_shopping_item.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        itemId: { type: "string" },
-        name: { type: "string" },
-        quantity: { type: "string", description: "Pass empty string to clear." },
-        notes: { type: "string", description: "Pass empty string to clear." },
-        sortOrder: { type: "integer" },
-      },
-      required: ["itemId"],
-    },
-  },
-  {
-    name: "delete_shopping_item",
-    description: "Hard-delete a shopping item by its ID. Use when the user wants to fully remove an item (typo, added to the wrong list) rather than mark it as bought.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        itemId: { type: "string" },
-      },
-      required: ["itemId"],
-    },
-  },
-  {
-    name: "uncheck_shopping_item",
-    description: "Un-check a shopping item by its ID (sets isChecked=false and clears checkedAt). Mirror of check_shopping_item — use when the user says they did NOT actually buy something or want to restore it to the active list.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        itemId: { type: "string" },
-      },
-      required: ["itemId"],
-    },
-  },
-  {
     name: "list_shopping_lists",
     description: "List active shopping lists (e.g. Supermarket, Home Depot) with unchecked item counts. Pass includeArchived=true to also include archived lists.",
     input_schema: {
@@ -617,40 +568,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "archive_shopping_list",
-    description: "Archive a shopping list (by name, fuzzy matched). Archived lists are hidden from the main view but kept as a record.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listName: { type: "string" },
-      },
-      required: ["listName"],
-    },
-  },
-  {
-    name: "unarchive_shopping_list",
-    description: "Unarchive a previously archived shopping list.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listName: { type: "string" },
-      },
-      required: ["listName"],
-    },
-  },
-  {
-    name: "create_shopping_list",
-    description: "Create a new shopping list. Only use when the user explicitly wants a new list that doesn't exist.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        name: { type: "string" },
-        emoji: { type: "string", description: "Single emoji character for the list" },
-      },
-      required: ["name"],
-    },
-  },
-  {
     name: "list_shopping_items",
     description: "List unchecked items in a shopping list (by name), or across all lists if no name given.",
     input_schema: {
@@ -658,17 +575,6 @@ const legacyTools: Anthropic.Tool[] = [
       properties: {
         listName: { type: "string" },
       },
-    },
-  },
-  {
-    name: "check_shopping_item",
-    description: "Mark a shopping item as bought/checked by its ID.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        itemId: { type: "string" },
-      },
-      required: ["itemId"],
     },
   },
   {
@@ -863,91 +769,6 @@ const legacyTools: Anthropic.Tool[] = [
         },
       },
       required: ["challengeId", "txid"],
-    },
-  },
-  {
-    name: "manage_checklist",
-    description:
-      "Create, rename, delete, duplicate, or save-as-template a checklist. Checklists attach to entities (trip, event, document, task, pregnancy). For a pregnancy checklist (e.g. hospital bag, nursery prep) pass entityType=PREGNANCY and omit entityId — the active pregnancy is used (pass personName if there are several). 'duplicate' copies all items (unchecked) to the same or a different entity. 'save_as_template' saves a copy as a reusable template. 'from_template' creates a checklist from an existing template.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        action: {
-          type: "string",
-          enum: ["create", "rename", "delete", "duplicate", "save_as_template", "from_template"],
-        },
-        entityType: {
-          type: "string",
-          enum: ["TRIP", "EVENT", "DOCUMENT", "TASK", "PREGNANCY", "TEMPLATE", "OTHER"],
-          description: "Required for create/duplicate/from_template. The type of entity this checklist belongs to.",
-        },
-        entityId: {
-          type: "string",
-          description: "Required for create/duplicate/from_template, except with entityType=PREGNANCY (defaults to the active pregnancy). The ID of the entity this checklist belongs to.",
-        },
-        personName: {
-          type: "string",
-          description: "With entityType=PREGNANCY and no entityId: whose pregnancy. Omit when there's only one active pregnancy.",
-        },
-        checklistId: {
-          type: "string",
-          description: "Required for rename/delete/duplicate/save_as_template. The source checklist ID.",
-        },
-        templateId: {
-          type: "string",
-          description: "Required for from_template. The template checklist ID to copy from.",
-        },
-        name: {
-          type: "string",
-          description: "Required for create/rename. The checklist name.",
-        },
-      },
-      required: ["action"],
-    },
-  },
-  {
-    name: "manage_checklist_items",
-    description:
-      "Add, toggle, rename, or remove items from a checklist. Supports BATCH operations: pass an array of 'items' to add/toggle/remove multiple items in one call (much faster than calling this tool once per item). Items can optionally belong to a section.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        action: {
-          type: "string",
-          enum: ["add", "toggle", "rename", "remove"],
-        },
-        checklistId: {
-          type: "string",
-          description: "The checklist to modify.",
-        },
-        // Single-item fields (backward compatible)
-        itemId: {
-          type: "string",
-          description: "For toggle/rename/remove of a single item.",
-        },
-        text: {
-          type: "string",
-          description: "For add/rename of a single item.",
-        },
-        section: {
-          type: "string",
-          description: "Optional for add. Section heading (e.g. 'Clothes').",
-        },
-        // Batch field — preferred for adding multiple items at once
-        items: {
-          type: "array",
-          description: "For batch add: array of {text, section?}. For batch toggle/remove: array of {itemId}. Use this instead of calling the tool once per item.",
-          items: {
-            type: "object",
-            properties: {
-              text: { type: "string" },
-              section: { type: "string" },
-              itemId: { type: "string" },
-            },
-          },
-        },
-      },
-      required: ["action", "checklistId"],
     },
   },
   {
@@ -1648,38 +1469,6 @@ async function executeTool(
       return JSON.stringify({ lists: results });
     }
 
-    case "archive_shopping_list": {
-      const list = await resolveShoppingList(input.listName);
-      if (!list) return JSON.stringify({ error: `No active list matching "${input.listName}"` });
-      await client.models.homeShoppingList.update({
-        id: list.id,
-        isArchived: true,
-        archivedAt: new Date().toISOString(),
-      });
-      return JSON.stringify({ success: true, listId: list.id, name: list.name });
-    }
-
-    case "unarchive_shopping_list": {
-      const list = await resolveShoppingList(input.listName, true);
-      if (!list) return JSON.stringify({ error: `No list matching "${input.listName}"` });
-      await client.models.homeShoppingList.update({
-        id: list.id,
-        isArchived: false,
-        archivedAt: null,
-      });
-      return JSON.stringify({ success: true, listId: list.id, name: list.name });
-    }
-
-    case "create_shopping_list": {
-      const { data, errors } = await client.models.homeShoppingList.create({
-        name: input.name,
-        emoji: input.emoji ?? null,
-        sortOrder: 0,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, listId: data?.id, name: input.name });
-    }
-
     case "list_shopping_items": {
       if (input.listName) {
         const list = await resolveShoppingList(input.listName);
@@ -1693,52 +1482,6 @@ async function executeTool(
         filter: { isChecked: { eq: false } },
       });
       return JSON.stringify({ items: items ?? [] });
-    }
-
-    case "check_shopping_item": {
-      await client.models.homeShoppingItem.update({
-        id: input.itemId,
-        isChecked: true,
-        checkedAt: new Date().toISOString(),
-      });
-      return JSON.stringify({ success: true, itemId: input.itemId });
-    }
-
-    case "uncheck_shopping_item": {
-      const { data, errors } = await client.models.homeShoppingItem.update({
-        id: input.itemId,
-        isChecked: false,
-        checkedAt: null,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, itemId: data?.id });
-    }
-
-    case "update_shopping_list": {
-      const updates: { id: string } & Record<string, any> = { id: input.listId };
-      if (input.name !== undefined) updates.name = input.name;
-      if (input.emoji !== undefined) updates.emoji = input.emoji || null;
-      if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
-      const { data, errors } = await client.models.homeShoppingList.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, listId: data?.id, name: data?.name });
-    }
-
-    case "update_shopping_item": {
-      const updates: { id: string } & Record<string, any> = { id: input.itemId };
-      if (input.name !== undefined) updates.name = input.name;
-      if (input.quantity !== undefined) updates.quantity = input.quantity || null;
-      if (input.notes !== undefined) updates.notes = input.notes || null;
-      if (input.sortOrder !== undefined) updates.sortOrder = input.sortOrder;
-      const { data, errors } = await client.models.homeShoppingItem.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, itemId: data?.id, name: data?.name });
-    }
-
-    case "delete_shopping_item": {
-      const { errors } = await client.models.homeShoppingItem.delete({ id: input.itemId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, itemId: input.itemId });
     }
 
     case "send_photos": {
@@ -2946,180 +2689,6 @@ async function executeTool(
 
     // ── Checklist tools ─────────────────────────────────────────────────
 
-    case "manage_checklist": {
-      const { action } = input;
-      if (input.entityType === "PREGNANCY" && !input.entityId && action !== "save_as_template") {
-        const res = await resolveActivePregnancy(input.personName);
-        if ("error" in res) return JSON.stringify({ error: res.error });
-        input.entityId = res.pregnancy.id;
-      }
-
-      if (action === "create") {
-        if (!input.entityType || !input.entityId || !input.name) {
-          return JSON.stringify({ error: "entityType, entityId, and name are required for create" });
-        }
-        const { data, errors } = await client.models.homeChecklist.create({
-          entityType: input.entityType,
-          entityId: input.entityId,
-          name: input.name,
-          sortOrder: 0,
-        });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, checklistId: data?.id, name: input.name });
-      }
-
-      if (action === "rename") {
-        if (!input.checklistId || !input.name) {
-          return JSON.stringify({ error: "checklistId and name are required for rename" });
-        }
-        const { data, errors } = await client.models.homeChecklist.update({
-          id: input.checklistId,
-          name: input.name,
-        });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, checklistId: data?.id, name: input.name });
-      }
-
-      if (action === "delete") {
-        if (!input.checklistId) {
-          return JSON.stringify({ error: "checklistId is required for delete" });
-        }
-        return executeTool("delete_checklist", { checklistId: input.checklistId }, ctx);
-      }
-
-      // Duplicate a checklist (all items copied with isDone=false) to a
-      // target entity. If no target specified, duplicates to the same entity.
-      if (action === "duplicate") {
-        if (!input.checklistId) {
-          return JSON.stringify({ error: "checklistId is required for duplicate" });
-        }
-        const { data: source } = await client.models.homeChecklist.get({ id: input.checklistId });
-        if (!source) return JSON.stringify({ error: "Source checklist not found" });
-        // Same copy as the web and phone (lib/checklist.ts): every item, in order, unchecked.
-        const copy = await copyChecklist(client, source, {
-          entityType: input.entityType ?? source.entityType,
-          entityId: input.entityId ?? source.entityId,
-        });
-        return JSON.stringify({ success: true, checklistId: copy.id, name: copy.name, itemsCopied: copy.itemsCopied });
-      }
-
-      // Save a checklist as a reusable template
-      if (action === "save_as_template") {
-        if (!input.checklistId) {
-          return JSON.stringify({ error: "checklistId is required for save_as_template" });
-        }
-        const { data: source } = await client.models.homeChecklist.get({ id: input.checklistId });
-        if (!source) return JSON.stringify({ error: "Source checklist not found" });
-        const tmpl = await copyChecklist(client, source, { entityType: "TEMPLATE", entityId: TEMPLATE_ENTITY_ID });
-        return JSON.stringify({ success: true, templateId: tmpl.id, name: tmpl.name, itemsCopied: tmpl.itemsCopied });
-      }
-
-      // Create a checklist from an existing template
-      if (action === "from_template") {
-        if (!input.templateId || !input.entityType || !input.entityId) {
-          return JSON.stringify({ error: "templateId, entityType, and entityId are required for from_template" });
-        }
-        const { data: tmpl } = await client.models.homeChecklist.get({ id: input.templateId });
-        if (!tmpl) return JSON.stringify({ error: "Template not found" });
-        // Same copy as the web's "From template" (lib/checklist.ts): the name drops "template", sourceTemplateId is kept.
-        const copy = await copyChecklist(client, tmpl, { entityType: input.entityType, entityId: input.entityId });
-        return JSON.stringify({ success: true, checklistId: copy.id, name: copy.name, itemsCopied: copy.itemsCopied });
-      }
-
-      return JSON.stringify({ error: `Unknown action: ${action}` });
-    }
-
-    case "manage_checklist_items": {
-      const { action, checklistId } = input;
-      const batchItems = (input.items as any[]) ?? [];
-
-      if (action === "add") {
-        // Batch add: if items array provided, create all at once
-        if (batchItems.length > 0) {
-          const results: { text: string; section?: string }[] = [];
-          for (const item of batchItems) {
-            const text = (item.text ?? "").trim();
-            if (!text) continue;
-            const payload: Record<string, any> = {
-              checklistId, text, isDone: false, sortOrder: results.length,
-            };
-            if (item.section) payload.section = item.section;
-            await (client.models.homeChecklistItem as any).create(payload);
-            results.push({ text, section: item.section });
-          }
-          return JSON.stringify({ success: true, added: results.length, items: results });
-        }
-        // Single add (backward compatible)
-        if (!input.text) {
-          return JSON.stringify({ error: "text or items array is required for add" });
-        }
-        const payload: Record<string, any> = {
-          checklistId, text: input.text, isDone: false, sortOrder: 0,
-        };
-        if (input.section) payload.section = input.section;
-        const { data, errors } = await (client.models.homeChecklistItem as any).create(payload);
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, itemId: data?.id, text: input.text, section: input.section ?? null });
-      }
-
-      if (action === "toggle") {
-        // Batch toggle
-        if (batchItems.length > 0) {
-          const results: { itemId: string; isDone: boolean }[] = [];
-          for (const item of batchItems) {
-            if (!item.itemId) continue;
-            const { data: existing } = await client.models.homeChecklistItem.get({ id: item.itemId });
-            if (!existing) continue;
-            const nowDone = !existing.isDone;
-            await client.models.homeChecklistItem.update({
-              id: item.itemId, isDone: nowDone, doneAt: nowDone ? new Date().toISOString() : null,
-            });
-            results.push({ itemId: item.itemId, isDone: nowDone });
-          }
-          return JSON.stringify({ success: true, toggled: results.length, items: results });
-        }
-        // Single toggle
-        if (!input.itemId) return JSON.stringify({ error: "itemId is required for toggle" });
-        const { data: item } = await client.models.homeChecklistItem.get({ id: input.itemId });
-        if (!item) return JSON.stringify({ error: "Item not found" });
-        const nowDone = !item.isDone;
-        const { data, errors } = await client.models.homeChecklistItem.update({
-          id: input.itemId, isDone: nowDone, doneAt: nowDone ? new Date().toISOString() : null,
-        });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, itemId: data?.id, isDone: nowDone, text: item.text });
-      }
-
-      if (action === "rename") {
-        if (!input.itemId || !input.text) {
-          return JSON.stringify({ error: "itemId and text are required for rename" });
-        }
-        const { data, errors } = await client.models.homeChecklistItem.update({ id: input.itemId, text: input.text });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, itemId: data?.id, text: input.text });
-      }
-
-      if (action === "remove") {
-        // Batch remove
-        if (batchItems.length > 0) {
-          let removed = 0;
-          for (const item of batchItems) {
-            if (!item.itemId) continue;
-            await client.models.homeChecklistItem.delete({ id: item.itemId });
-            removed++;
-          }
-          return JSON.stringify({ success: true, removed });
-        }
-        // Single remove
-        if (!input.itemId) return JSON.stringify({ error: "itemId is required for remove" });
-        const { errors } = await client.models.homeChecklistItem.delete({ id: input.itemId });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, itemId: input.itemId });
-      }
-
-      return JSON.stringify({ error: `Unknown action: ${action}` });
-    }
-
     case "list_checklists": {
       let checklists: Schema["homeChecklist"]["type"][];
       if (input.entityType === "PREGNANCY" && !input.entityId) {
@@ -3348,22 +2917,23 @@ async function executeTool(
         });
       }
 
-      const { errors } = await client.models.homePregnancy.update({
-        id: existing.id,
-        ...(dueDate ? { dueDate } : {}),
-        ...(lmpDate ? { lmpDate } : {}),
-        ...(input.dueDateSource ? { dueDateSource: input.dueDateSource } : {}),
-        ...(providerId ? { providerId } : {}),
-        ...(input.hospitalName !== undefined ? { hospitalName: input.hospitalName } : {}),
-        ...(input.status ? { status: input.status } : {}),
-        ...(input.deliveredAt ? { deliveredAt: input.deliveredAt } : {}),
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-
-      // Due date moved → shift open templated items (see planCareShift).
-      const shifted =
-        dueDate && dueDate !== existing.dueDate ? await shiftCareTimeline(client, existing.id, dueDate) : 0;
+      // Same save as the /health page: a moved due date shifts the open
+      // standard timeline items (updatePregnancy → shiftCareTimeline).
+      let shifted: number;
+      try {
+        shifted = await updatePregnancy(client, existing, {
+          dueDate: dueDate ?? existing.dueDate,
+          lmpDate: lmpDate ?? existing.lmpDate ?? null,
+          dueDateSource: input.dueDateSource ?? existing.dueDateSource ?? "OTHER",
+          providerId: providerId ?? existing.providerId ?? null,
+          hospitalName: input.hospitalName !== undefined ? input.hospitalName : existing.hospitalName ?? null,
+          status: input.status ?? existing.status ?? "ACTIVE",
+          deliveredAt: input.deliveredAt ?? existing.deliveredAt ?? null,
+          notes: input.notes !== undefined ? input.notes : existing.notes ?? null,
+        });
+      } catch (err: any) {
+        return JSON.stringify({ error: err?.message ?? String(err) });
+      }
       const effectiveDue = dueDate ?? existing.dueDate;
       return JSON.stringify({
         success: true,
@@ -3418,8 +2988,7 @@ async function executeTool(
         if (!existing) return JSON.stringify({ error: `No care item matching "${input.careItemId ?? input.query ?? ""}"` });
 
         if (input.action === "delete") {
-          const { errors } = await client.models.homeCareItem.delete({ id: existing.id });
-          if (errors) return JSON.stringify({ error: errors[0].message });
+          await deleteCareItem(client, existing.id);
           return JSON.stringify({ success: true, deleted: existing.title });
         }
       } else if (!input.title || !input.windowStart || !input.windowEnd) {
@@ -3516,9 +3085,9 @@ async function executeTool(
         ...(input.practice !== undefined ? { practice: input.practice } : {}),
         ...(Array.isArray(input.phones)
           ? {
-              phones: input.phones
-                .filter((ph: any) => ph?.number)
-                .map((ph: any) => ({ kind: ph.kind ?? "OTHER", number: String(ph.number).trim(), label: ph.label ?? null })),
+              phones: cleanProviderPhones(
+                input.phones.filter((ph: any) => ph?.number).map((ph: any) => ({ kind: ph.kind, number: String(ph.number), label: ph.label })),
+              ),
               phone: null, // legacy single number now lives in phones
             }
           : {}),
@@ -3541,8 +3110,7 @@ async function executeTool(
       if (!providerId) return JSON.stringify({ error: "providerId (or a matching name) is required" });
       if (input.action === "delete") {
         // Soft-delete: visits keep pointing at the provider row.
-        const { errors } = await client.models.homeHealthProvider.update({ id: providerId, active: false });
-        if (errors) return JSON.stringify({ error: errors[0].message });
+        await archiveProvider(client, providerId);
         return JSON.stringify({ success: true, providerId, archived: true });
       }
       const { data, errors } = await client.models.homeHealthProvider.update({ id: providerId, ...fields });

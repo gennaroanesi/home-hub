@@ -40,9 +40,7 @@ import {
   AUTO_ATTACH_LABEL,
   TEMPLATE_ENTITY_ID,
   UNGROUPED,
-  archivePatch,
   buildSectionGroups,
-  copyChecklist,
   deriveSectionOrder,
   matchesArchiveFilter,
   progress,
@@ -398,9 +396,9 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
     if (!name) return;
     setNewChecklistName("");
     setShowNewChecklist(false);
-    const { data, errors } = await client.models.homeChecklist.create({ entityType: entityType as any, entityId, name, sortOrder: checklists.length });
-    if (errors?.length || !data) return addToast({ title: "Couldn't create the checklist", description: errors?.[0]?.message, color: "danger" });
-    toggleOpen(data.id, true);
+    const res = await callOp(client, "manage_checklist", { action: "create", entityType: entityType as any, entityId, name });
+    if ("error" in res) return addToast({ title: "Couldn't create the checklist", description: res.error, color: "danger" });
+    toggleOpen(res.result.checklistId, true);
     await loadData();
   }
 
@@ -408,7 +406,8 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
     const name = editingChecklistName.trim();
     setEditingChecklistId(null);
     if (!name) return;
-    await client.models.homeChecklist.update({ id, name });
+    const res = await callOp(client, "manage_checklist", { action: "rename", checklistId: id, name });
+    if ("error" in res) addToast({ title: "Couldn't rename it", description: res.error, color: "danger" });
     await loadData();
   }
 
@@ -421,21 +420,30 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
   }
 
   async function toggleArchiveChecklist(cl: Checklist) {
-    await client.models.homeChecklist.update({ id: cl.id, ...archivePatch(cl.isArchived !== true) });
+    const res = await callOp(client, "manage_checklist", { action: cl.isArchived === true ? "unarchive" : "archive", checklistId: cl.id });
+    if ("error" in res) addToast({ title: "Couldn't change it", description: res.error, color: "danger" });
     await loadData();
     onArchiveChange?.();
   }
 
   async function toggleAutoAttachTrips(cl: Checklist) {
     const next = !(cl.autoAttachTrips === true);
-    await client.models.homeChecklist.update({ id: cl.id, autoAttachTrips: next });
+    const res = await callOp(client, "manage_checklist", { action: "set_auto_attach", checklistId: cl.id, autoAttachTrips: next });
+    if ("error" in res) return addToast({ title: "Couldn't change it", description: res.error, color: "danger" });
     addToast({ title: next ? AUTO_ATTACH_LABEL : "No longer added to trips", description: next ? AUTO_ATTACH_HINT : `Trips that already have "${cl.name}" keep their copy` });
     await loadData();
   }
 
   async function copyHere(source: Checklist, target: { entityType: EntityType; entityId: string }, toastTitle: string) {
     try {
-      const copy = await copyChecklist(client, source, { ...target, sortOrder: checklists.length });
+      const res = await callOp(client, "manage_checklist", {
+        action: target.entityType === "TEMPLATE" ? "save_as_template" : source.entityType === "TEMPLATE" ? "from_template" : "duplicate",
+        ...(source.entityType === "TEMPLATE" && target.entityType !== "TEMPLATE" ? { templateId: source.id } : { checklistId: source.id }),
+        entityType: target.entityType as any,
+        entityId: target.entityId,
+      });
+      if ("error" in res) throw new Error(res.error);
+      const copy = { id: res.result.checklistId, name: res.result.name };
       addToast({ title: toastTitle, description: `"${copy.name}" added` });
       if (target.entityId === entityId) toggleOpen(copy.id, true);
       await loadData();
@@ -474,7 +482,8 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
   async function moveChecklist(clId: string) {
     if (!moveEntityId || !moveEntityType) return;
     try {
-      await client.models.homeChecklist.update({ id: clId, entityType: moveEntityType as any, entityId: moveEntityId });
+      const res = await callOp(client, "manage_checklist", { action: "move", checklistId: clId, entityType: moveEntityType as any, entityId: moveEntityId });
+      if ("error" in res) throw new Error(res.error);
       setMovingChecklistId(null);
       addToast({ title: "Checklist moved" });
       await loadData();
@@ -491,13 +500,8 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
     const text = (newItemText[key] ?? "").trim();
     if (!text) return;
     setNewItemText((prev) => ({ ...prev, [key]: "" }));
-    const existing = itemsByChecklist[checklistId] ?? [];
-    const sameSection = existing.filter((i) => (i.section || null) === section);
-    const sortOrder = sameSection.length > 0 ? Math.max(...sameSection.map((i) => i.sortOrder ?? 0)) + 1 : existing.length;
-    const payload: Record<string, any> = { checklistId, text, isDone: false, sortOrder };
-    if (section) payload.section = section;
-    const { errors } = await (client.models.homeChecklistItem as any).create(payload);
-    if (errors?.length) return addToast({ title: "Failed to add item", description: errors[0]?.message ?? "Unknown error", color: "danger" });
+    const res = await callOp(client, "manage_checklist_items", { action: "add", checklistId, text, section });
+    if ("error" in res) return addToast({ title: "Failed to add item", description: res.error, color: "danger" });
     await loadData();
   }
 
@@ -505,7 +509,11 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
     const nowDone = !item.isDone;
     const doneAt = nowDone ? new Date().toISOString() : null;
     setItemsByChecklist((prev) => ({ ...prev, [item.checklistId]: (prev[item.checklistId] ?? []).map((i) => (i.id === item.id ? { ...i, isDone: nowDone, doneAt } : i)) }));
-    await client.models.homeChecklistItem.update({ id: item.id, isDone: nowDone, doneAt });
+    const res = await callOp(client, "manage_checklist_items", { action: "toggle", checklistId: item.checklistId, itemId: item.id, done: nowDone });
+    if ("error" in res) {
+      addToast({ title: "Couldn't update it", description: res.error, color: "danger" });
+      await loadData();
+    }
   }
 
   async function renameItem(id: string) {
@@ -517,12 +525,17 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
       addToast({ title: "Item deleted", color: "default" });
       return;
     }
-    await client.models.homeChecklistItem.update({ id, text });
+    const res = await callOp(client, "manage_checklist_items", { action: "rename", checklistId: checklistOfItem(id), itemId: id, text });
+    if ("error" in res) addToast({ title: "Couldn't rename it", description: res.error, color: "danger" });
     await loadData();
   }
 
+  const checklistOfItem = (itemId: string) =>
+    Object.entries(itemsByChecklist).find(([, items]) => items.some((i) => i.id === itemId))?.[0] ?? "";
+
   async function deleteItem(id: string) {
-    await client.models.homeChecklistItem.delete({ id });
+    const res = await callOp(client, "manage_checklist_items", { action: "remove", checklistId: checklistOfItem(id), itemId: id });
+    if ("error" in res) addToast({ title: "Couldn't delete it", description: res.error, color: "danger" });
     await loadData();
   }
 

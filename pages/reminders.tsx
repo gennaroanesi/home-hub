@@ -107,7 +107,8 @@ export default function RemindersPage() {
 
   async function handleDelete(r: Reminder) {
     if (!confirm(`Delete "${r.name}"?`)) return;
-    await client.models.homeReminder.delete({ id: r.id });
+    const res = await callOp(client, "delete_reminder", { reminderId: r.id });
+    if ("error" in res) return void alert(res.error);
     setReminders((prev) => prev.filter((x) => x.id !== r.id));
   }
 

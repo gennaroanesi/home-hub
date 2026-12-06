@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Text, View } from "react-native";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import { usePeople } from "../../lib/use-people";
 import { listAccounts } from "../../../lib/finance/data";
 import { normalizeCategoryName, rememberCategories } from "../../../lib/finance/category-list";
@@ -69,30 +70,19 @@ export function TransactionAddModal({ visible, onClose, onSaved }: { visible: bo
     if (!accountId || !Number.isFinite(n) || n === 0 || !date) return Alert.alert("Account, amount and date are required");
     setBusy(true);
     try {
-      const client = getClient();
-      // Written straight to the model, so the group's budget switch is copied here (the op does it for edits).
-      const g = group ? (await client.models.homeFinanceSpendGroup.get({ id: group }).catch(() => ({ data: null }))).data : null;
-      const r = await client.models.homeFinanceTransaction.create({
+      const r = await callOp("add_finance_transaction", {
         accountId,
-        amount: normalizeAmountSign(n, type),
         type,
+        amount: n,
         date,
         description: description.trim() || null,
-        category: normalizeCategoryName(category) || null,
-        categorySource: category.trim() ? "MANUAL" : null,
-        status: "POSTED",
+        category: category.trim() || null,
         personId: type === "INCOME" ? person || null : null,
-        personSource: type === "INCOME" && person ? "MANUAL" : null,
         spendGroupId: group || null,
-        outOfBudget: g?.keepOutOfBudget === true ? true : null,
         notes: notes.trim() || null,
       });
-      if (r.errors?.length) return Alert.alert("Couldn't save", r.errors[0].message);
-      // A new category joins the tree, like an edit through the op.
-      if (category.trim())
-        void rememberCategories(client, [category])
-          .then((added) => added.length && forgetFinanceCategories())
-          .catch(() => undefined);
+      if ("error" in r) return Alert.alert("Couldn't save", r.error);
+      if (r.result.newCategories.length) forgetFinanceCategories();
       onSaved();
     } catch (e) {
       Alert.alert("Couldn't save", e instanceof Error ? e.message : String(e));

@@ -19,7 +19,6 @@ import { useMemo, useState } from "react";
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
-import { getClient } from "../../lib/amplify";
 import { callOp } from "../../lib/ops";
 import {
   AUTO_ATTACH_HINT,
@@ -49,9 +48,15 @@ export type ChecklistMenuHandlers = {
 
 async function update(checklist: Checklist, patch: Partial<Checklist>, h: ChecklistMenuHandlers, failTitle: string) {
   h.onChanged(patch);
-  const { errors } = await getClient().models.homeChecklist.update({ id: checklist.id, ...(patch as any) }); // eslint-disable-line @typescript-eslint/no-explicit-any
-  if (errors?.length) {
-    Alert.alert(failTitle, errors[0].message);
+  const input =
+    patch.name !== undefined
+      ? { action: "rename" as const, name: patch.name }
+      : patch.autoAttachTrips !== undefined
+        ? { action: "set_auto_attach" as const, autoAttachTrips: !!patch.autoAttachTrips }
+        : { action: patch.isArchived ? ("archive" as const) : ("unarchive" as const) };
+  const res = await callOp("manage_checklist", { checklistId: checklist.id, ...input });
+  if ("error" in res) {
+    Alert.alert(failTitle, res.error);
     h.onChanged({ ...(Object.fromEntries(Object.keys(patch).map((k) => [k, (checklist as any)[k]])) as Partial<Checklist>) }); // eslint-disable-line @typescript-eslint/no-explicit-any
   }
 }
@@ -157,9 +162,9 @@ export function ChecklistBody({
     const next = !item.isDone;
     const doneAt = next ? new Date().toISOString() : null;
     setItems((prev) => prev.map((p) => (p.id === item.id ? { ...p, isDone: next, doneAt } : p)));
-    const { errors } = await getClient().models.homeChecklistItem.update({ id: item.id, isDone: next, doneAt });
-    if (errors?.length) {
-      Alert.alert("Update failed", errors[0].message);
+    const res = await callOp("manage_checklist_items", { action: "toggle", checklistId, itemId: item.id, done: next });
+    if ("error" in res) {
+      Alert.alert("Update failed", res.error);
       await reload();
     }
   }
@@ -171,9 +176,9 @@ export function ChecklistBody({
     const before = items.find((p) => p.id === id);
     if (!id || !text || !before || before.text === text) return;
     setItems((prev) => prev.map((p) => (p.id === id ? { ...p, text } : p)));
-    const { errors } = await getClient().models.homeChecklistItem.update({ id, text });
-    if (errors?.length) {
-      Alert.alert("Rename failed", errors[0].message);
+    const res = await callOp("manage_checklist_items", { action: "rename", checklistId, itemId: id, text });
+    if ("error" in res) {
+      Alert.alert("Rename failed", res.error);
       await reload();
     }
   }
@@ -182,9 +187,9 @@ export function ChecklistBody({
     const patch = moveToSectionPatch(items, item.id, section);
     if (!patch) return;
     setItems((prev) => prev.map((p) => (p.id === item.id ? { ...p, ...patch } : p)));
-    const { errors } = await getClient().models.homeChecklistItem.update({ id: item.id, ...patch });
-    if (errors?.length) {
-      Alert.alert("Move failed", errors[0].message);
+    const res = await callOp("manage_checklist_items", { action: "move", checklistId, itemId: item.id, section });
+    if ("error" in res) {
+      Alert.alert("Move failed", res.error);
       await reload();
     }
   }
@@ -211,9 +216,9 @@ export function ChecklistBody({
         style: "destructive",
         onPress: async () => {
           setItems((prev) => prev.filter((p) => p.id !== item.id));
-          const { errors } = await getClient().models.homeChecklistItem.delete({ id: item.id });
-          if (errors?.length) {
-            Alert.alert("Delete failed", errors[0].message);
+          const res = await callOp("manage_checklist_items", { action: "remove", checklistId, itemId: item.id });
+          if ("error" in res) {
+            Alert.alert("Delete failed", res.error);
             await reload();
           }
         },
@@ -225,11 +230,10 @@ export function ChecklistBody({
     const text = (drafts[group.sectionId] ?? "").trim();
     if (!text) return;
     const section = group.sectionId === UNGROUPED ? null : group.sectionName;
-    const sortOrder = group.items.length ? Math.max(...group.items.map((i) => i.sortOrder ?? 0)) + 1 : items.length;
     setDrafts((prev) => ({ ...prev, [group.sectionId]: "" }));
-    const { errors } = await getClient().models.homeChecklistItem.create({ checklistId, text, section, isDone: false, sortOrder });
-    if (errors?.length) {
-      Alert.alert("Add failed", errors[0].message);
+    const res = await callOp("manage_checklist_items", { action: "add", checklistId, text, section });
+    if ("error" in res) {
+      Alert.alert("Add failed", res.error);
       setDrafts((prev) => ({ ...prev, [group.sectionId]: text }));
       return;
     }

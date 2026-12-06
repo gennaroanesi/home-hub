@@ -19,12 +19,14 @@ import { eventOps } from "./events";
 import { tripItemOps } from "./trip-items";
 import { albumOps } from "./albums";
 import { shoppingOps } from "./shopping";
+import { financeRuleOps } from "./finance-rules";
+import { checklistOps } from "./checklists";
 import { tripBriefOps } from "./trip-briefs";
 import { wardrobeOps } from "./wardrobe";
 import { usageOps } from "./usage";
 import { weekOps } from "./week";
 
-export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps] as const;
+export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps, ...financeRuleOps, ...checklistOps] as const;
 
 export type AnyOp = (typeof OPS)[number];
 export type OpName = AnyOp["name"];

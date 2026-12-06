@@ -1032,29 +1032,23 @@ function AddModal({ accounts, refs, onClose, onSaved }: { accounts: any[]; refs:
     const n = parseFloat(amount);
     if (!accountId || !Number.isFinite(n) || n === 0 || !date) return addToast({ title: "Account, amount and date are required", color: "warning" });
     setSaving(true);
-    const r = await financeClient.models.homeFinanceTransaction.create({
+    const r = await callOp(financeClient, "add_finance_transaction", {
       accountId,
-      amount: normalizeAmountSign(n, type),
       type,
+      amount: n,
       date,
       description: description.trim() || null,
-      category: normalizeCategoryName(category) || null,
-      categorySource: category.trim() ? "MANUAL" : null,
-      status: "POSTED",
+      category: category.trim() || null,
       personId: type === "INCOME" ? person || null : null,
-      personSource: type === "INCOME" && person ? "MANUAL" : null,
       spendGroupId: group || null,
-      // Written straight to the model, so the group's budget switch is copied here (the op does it for edits).
-      outOfBudget: group && refs.groups.find((g) => g.id === group)?.keepOutOfBudget === true ? true : null,
       notes: notes.trim() || null,
     });
     setSaving(false);
-    if (r.errors?.length) return addToast({ title: "Couldn't save", description: r.errors[0].message, color: "danger" });
-    // Written straight to the model, so a new category is remembered here (the op does it for edits).
-    if (category.trim()) void rememberCategories(financeClient, [category]).then((added) => {
-        if (added.length) void refs.reload();
-      }).catch(() => {});
-    onSaved(r.data);
+    if ("error" in r) return addToast({ title: "Couldn't save", description: r.error, color: "danger" });
+    if (r.result.newCategories.length) void refs.reload();
+    if (r.result.linkedSchedule) addToast({ title: "Saved", description: `Linked to "${r.result.linkedSchedule}"`, color: "success" });
+    const { data: row } = await financeClient.models.homeFinanceTransaction.get({ id: r.result.transactionId });
+    onSaved(row);
   }
 
   return (

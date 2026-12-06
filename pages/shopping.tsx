@@ -111,11 +111,8 @@ export default function ShoppingPage() {
 
   async function toggleArchive(list: ShoppingList) {
     const archiving = !list.isArchived;
-    await client.models.homeShoppingList.update({
-      id: list.id,
-      isArchived: archiving,
-      archivedAt: archiving ? new Date().toISOString() : null,
-    });
+    const r = await callOp(client, archiving ? "archive_shopping_list" : "unarchive_shopping_list", { listId: list.id });
+    if ("error" in r) alert(`Couldn't ${archiving ? "archive" : "unarchive"} it: ${r.error}`);
     await loadAll();
   }
 
@@ -131,16 +128,14 @@ export default function ShoppingPage() {
   }
 
   async function toggleItem(item: ShoppingItem) {
-    await client.models.homeShoppingItem.update({
-      id: item.id,
-      isChecked: !item.isChecked,
-      checkedAt: !item.isChecked ? new Date().toISOString() : null,
-    });
+    const r = await callOp(client, item.isChecked ? "uncheck_shopping_item" : "check_shopping_item", { itemId: item.id });
+    if ("error" in r) alert(`Couldn't update it: ${r.error}`);
     await loadAll();
   }
 
   async function deleteItem(id: string) {
-    await client.models.homeShoppingItem.delete({ id });
+    const r = await callOp(client, "delete_shopping_item", { itemId: id });
+    if ("error" in r) alert(`Couldn't delete it: ${r.error}`);
     await loadAll();
   }
 
@@ -154,12 +149,16 @@ export default function ShoppingPage() {
 
   async function saveItem(onClose: () => void) {
     if (!editingItem || !formItemName.trim()) return;
-    await client.models.homeShoppingItem.update({
-      id: editingItem.id,
+    const r = await callOp(client, "update_shopping_item", {
+      itemId: editingItem.id,
       name: formItemName,
-      quantity: formItemQuantity || null,
-      notes: formItemNotes || null,
+      quantity: formItemQuantity,
+      notes: formItemNotes,
     });
+    if ("error" in r) {
+      alert(`Couldn't save it: ${r.error}`);
+      return;
+    }
     onClose();
     await loadAll();
   }
@@ -168,9 +167,8 @@ export default function ShoppingPage() {
     const checked = (itemsByList[listId] ?? []).filter((i) => i.isChecked);
     if (checked.length === 0) return;
     if (!confirm(`Remove ${checked.length} checked item${checked.length === 1 ? "" : "s"}?`)) return;
-    for (const item of checked) {
-      await client.models.homeShoppingItem.delete({ id: item.id });
-    }
+    const r = await callOp(client, "delete_shopping_item", { itemIds: checked.map((i) => i.id) });
+    if ("error" in r) alert(`Couldn't clear them: ${r.error}`);
     await loadAll();
   }
 

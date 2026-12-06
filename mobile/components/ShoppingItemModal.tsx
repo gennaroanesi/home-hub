@@ -16,7 +16,7 @@ import {
   View,
 } from "react-native";
 
-import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import type { Schema } from "../../amplify/data/resource";
 
 type Item = Schema["homeShoppingItem"]["type"];
@@ -49,14 +49,8 @@ export function ShoppingItemModal({ visible, item, onClose, onSaved }: Props) {
     }
     setBusy(true);
     try {
-      const client = getClient();
-      const { errors } = await client.models.homeShoppingItem.update({
-        id: item.id,
-        name: name.trim(),
-        quantity: quantity.trim() || null,
-        notes: notes.trim() || null,
-      });
-      if (errors?.length) throw new Error(errors[0].message);
+      const r = await callOp("update_shopping_item", { itemId: item.id, name: name.trim(), quantity, notes });
+      if ("error" in r) throw new Error(r.error);
       onSaved();
       onClose();
     } catch (err: any) {
@@ -76,11 +70,8 @@ export function ShoppingItemModal({ visible, item, onClose, onSaved }: Props) {
         onPress: async () => {
           setBusy(true);
           try {
-            const client = getClient();
-            const { errors } = await client.models.homeShoppingItem.delete({
-              id: item.id,
-            });
-            if (errors?.length) throw new Error(errors[0].message);
+            const r = await callOp("delete_shopping_item", { itemId: item.id });
+            if ("error" in r) throw new Error(r.error);
             onSaved();
             onClose();
           } catch (err: any) {

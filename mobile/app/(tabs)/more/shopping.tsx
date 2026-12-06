@@ -126,13 +126,8 @@ export default function Shopping() {
       )
     );
     try {
-      const client = getClient();
-      const { errors } = await client.models.homeShoppingItem.update({
-        id: item.id,
-        isChecked: next,
-        checkedAt: next ? new Date().toISOString() : null,
-      });
-      if (errors?.length) throw new Error(errors[0].message);
+      const r = await callOp(next ? "check_shopping_item" : "uncheck_shopping_item", { itemId: item.id });
+      if ("error" in r) throw new Error(r.error);
     } catch (err: any) {
       Alert.alert("Update failed", err?.message ?? String(err));
       void loadItems(selectedListId);
@@ -185,12 +180,8 @@ export default function Shopping() {
         const trimmed = name?.trim();
         if (!trimmed || trimmed === selectedList.name) return;
         try {
-          const client = getClient();
-          const { errors } = await client.models.homeShoppingList.update({
-            id: selectedList.id,
-            name: trimmed,
-          });
-          if (errors?.length) throw new Error(errors[0].message);
+          const r = await callOp("update_shopping_list", { listId: selectedList.id, name: trimmed });
+          if ("error" in r) throw new Error(r.error);
           setLists((prev) =>
             prev.map((l) => (l.id === selectedList.id ? { ...l, name: trimmed } : l))
           );
@@ -206,13 +197,8 @@ export default function Shopping() {
   async function archiveList() {
     if (!selectedList) return;
     try {
-      const client = getClient();
-      const { errors } = await client.models.homeShoppingList.update({
-        id: selectedList.id,
-        isArchived: true,
-        archivedAt: new Date().toISOString(),
-      });
-      if (errors?.length) throw new Error(errors[0].message);
+      const r = await callOp("archive_shopping_list", { listId: selectedList.id });
+      if ("error" in r) throw new Error(r.error);
       // Drop the archived list from the picker; pick another if any.
       setLists((prev) => {
         const next = prev.filter((l) => l.id !== selectedList.id);
@@ -266,17 +252,10 @@ export default function Shopping() {
         const trimmed = name?.trim();
         if (!trimmed) return;
         try {
-          const client = getClient();
-          const { data, errors } = await client.models.homeShoppingList.create({
-            name: trimmed,
-            sortOrder: lists.length,
-            isArchived: false,
-          });
-          if (errors?.length) throw new Error(errors[0].message);
-          if (data) {
-            setLists((prev) => [...prev, data]);
-            setSelectedListId(data.id);
-          }
+          const r = await callOp("create_shopping_list", { name: trimmed });
+          if ("error" in r) throw new Error(r.error);
+          await loadLists();
+          setSelectedListId(r.result.listId);
         } catch (err: any) {
           Alert.alert("Create failed", err?.message ?? String(err));
         }
@@ -297,10 +276,8 @@ export default function Shopping() {
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              await Promise.all(
-                checked.map((i) => client.models.homeShoppingItem.delete({ id: i.id }))
-              );
+              const r = await callOp("delete_shopping_item", { itemIds: checked.map((i) => i.id) });
+              if ("error" in r) throw new Error(r.error);
               setItems((prev) => prev.filter((i) => !i.isChecked));
             } catch (err: any) {
               Alert.alert("Clear failed", err?.message ?? String(err));

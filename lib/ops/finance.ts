@@ -2327,6 +2327,93 @@ export const importFinanceTransactions = defineOp({
   },
 });
 
+export const addFinanceTransaction = defineOp({
+  name: "add_finance_transaction",
+  domain: "finance",
+  access: "write",
+  description:
+    "Record a transaction by hand on an account the bank sync doesn't reach (cash, a card without SimpleFIN). Like an imported row: " +
+    "with no category the rules pick one, a refund takes its purchase's category / budget / spend group, and a payment links to its scheduled bill. " +
+    "amount is a plain number; type says which way the money went.",
+  input: z.object({
+    accountId: z.string(),
+    type: z.enum(["EXPENSE", "INCOME"]).describe("EXPENSE = money out, INCOME = money in"),
+    amount: z.number().refine((n) => n !== 0, "amount can't be 0"),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    description: z.string().nullable().optional(),
+    category: z.string().nullable().optional().describe("Leave out to let the rules pick"),
+    personId: z.string().nullable().optional().describe("Money in: who it's from (contributor)"),
+    spendGroupId: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+  }),
+  output: z.object({ transactionId: z.string(), category: z.string().nullable(), linkedSchedule: z.string().nullable(), newCategories: z.array(z.string()) }),
+  async run(ctx, input) {
+    const accounts = await listAccounts(ctx.client);
+    const account = accounts.find((a: any) => a.id === input.accountId);
+    if (!account) throw new OpError(`No account ${input.accountId}`);
+    if (account.simplefinAccountId) throw new OpError(`${account.name} syncs from SimpleFIN; its transactions come from the bank`);
+    const amount = normalizeAmountSign(input.amount, input.type);
+    const description = input.description?.trim() || null;
+    const manualCategory = normalizeCategoryName(input.category ?? "") || null;
+    const draft: any = { accountId: account.id, type: input.type, amount, date: input.date, description: description ?? "" };
+    let category = manualCategory;
+    let categorySource: string | null = manualCategory ? "MANUAL" : null;
+    let ledger: string | null = null;
+    let spendGroupId = input.spendGroupId || null;
+    let outOfBudget: boolean | null = null;
+    let notes = input.notes?.trim() || null;
+    if (!manualCategory) {
+      const hit = classify({ accountId: account.id, type: input.type, description: description ?? "", amount }, rulesFromDbRows(await listCategoryRules(ctx.client)));
+      if (hit.category) [category, categorySource] = [hit.category, "RULE"];
+      ledger = hit.ledger ?? null;
+      draft.category = category;
+      if (mayBeRefund(draft)) {
+        const purchase = findRefundPurchase(draft, await listAccountTransactions(ctx.client, account.id));
+        if (purchase) {
+          const f = refundFields(purchase);
+          [category, categorySource] = [f.category, "RULE"];
+          if (f.ledger) ledger = f.ledger;
+          if (!spendGroupId) [spendGroupId, outOfBudget] = [f.spendGroupId, f.outOfBudget ?? null];
+          notes = notes ?? refundNote(purchase);
+        }
+      }
+    }
+    if (input.spendGroupId) {
+      const { data: g } = await ctx.client.models.homeFinanceSpendGroup.get({ id: input.spendGroupId });
+      if (!g) throw new OpError(`No spend group ${input.spendGroupId}`);
+      outOfBudget = g.keepOutOfBudget === true ? true : null;
+    }
+    const r = await ctx.client.models.homeFinanceTransaction.create({
+      accountId: account.id,
+      amount,
+      type: input.type,
+      date: input.date,
+      description,
+      category,
+      categorySource,
+      ...(ledger ? { ledger, ledgerSource: "RULE" } : {}),
+      status: "POSTED",
+      personId: input.type === "INCOME" ? input.personId || null : null,
+      personSource: input.type === "INCOME" && input.personId ? "MANUAL" : null,
+      spendGroupId,
+      outOfBudget,
+      notes,
+    });
+    if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Couldn't save");
+    const newCategories = manualCategory ? await rememberCategories(ctx.client, [manualCategory]) : [];
+    let linkedSchedule: string | null = null;
+    const schedules = (await listSchedules(ctx.client)).filter((x: any) => x.active !== false && x.accountId === account.id);
+    if (schedules.length) {
+      const plan = planScheduleLinks([r.data], schedules);
+      if (plan.length) {
+        await applyScheduleLinks(ctx, plan, accounts);
+        linkedSchedule = plan[0].rule.description ?? null;
+      }
+    }
+    return { transactionId: r.data.id, category, linkedSchedule, newCategories };
+  },
+});
+
 export const purgeFinanceBudgetTrash = defineOp({
   name: "purge_finance_budget_trash",
   domain: "finance",
@@ -2464,6 +2551,7 @@ export const listPaychecksOp = defineOp({
 });
 
 export const financeOps = [
+  addFinanceTransaction,
   getFinanceSummary,
   getFinanceBudget,
   listFinanceGoals,

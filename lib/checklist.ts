@@ -275,3 +275,10 @@ export function moveToSectionPatch(
   const there = items.filter((i) => i.id !== itemId && (i.section || null) === section);
   return { section, sortOrder: there.length ? Math.max(...there.map((i) => i.sortOrder ?? 0)) + 1 : 0 };
 }
+
+/** A new item's sortOrder: last in its section (null = General), else last in the list. */
+export function nextItemSortOrder(items: Pick<ChecklistItem, "section" | "sortOrder">[], section: string | null): number {
+  const there = items.filter((i) => (i.section || null) === section);
+  const pool = there.length ? there : items;
+  return pool.length ? Math.max(...pool.map((i) => i.sortOrder ?? 0)) + 1 : 0;
+}

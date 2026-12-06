@@ -253,3 +253,109 @@ describe("delete_conversation", () => {
     expect(f.rows("homeAgentMessage").map((m) => m.id)).toEqual(["m2"]);
   });
 });
+
+describe("add_finance_transaction", () => {
+  it("refuses a SimpleFIN account; the rules categorize, and a picked spend group carries keep-out", async () => {
+    const f = fakeCtx({
+      homeFinanceAccount: [
+        { id: "bank", name: "Checking", simplefinAccountId: "sf1" },
+        { id: "heb", name: "H-E-B card" },
+      ],
+      homeFinanceCategoryRule: [{ id: "r1", pattern: "H-E-B", category: "Groceries", active: true, sortOrder: 1 }],
+      homeFinanceSpendGroup: [{ id: "trip", name: "Rome", keepOutOfBudget: true }],
+    });
+    const refused: any = await runOp(f.ctx, "add_finance_transaction", { accountId: "bank", type: "EXPENSE", amount: 10, date: "2026-12-01" });
+    expect(refused.error).toMatch(/syncs from SimpleFIN/);
+    const ok: any = await runOp(f.ctx, "add_finance_transaction", { accountId: "heb", type: "EXPENSE", amount: 42.5, date: "2026-12-01", description: "H-E-B #12" });
+    expect(ok.result.category).toBe("Groceries");
+    expect(f.tables.homeFinanceTransaction.get(ok.result.transactionId)).toMatchObject({ amount: -42.5, categorySource: "RULE", status: "POSTED" });
+    const grouped: any = await runOp(f.ctx, "add_finance_transaction", { accountId: "heb", type: "EXPENSE", amount: 5, date: "2026-12-02", category: "Food", spendGroupId: "trip" });
+    expect(f.tables.homeFinanceTransaction.get(grouped.result.transactionId)).toMatchObject({ category: "Food", categorySource: "MANUAL", outOfBudget: true });
+  });
+});
+
+describe("finance rule ops", () => {
+  it("adds at the top, checks the budget and accounts, moves and deletes", async () => {
+    const f = fakeCtx({
+      homePerson: household,
+      homeFinanceAccount: [{ id: "a1", name: "Joint" }],
+      homeFinanceCategoryRule: [{ id: "r1", pattern: "UBER", category: "Transport", active: true, sortOrder: 100 }],
+    });
+    expect(((await runOp(f.ctx, "save_finance_rule", { pattern: "X", category: "Fun", ledger: "nobody" })) as any).error).toMatch(/household/);
+    expect(((await runOp(f.ctx, "save_finance_rule", { pattern: "X", category: "Fun", accountIds: ["zz"] })) as any).error).toMatch(/No account zz/);
+    const made: any = await runOp(f.ctx, "save_finance_rule", { pattern: "NETFLIX", category: "Subscriptions", ledger: "household", accountIds: ["a1"] });
+    const rule = f.tables.homeFinanceCategoryRule.get(made.result.rule.id);
+    expect(rule.sortOrder).toBeLessThan(100);
+    expect(rule).toMatchObject({ ledger: "household", accountIds: ["a1"], active: true });
+    await runOp(f.ctx, "move_finance_rule", { ruleId: rule.id, direction: "down" });
+    const order = f.rows("homeFinanceCategoryRule").sort((a, b) => a.sortOrder - b.sortOrder).map((r) => r.id);
+    expect(order).toEqual(["r1", rule.id]);
+    await runOp(f.ctx, "delete_finance_rule", { ruleId: "r1" });
+    expect(f.rows("homeFinanceCategoryRule").map((r) => r.id)).toEqual([rule.id]);
+    expect(((await runOp(f.ctx, "copy_default_finance_rules", {})) as any).error).toMatch(/already/);
+  });
+});
+
+describe("checklist ops", () => {
+  it("creates, adds items last in their section, toggles and removes in batches", async () => {
+    const f = fakeCtx({ homeTrip: [{ id: "t1", name: "Rome" }] });
+    const made: any = await runOp(f.ctx, "manage_checklist", { action: "create", entityType: "TRIP", entityId: "t1", name: "Packing" });
+    const id = made.result.checklistId;
+    await runOp(f.ctx, "manage_checklist_items", { action: "add", checklistId: id, items: [{ text: "Passport", section: "Docs" }, { text: "Socks", section: "Clothes" }] });
+    await runOp(f.ctx, "manage_checklist_items", { action: "add", checklistId: id, text: "Visa", section: "Docs" });
+    const items = f.rows("homeChecklistItem");
+    const passport = items.find((i) => i.text === "Passport");
+    const visa = items.find((i) => i.text === "Visa");
+    expect(visa.sortOrder).toBeGreaterThan(passport.sortOrder);
+    const t: any = await runOp(f.ctx, "manage_checklist_items", { action: "toggle", checklistId: id, items: [{ itemId: passport.id }, { itemId: visa.id, done: false }] });
+    expect(t.result.changed.map((c: any) => c.isDone)).toEqual([true, false]);
+    expect(f.tables.homeChecklistItem.get(passport.id).doneAt).toBeTruthy();
+    expect(((await runOp(f.ctx, "manage_checklist_items", { action: "toggle", checklistId: id, itemId: "nope" })) as any).error).toMatch(/No item nope/);
+    await runOp(f.ctx, "manage_checklist_items", { action: "remove", checklistId: id, items: [{ itemId: passport.id }, { itemId: visa.id }] });
+    expect(f.rows("homeChecklistItem").map((i) => i.text)).toEqual(["Socks"]);
+  });
+
+  it("archives, and only a template is added to every trip", async () => {
+    const f = fakeCtx({ homeChecklist: [{ id: "c1", name: "Packing", entityType: "TRIP", entityId: "t1" }] });
+    await runOp(f.ctx, "manage_checklist", { action: "archive", checklistId: "c1" });
+    expect(f.tables.homeChecklist.get("c1").archivedAt).toBeTruthy();
+    expect(((await runOp(f.ctx, "manage_checklist", { action: "set_auto_attach", checklistId: "c1" })) as any).error).toMatch(/Only a template/);
+  });
+});
+
+describe("shopping edit ops", () => {
+  it("creates lists last, archives by name, checks and clears items", async () => {
+    const f = fakeCtx({
+      homeShoppingList: [{ id: "s", name: "Supermarket", sortOrder: 3 }],
+      homeShoppingItem: [
+        { id: "i1", listId: "s", name: "Milk", isChecked: false },
+        { id: "i2", listId: "s", name: "Eggs", isChecked: false },
+      ],
+    });
+    const made: any = await runOp(f.ctx, "create_shopping_list", { name: "Home Depot", emoji: "🔨" });
+    expect(f.tables.homeShoppingList.get(made.result.listId).sortOrder).toBe(4);
+    await runOp(f.ctx, "archive_shopping_list", { listName: "home dep" });
+    expect(f.tables.homeShoppingList.get(made.result.listId)).toMatchObject({ isArchived: true });
+    expect(((await runOp(f.ctx, "archive_shopping_list", { listName: "home dep" })) as any).error).toMatch(/No active list/);
+    await runOp(f.ctx, "unarchive_shopping_list", { listName: "Home Depot" });
+    expect(f.tables.homeShoppingList.get(made.result.listId)).toMatchObject({ isArchived: false, archivedAt: null });
+    await runOp(f.ctx, "check_shopping_item", { itemId: "i1" });
+    expect(f.tables.homeShoppingItem.get("i1").checkedAt).toBeTruthy();
+    await runOp(f.ctx, "update_shopping_item", { itemId: "i2", quantity: "12", notes: "" });
+    expect(f.tables.homeShoppingItem.get("i2")).toMatchObject({ quantity: "12", notes: null });
+    await runOp(f.ctx, "delete_shopping_item", { itemIds: ["i1", "i2"] });
+    expect(f.rows("homeShoppingItem")).toHaveLength(0);
+  });
+});
+
+describe("delete_business", () => {
+  it("deletes the business and its notes", async () => {
+    const f = fakeCtx({
+      homeBusiness: [{ id: "b1", name: "Plumber" }],
+      homeNote: [{ id: "n1", parentType: "BUSINESS", parentId: "b1", content: "x" }],
+    });
+    const r: any = await runOp(f.ctx, "delete_business", { businessId: "b1" });
+    expect(r.error).toBeUndefined();
+    expect(f.rows("homeBusiness")).toHaveLength(0);
+  });
+});

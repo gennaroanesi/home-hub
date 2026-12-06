@@ -16,6 +16,7 @@ import {
 } from "@heroui/modal";
 
 import type { Schema } from "@/amplify/data/resource";
+import { callOp } from "@/lib/ops-client";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -48,18 +49,12 @@ export function ShoppingListModal({
 
   async function saveList(onClose: () => void) {
     if (!formListName.trim()) return;
-    if (list) {
-      await client.models.homeShoppingList.update({
-        id: list.id,
-        name: formListName,
-        emoji: formListEmoji || null,
-      });
-    } else {
-      await client.models.homeShoppingList.create({
-        name: formListName,
-        emoji: formListEmoji || null,
-        sortOrder: nextSortOrder,
-      });
+    const r = list
+      ? await callOp(client, "update_shopping_list", { listId: list.id, name: formListName, emoji: formListEmoji })
+      : await callOp(client, "create_shopping_list", { name: formListName, emoji: formListEmoji });
+    if ("error" in r) {
+      alert(`Couldn't save the list: ${r.error}`);
+      return;
     }
     onClose();
     onSaved();

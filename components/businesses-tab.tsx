@@ -165,11 +165,11 @@ export function BusinessesTab({ client }: { client: any }) {
 
   async function remove(b: BusinessRow) {
     if (!confirm(`Delete ${b.name}?`)) return;
-    const r = await client.models.homeBusiness.delete({ id: b.id });
-    if (r.errors?.length)
+    const r = await callOp(client, "delete_business", { businessId: b.id });
+    if ("error" in r)
       addToast({
         title: "Couldn't delete",
-        description: r.errors[0].message,
+        description: r.error,
         color: "danger",
       });
     await load();

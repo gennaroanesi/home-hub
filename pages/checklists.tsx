@@ -18,6 +18,7 @@ import { Input } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
 
 import DefaultLayout from "@/layouts/default";
+import { callOp } from "@/lib/ops-client";
 import { ChecklistPanel } from "@/components/checklist-panel";
 import { listAllPages } from "@/lib/list-all";
 import {
@@ -26,7 +27,6 @@ import {
   ENTITY_TYPE_LABELS,
   ENTITY_TYPE_ORDER,
   TEMPLATE_ENTITY_ID,
-  archivePatch,
   isArchived,
   matchesArchiveFilter,
   type Checklist,
@@ -200,12 +200,8 @@ export default function ChecklistsPage() {
     const name = createName.trim();
     if (!name || !createEntityId || !createEntityType) return;
     try {
-      await client.models.homeChecklist.create({
-        entityType: createEntityType as any,
-        entityId: createEntityId,
-        name,
-        sortOrder: 0,
-      });
+      const res = await callOp(client, "manage_checklist", { action: "create", entityType: createEntityType as any, entityId: createEntityId, name });
+      if ("error" in res) throw new Error(res.error);
       setShowCreate(false);
       setCreateName("");
       setCreateEntityId("");
@@ -221,16 +217,12 @@ export default function ChecklistsPage() {
   async function toggleArchiveEntity(entityId: string) {
     const group = checklists.filter((c) => c.entityId === entityId);
     const archive = group.some((c) => !isArchived(c));
-    const now = new Date().toISOString();
     setArchivingEntity(entityId);
     try {
-      await Promise.all(
-        group
-          .filter((c) => isArchived(c) !== archive)
-          .map((c) =>
-            client.models.homeChecklist.update({ id: c.id, ...archivePatch(archive, new Date(now)) }),
-          ),
-      );
+      for (const c of group.filter((c) => isArchived(c) !== archive)) {
+        const res = await callOp(client, "manage_checklist", { action: archive ? "archive" : "unarchive", checklistId: c.id });
+        if ("error" in res) throw new Error(res.error);
+      }
       setPanelVersion((v) => ({ ...v, [entityId]: (v[entityId] ?? 0) + 1 }));
       await loadAll();
     } catch (err) {
