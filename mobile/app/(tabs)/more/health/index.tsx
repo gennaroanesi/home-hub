@@ -548,7 +548,7 @@ function CareList({
               <Text style={styles.rowMeta}>
                 {c.category ? `${CARE_CATEGORY_LABELS[c.category as CareCategory]} · ` : ""}
                 <Text style={(booked || done) && styles.rowMetaStrong}>{when}</Text>
-                {c.visitId ? "  📅" : ""}
+                {c.visitId || c.eventId ? "  📅" : ""}
               </Text>
               {(booked || done) && <Text style={styles.rowMetaQuiet}>window {window}</Text>}
               {!!c.notes && (

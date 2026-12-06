@@ -11,6 +11,7 @@
 
 import { cascadeDeleteNotesFor } from "./note-parent";
 import { ymdInTimezone } from "./pregnancy";
+import { listAllPages } from "./list-all";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DataClient = any;
@@ -667,11 +668,14 @@ export async function saveCareItem(
     withVisit?: boolean;
     /** YYYY-MM-DD, for DONE. */
     completedAt?: string | null;
+    /** A calendar event already on the calendar this item is (undefined = leave as is, null = unlink). */
+    eventId?: string | null;
     today: string;
   },
 ): Promise<{ visitId: string | null }> {
   const details = {
     ...opts.details,
+    ...(opts.eventId !== undefined ? { eventId: opts.eventId } : {}),
     title: opts.details.title.trim(),
     notes: opts.details.notes?.trim() || null,
   };
@@ -693,7 +697,8 @@ export async function saveCareItem(
       scheduledAt: opts.scheduledAt,
       personId: opts.personId,
       pregnancyId: opts.pregnancyId,
-      withVisit: opts.withVisit ?? true,
+      // Linked to an event already on the calendar: no visit (it would add a second event).
+      withVisit: (opts.withVisit ?? true) && !item.eventId,
     });
     return { visitId };
   }
@@ -703,6 +708,60 @@ export async function saveCareItem(
   }
   await setCareItemStatus(client, item.id, opts.status);
   return { visitId: null };
+}
+
+// ── Linking a care item to an event already on the calendar ─────────────────
+
+export interface LinkableEvent {
+  id: string;
+  title: string;
+  startAt: string;
+  endAt?: string | null;
+  isAllDay?: boolean | null;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Days around a care item's window whose events are offered for linking. */
+export function careEventRange(item: { windowStart: string; windowEnd: string }): { from: string; to: string } {
+  const from = new Date(Date.parse(`${item.windowStart}T00:00:00Z`) - 60 * DAY_MS).toISOString();
+  const to = new Date(Date.parse(`${item.windowEnd}T00:00:00Z`) + 120 * DAY_MS).toISOString();
+  return { from, to };
+}
+
+/** Calendar events starting between `from` and `to` (ISO), oldest first. */
+export async function loadLinkableEvents(client: DataClient, range: { from: string; to: string }): Promise<LinkableEvent[]> {
+  const rows = await listAllPages<LinkableEvent>(client.models.homeCalendarEvent, {
+    filter: { startAt: { between: [range.from, range.to] } },
+  });
+  return rows
+    .map((e) => ({ id: e.id, title: e.title, startAt: e.startAt, endAt: e.endAt ?? null, isAllDay: e.isAllDay ?? false }))
+    .sort((a, b) => a.startAt.localeCompare(b.startAt));
+}
+
+/**
+ * What linking an event does to the item: an event still ahead books it
+ * (SCHEDULED at the event's start), one already past marks it DONE that day.
+ */
+export function careStatusForEvent(
+  event: Pick<LinkableEvent, "startAt" | "isAllDay">,
+  now: Date,
+): { status: "SCHEDULED"; scheduledAt: string } | { status: "DONE"; completedAt: string } {
+  const day = event.isAllDay ? event.startAt.slice(0, 10) : ymdLocal(event.startAt);
+  const ended = event.isAllDay ? day < ymdLocal(now.toISOString()) : Date.parse(event.startAt) < now.getTime();
+  return ended ? { status: "DONE", completedAt: day } : { status: "SCHEDULED", scheduledAt: event.startAt };
+}
+
+/** "Tue, Jan 12, 2027, 9:30 AM" (all-day: just the date). */
+export function linkableEventWhen(e: Pick<LinkableEvent, "startAt" | "isAllDay">): string {
+  const d = new Date(e.isAllDay ? `${e.startAt.slice(0, 10)}T12:00:00Z` : e.startAt);
+  const date = d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: e.isAllDay ? "UTC" : HOUSEHOLD_TZ });
+  return e.isAllDay ? date : `${date}, ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: HOUSEHOLD_TZ })}`;
+}
+
+/** "Prenatal visit · Tue, Jan 12, 2027, 9:30 AM". */
+export function linkableEventLabel(e: Pick<LinkableEvent, "title" | "startAt" | "isAllDay">): string {
+  return `${e.title} · ${linkableEventWhen(e)}`;
 }
 
 /** Confirmation text for deleting a care item. */

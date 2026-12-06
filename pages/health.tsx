@@ -40,8 +40,14 @@ import {
   VISIT_KINDS,
   VISIT_KIND_LABELS,
   archiveProvider,
+  careEventRange,
   careItemDeletePrompt,
   careItemFormError,
+  careStatusForEvent,
+  linkableEventLabel,
+  linkableEventWhen,
+  loadLinkableEvents,
+  type LinkableEvent,
   createLabResult,
   defaultHealthPersonId,
   deleteCareItem,
@@ -371,8 +377,8 @@ export default function HealthPage() {
                                     · window {fmtDate(c.windowStart)} – {fmtDate(c.windowEnd)}
                                   </span>
                                 )}
-                                {c.visitId && (
-                                  <span title="Linked visit (on the calendar)" className="inline-block ml-1 align-middle text-default-400">
+                                {(c.visitId || c.eventId) && (
+                                  <span title={c.visitId ? "Linked visit (on the calendar)" : "Linked calendar event"} className="inline-block ml-1 align-middle text-default-400">
                                     <FaCalendarCheck size={10} />
                                   </span>
                                 )}
@@ -1501,6 +1507,48 @@ function CareItemModal({
   const [optional, setOptional] = useState(false);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
+  // An event already on the calendar this item is (not a visit's own event).
+  const [eventId, setEventId] = useState<string | null>(null);
+  const [eventLabel, setEventLabel] = useState("");
+  const [pickingEvent, setPickingEvent] = useState(false);
+  const [events, setEvents] = useState<LinkableEvent[] | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const linked = editing?.eventId && !editing?.visitId ? editing.eventId : null;
+    setEventId(linked);
+    setEventLabel("");
+    setPickingEvent(false);
+    setEvents(null);
+    if (linked) {
+      client.models.homeCalendarEvent
+        .get({ id: linked })
+        .then((r) => setEventLabel(r.data ? linkableEventLabel(r.data) : "That event is no longer on the calendar"))
+        .catch(() => {});
+    }
+  }, [isOpen, editing]);
+
+  useEffect(() => {
+    if (!pickingEvent || events) return;
+    loadLinkableEvents(client, careEventRange({ windowStart: windowStart || today, windowEnd: windowEnd || today }))
+      .then(setEvents)
+      .catch((err) => {
+        setEvents([]);
+        addToast({ title: "Couldn't load the calendar", description: err?.message ?? String(err), color: "danger" });
+      });
+  }, [pickingEvent, events, windowStart, windowEnd, today]);
+
+  function pickEvent(id: string) {
+    const ev = events?.find((e) => e.id === id);
+    if (!ev) return;
+    setEventId(ev.id);
+    setEventLabel(linkableEventLabel(ev));
+    setPickingEvent(false);
+    const next = careStatusForEvent(ev, new Date());
+    setStatus(next.status);
+    if (next.status === "SCHEDULED") setScheduledAt(toLocalInput(next.scheduledAt));
+    else setCompletedAt(next.completedAt);
+  }
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1536,8 +1584,9 @@ function CareItemModal({
         details: { title, category, windowStart, windowEnd, optional, notes },
         status,
         scheduledAt: status === "SCHEDULED" ? new Date(scheduledAt).toISOString() : null,
-        withVisit: addToCalendar,
+        withVisit: addToCalendar && !eventId,
         completedAt,
+        eventId: hasVisit ? undefined : eventId,
         today,
       });
       const description = visitId ? "On the calendar as a visit." : undefined;
@@ -1608,6 +1657,10 @@ function CareItemModal({
                     <p className="text-xs text-default-500">
                       Linked to a visit — it and its calendar event move to this time.
                     </p>
+                  ) : eventId ? (
+                    <p className="text-xs text-default-500">
+                      Linked to a calendar event below. Changing this time doesn&apos;t move the event.
+                    </p>
                   ) : (
                     <label className="flex items-center gap-2 text-sm">
                       <input
@@ -1626,6 +1679,53 @@ function CareItemModal({
                   {hasVisit && (
                     <p className="text-xs text-default-500 mt-2">The linked visit is marked completed too.</p>
                   )}
+                </div>
+              )}
+
+              {!hasVisit && (
+                <div className="border border-default-200 rounded-md p-3 space-y-2">
+                  <h3 className="text-sm font-semibold">Calendar event</h3>
+                  {eventId ? (
+                    <div className="flex items-center gap-2 text-sm">
+                      <FaCalendarCheck size={12} className="text-default-400 shrink-0" />
+                      <a
+                        href={`/calendar?event=${eventId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary hover:underline min-w-0 truncate"
+                      >
+                        {eventLabel || "Linked event"}
+                      </a>
+                      <Button
+                        size="sm"
+                        variant="light"
+                        className="ml-auto"
+                        onPress={() => {
+                          setEventId(null);
+                          setEventLabel("");
+                        }}
+                      >
+                        Unlink
+                      </Button>
+                    </div>
+                  ) : pickingEvent ? (
+                    <SearchSelect
+                      label="Event on the calendar"
+                      placeholder="Search by title or date"
+                      value=""
+                      onChange={pickEvent}
+                      isLoading={!events}
+                      options={(events ?? []).map((e) => ({ key: e.id, label: e.title, detail: linkableEventWhen(e) }))}
+                      emptyContent={events ? "No events around this item's window" : "Loading…"}
+                    />
+                  ) : (
+                    <Button size="sm" variant="flat" onPress={() => setPickingEvent(true)}>
+                      Link an event already on the calendar
+                    </Button>
+                  )}
+                  <p className="text-xs text-default-400">
+                    An upcoming event books this item for its time; a past one marks it done that day.
+                  </p>
                 </div>
               )}
 

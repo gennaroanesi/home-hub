@@ -19,11 +19,18 @@ import {
 
 import { getClient } from "../../lib/amplify";
 import {
+  careEventRange,
   careItemDeletePrompt,
   careItemFormError,
+  careStatusForEvent,
   deleteCareItem,
+  linkableEventLabel,
+  loadLinkableEvents,
   saveCareItem,
+  type LinkableEvent,
 } from "../../../lib/health";
+import { OptionSheet } from "../wardrobe/shared";
+import { ACCENT } from "../finance/ui";
 import {
   CARE_CATEGORIES,
   CARE_CATEGORY_LABELS,
@@ -65,6 +72,49 @@ export function CareItemFormModal({ visible, item, presetStatus, pregnancyId, pe
   const [optional, setOptional] = useState(false);
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  // An event already on the calendar this item is (not a visit's own event).
+  const [eventId, setEventId] = useState<string | null>(null);
+  const [eventLabel, setEventLabel] = useState("");
+  const [pickingEvent, setPickingEvent] = useState(false);
+  const [events, setEvents] = useState<LinkableEvent[] | null>(null);
+
+  useEffect(() => {
+    if (!visible) return;
+    const linked = item?.eventId && !item?.visitId ? item.eventId : null;
+    setEventId(linked);
+    setEventLabel("");
+    setPickingEvent(false);
+    setEvents(null);
+    if (linked) {
+      getClient()
+        .models.homeCalendarEvent.get({ id: linked })
+        .then((r) => setEventLabel(r.data ? linkableEventLabel(r.data) : "That event is no longer on the calendar"))
+        .catch(() => {});
+    }
+  }, [visible, item]);
+
+  function openEventPicker() {
+    setPickingEvent(true);
+    if (events) return;
+    loadLinkableEvents(getClient(), careEventRange({ windowStart: windowStart || today, windowEnd: windowEnd || today }))
+      .then(setEvents)
+      .catch((err) => {
+        setPickingEvent(false);
+        Alert.alert("Couldn't load the calendar", err?.message ?? String(err));
+      });
+  }
+
+  function pickEvent(id: string) {
+    const ev = events?.find((e) => e.id === id);
+    setPickingEvent(false);
+    if (!ev) return;
+    setEventId(ev.id);
+    setEventLabel(linkableEventLabel(ev));
+    const next = careStatusForEvent(ev, new Date());
+    setStatus(next.status);
+    if (next.status === "SCHEDULED") setScheduledAt(next.scheduledAt);
+    else setCompletedAt(next.completedAt);
+  }
 
   useEffect(() => {
     if (!visible) return;
@@ -98,8 +148,9 @@ export function CareItemFormModal({ visible, item, presetStatus, pregnancyId, pe
         details: { title, category, windowStart, windowEnd, optional, notes },
         status,
         scheduledAt: status === "SCHEDULED" ? scheduledAt : null,
-        withVisit: addToCalendar,
+        withVisit: addToCalendar && !eventId,
         completedAt,
+        eventId: hasVisit ? undefined : eventId,
         today,
       });
       onSaved();
@@ -165,6 +216,8 @@ export function CareItemFormModal({ visible, item, presetStatus, pregnancyId, pe
               <DateTimeField value={scheduledAt} onChange={setScheduledAt} disabled={busy} />
               {hasVisit ? (
                 <Text style={formStyles.hint}>Linked to a visit — it and its calendar event move to this time.</Text>
+              ) : eventId ? (
+                <Text style={formStyles.hint}>Linked to a calendar event below. Changing this time doesn't move the event.</Text>
               ) : (
                 <View style={[formStyles.switchRow, { marginTop: 6 }]}>
                   <Text style={formStyles.switchLabel}>Add to the calendar as a visit</Text>
@@ -178,6 +231,34 @@ export function CareItemFormModal({ visible, item, presetStatus, pregnancyId, pe
               <Text style={formStyles.label}>Done on</Text>
               <DateField value={completedAt} onChange={setCompletedAt} disabled={busy} />
               {hasVisit && <Text style={formStyles.hint}>The linked visit is marked completed too.</Text>}
+            </>
+          )}
+
+          {!hasVisit && (
+            <>
+              <Text style={formStyles.label}>Calendar event</Text>
+              {eventId ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <Text style={{ flex: 1, fontSize: 15 }}>📅 {eventLabel || "Linked event"}</Text>
+                  <Pressable
+                    onPress={() => {
+                      setEventId(null);
+                      setEventLabel("");
+                    }}
+                    disabled={busy}
+                    hitSlop={8}
+                  >
+                    <Text style={{ color: ACCENT, fontWeight: "600" }}>Unlink</Text>
+                  </Pressable>
+                </View>
+              ) : (
+                <Pressable onPress={openEventPicker} disabled={busy}>
+                  <Text style={{ color: ACCENT, fontWeight: "600", fontSize: 15 }}>
+                    {pickingEvent && !events ? "Loading the calendar…" : "Link an event already on the calendar"}
+                  </Text>
+                </Pressable>
+              )}
+              <Text style={formStyles.hint}>An upcoming event books this item for its time; a past one marks it done that day.</Text>
             </>
           )}
 
@@ -218,6 +299,14 @@ export function CareItemFormModal({ visible, item, presetStatus, pregnancyId, pe
             </>
           )}
         </ScrollView>
+        <OptionSheet
+          visible={pickingEvent && !!events}
+          title="Event on the calendar"
+          options={(events ?? []).map((e) => ({ value: e.id, label: linkableEventLabel(e) }))}
+          selected={eventId}
+          onPick={pickEvent}
+          onClose={() => setPickingEvent(false)}
+        />
       </KeyboardAvoidingView>
     </Modal>
   );

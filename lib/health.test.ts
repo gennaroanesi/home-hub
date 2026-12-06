@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
+  careEventRange,
+  careStatusForEvent,
+  linkableEventWhen,
   careItemFormError,
   cleanProviderPhones,
   defaultHealthPersonId,
@@ -244,5 +247,70 @@ describe("saveCareItem", () => {
       today: "2026-11-15",
     });
     expect(client.tables.homeCareItem.get(item.id)).toMatchObject({ status: "NOT_APPLICABLE", scheduledAt: null, completedAt: null });
+  });
+});
+
+describe("linking a care item to a calendar event", () => {
+  const now = new Date("2026-12-06T18:00:00Z");
+
+  it("an upcoming event books the item at its start", () => {
+    expect(careStatusForEvent({ startAt: "2026-12-10T15:30:00.000Z" }, now)).toEqual({ status: "SCHEDULED", scheduledAt: "2026-12-10T15:30:00.000Z" });
+  });
+
+  it("a past event marks it done that (local) day", () => {
+    // 02:00 UTC on the 3rd is the evening of the 2nd in Chicago.
+    expect(careStatusForEvent({ startAt: "2026-12-03T02:00:00.000Z" }, now)).toEqual({ status: "DONE", completedAt: "2026-12-02" });
+  });
+
+  it("an all-day event today still counts as upcoming", () => {
+    expect(careStatusForEvent({ startAt: "2026-12-06T00:00:00.000Z", isAllDay: true }, now).status).toBe("SCHEDULED");
+    expect(careStatusForEvent({ startAt: "2026-12-05T00:00:00.000Z", isAllDay: true }, now)).toEqual({ status: "DONE", completedAt: "2026-12-05" });
+  });
+
+  it("offers events from two months before the window to four after", () => {
+    expect(careEventRange({ windowStart: "2027-03-01", windowEnd: "2027-03-15" })).toEqual({
+      from: "2026-12-31T00:00:00.000Z",
+      to: "2027-07-13T00:00:00.000Z",
+    });
+  });
+
+  it("labels events in household time", () => {
+    expect(linkableEventWhen({ startAt: "2026-12-10T15:30:00.000Z" })).toBe("Thu, Dec 10, 2026, 9:30 AM");
+    expect(linkableEventWhen({ startAt: "2026-12-10T00:00:00.000Z", isAllDay: true })).toBe("Thu, Dec 10, 2026");
+  });
+
+  it("scheduling an item linked to an event adds no visit", async () => {
+    const client = fakeClient();
+    const { data: ev } = await client.models.homeCalendarEvent.create({ title: "OB appointment", startAt: "2027-01-10T16:00:00.000Z" });
+    const { visitId } = await saveCareItem(client, {
+      pregnancyId: "preg",
+      personId: "p1",
+      details: { title: "Glucose screening", category: "LAB", windowStart: "2027-01-01", windowEnd: "2027-01-28", optional: false },
+      status: "SCHEDULED",
+      scheduledAt: "2027-01-10T16:00:00.000Z",
+      withVisit: true,
+      eventId: ev.id,
+      today: "2026-11-15",
+    });
+    expect(visitId).toBeNull();
+    expect(client.tables.homeMedicalVisit.size).toBe(0);
+    expect(client.tables.homeCalendarEvent.size).toBe(1);
+    const [item] = [...client.tables.homeCareItem.values()];
+    expect(item).toMatchObject({ eventId: ev.id, status: "SCHEDULED", scheduledAt: "2027-01-10T16:00:00.000Z" });
+  });
+
+  it("unlinking clears the event", async () => {
+    const client = fakeClient();
+    const { data: item } = await client.models.homeCareItem.create({ title: "Flu shot", status: "UPCOMING", eventId: "ev1" });
+    await saveCareItem(client, {
+      itemId: item.id,
+      pregnancyId: "preg",
+      personId: "p1",
+      details: { title: "Flu shot", category: "VACCINE", windowStart: "2026-10-01", windowEnd: "2027-03-31", optional: false },
+      status: "UPCOMING",
+      eventId: null,
+      today: "2026-11-15",
+    });
+    expect(client.tables.homeCareItem.get(item.id).eventId).toBeNull();
   });
 });
