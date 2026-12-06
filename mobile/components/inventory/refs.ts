@@ -11,7 +11,7 @@ import { callOp } from "../../lib/ops";
 import { householdMembers } from "../../lib/household";
 import { roomLabel } from "../../../lib/floorplan";
 import { listAllPages } from "../../../lib/list-all";
-import type { InventoryCategory, InventoryItem } from "./ItemFormModal";
+import type { InventoryCategory, InventoryName } from "./ItemFormModal";
 
 export interface InventoryRefs {
   categories: InventoryCategory[];
@@ -77,7 +77,8 @@ export function openInventoryItem(id: string) {
 }
 
 /** Every item, for the form's "installed on" picker (a list screen only has its own slice). */
-export async function loadAllInventoryItems(): Promise<InventoryItem[]> {
-  const r = await callOp("list_inventory", { status: "ALL", limit: 1000 });
+/** Every item by name, for the form's "installed on" picker (list_inventory_names: small, no details). */
+export async function loadAllInventoryItems(): Promise<InventoryName[]> {
+  const r = await callOp("list_inventory_names", {});
   return "error" in r ? [] : r.result.items;
 }

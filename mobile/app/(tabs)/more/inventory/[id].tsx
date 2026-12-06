@@ -17,8 +17,8 @@ import { resizedImageUrl } from "../../../../lib/image";
 import { DETAIL_SPECS, formatDetailValue, type DetailType } from "../../../../../lib/inventory-details";
 import { ACQUIRED_VIA_LABELS, formatUsd } from "../../../../../lib/inventory";
 import { ACCENT, Card, FinanceHeader, HeaderButton, WARN, fs, type OpResultOf } from "../../../../components/finance/ui";
-import { ItemFormModal } from "../../../../components/inventory/ItemFormModal";
-import { openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
+import { ItemFormModal, type InventoryName } from "../../../../components/inventory/ItemFormModal";
+import { loadAllInventoryItems, openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
 import { NotesText } from "../../../../components/NotesField";
 import { getClient } from "../../../../lib/amplify";
 import { openFinancePdf } from "../../../../components/finance/paycheck-screen-pdf";
@@ -33,7 +33,7 @@ export default function InventoryItemScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const refs = useInventoryRefs();
   const [d, setD] = useState<Detail | null>(null);
-  const [all, setAll] = useState<Detail["item"][]>([]);
+  const [all, setAll] = useState<InventoryName[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -54,8 +54,7 @@ export default function InventoryItemScreen() {
   // The edit form's "installed on" picker needs the other items.
   async function openEdit() {
     if (all.length === 0) {
-      const r = await callOp("list_inventory", { status: "ALL", limit: 1000 });
-      if (!("error" in r)) setAll(r.result.items);
+      setAll(await loadAllInventoryItems());
     }
     setEditing(true);
   }

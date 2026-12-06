@@ -11,7 +11,7 @@ import { approveDrafts } from "../inventory";
 import { DETAIL_SPECS, DETAIL_TYPES, detailSpec, detailSummary, type DetailField, type DetailType } from "../inventory-details";
 import { caliberKey, caliberTotals, planAmmoUse, thresholdChanges, lotsOldestFirst } from "../inventory-ammo";
 import { createItem, deleteItem, detailTypeOfCategory, loadInventoryStore, moveItemTable, tableForCategory, updateItem, upsertDetail, type InventoryStore, type StoreItem } from "../inventory-store";
-import { categoryAndDescendants, categoryTree, isLowStock, matchCategory, sizeRank, wishlistSummary } from "../inventory";
+import { categoryAndDescendants, categoryTree, isLowStock, matchCategory, sizeRank, spentTotal, wishlistSummary } from "../inventory";
 import { decodeBase64Image } from "../inventory-images";
 import { matchRoom, roomAndDescendants, roomLabel } from "../floorplan";
 import { babyProfileFor, ymdInTimezone } from "../pregnancy";
@@ -341,7 +341,7 @@ export const listInventory = defineOp({
   description:
     "Search the inventory: things we own, the wishlist (also the private baby registry), drafts from photos, and sold / given-away items. Each item has a room (from the house map) plus a free-text spot within it, so this answers 'where is the breast pump?' and 'what's in the garage?'. Also 'size 0-3M sleepers?', 'what's left on the baby wishlist and what will it cost?', 'how many diapers do we have?', 'what's running low?', 'which lenses do I have?', 'what PLA colors do I have?'. Items carry their category's detail fields (clothing, consumable, firearm, ammo, filament, instrument, photography, electronic) in `details` and a one-line `summary`. Firearms and ammo are owner-only: they're only returned to their owner, never in a group chat. For ammo totals use get_ammo_summary.",
   input: z.object({
-    status: z.enum([...STATUSES, "ALL"]).optional().describe("Default OWNED. WISHLIST = things to get; DRAFT = identified from a photo, not approved yet."),
+    status: z.enum([...STATUSES, "PAST", "ALL"]).optional().describe("Default OWNED. WISHLIST = things to get; DRAFT = identified from a photo, not approved yet; PAST = sold or given away."),
     category: z.string().optional().describe("Category name or path ('Clothing', 'Clothing > Baby'); includes its subcategories."),
     categoryId: z.string().optional().describe("Apps: a category id (with its subcategories), or 'none' for uncategorized items."),
     roomId: z.string().optional().describe("Apps: a room id (with the closets inside it), or 'none' for items with no room."),
@@ -353,10 +353,15 @@ export const listInventory = defineOp({
     lowStockOnly: z.boolean().optional().describe("Only consumables at or below their low-stock level."),
     partsOf: z.string().optional().describe("Only the parts installed on this item (id or name)."),
     limit: z.number().int().min(1).max(1000).optional().describe("Default 100."),
+    offset: z.number().int().min(0).optional().describe("Apps: skip this many matches (the previous page's nextOffset)."),
   }),
   output: z.object({
     count: z.number().describe("Matches before the limit"),
+    nextOffset: z.number().nullable().describe("Pass as offset for the next page; null = that was the last"),
     wishlist: z.object({ count: z.number(), estimatedTotal: z.number(), missingPrice: z.number() }).partial().passthrough().nullable(),
+    spent: z.number().describe("What the matches that were bought cost (price paid × quantity), all pages"),
+    categoryCounts: z.record(z.string(), z.number()).describe("Matches per categoryId ('none' = uncategorized), all pages"),
+    detailTypes: z.array(z.string()).describe("Detail types among the matches"),
     items: z.array(ItemOut),
     hiddenPrivate: z.boolean().describe("True in a group chat or when the caller is unknown: owner-only items were left out"),
   }),
@@ -387,10 +392,13 @@ export const listInventory = defineOp({
       parentId = parent.id;
     }
     const out = itemOutFactory(store, roomRows, folks, petRows);
+    // Category tree order (as the apps group them), uncategorized last.
+    const treeIndex = new Map(categoryTree(store.categories).map((n, k) => [n.category.id, k]));
+    const treeOrder = (id: string | null | undefined) => (id ? (treeIndex.get(id) ?? treeIndex.size) : treeIndex.size);
     const q = (input.query ?? "").toLowerCase().trim();
     const size = (input.size ?? "").toLowerCase().trim();
     const rows = store.items
-      .filter((i) => status === "ALL" || i.status === status)
+      .filter((i) => status === "ALL" || i.status === status || (status === "PAST" && (i.status === "SOLD" || i.status === "GIVEN_AWAY")))
       .filter((i) => !categoryIds || (categoryIds.size === 0 ? !i.categoryId || !store.nodes.has(i.categoryId) : !!i.categoryId && categoryIds.has(i.categoryId)))
       .filter((i) => !input.detailType || detailTypeOfCategory(store.nodes, i.categoryId) === input.detailType)
       .filter((i) => !roomIds || (roomIds.size === 0 ? !i.roomId : !!i.roomId && roomIds.has(i.roomId)))
@@ -405,7 +413,7 @@ export const listInventory = defineOp({
       .map(out)
       .filter((o) => {
         if (!q) return true;
-        const hay = [o.name, o.brand, o.notes, o.category, o.room, o.location, ...o.tags, o.summary, ...Object.values(o.details ?? {}).filter((v) => typeof v === "string")]
+        const hay = [o.name, o.brand, o.notes, o.category, o.room, o.location, ...o.tags, o.summary, o.parentName, ...Object.values(o.details ?? {}).filter((v) => typeof v === "string")]
           .filter(Boolean)
           .join(" ")
           .toLowerCase();
@@ -413,12 +421,69 @@ export const listInventory = defineOp({
       })
       .filter((o) => !size || String(o.details?.size ?? "").toLowerCase() === size)
       .filter((o) => !input.lowStockOnly || o.lowStock === true)
-      .sort((a, b) => (a.category ?? "").localeCompare(b.category ?? "") || sizeRank(a.details?.size as string) - sizeRank(b.details?.size as string) || a.name.localeCompare(b.name));
+      .sort(
+        (a, b) =>
+          treeOrder(a.categoryId) - treeOrder(b.categoryId) ||
+          (status === "WISHLIST" ? Number(a.priority !== "MUST_HAVE") - Number(b.priority !== "MUST_HAVE") : 0) ||
+          sizeRank(a.details?.size as string) - sizeRank(b.details?.size as string) ||
+          a.name.localeCompare(b.name),
+      );
+    const offset = input.offset ?? 0;
+    const limit = input.limit ?? 100;
+    const categoryCounts: Record<string, number> = {};
+    for (const o of rows) {
+      const k = o.categoryId && store.nodes.has(o.categoryId) ? o.categoryId : "none";
+      categoryCounts[k] = (categoryCounts[k] ?? 0) + 1;
+    }
     return {
       count: rows.length,
+      nextOffset: offset + limit < rows.length ? offset + limit : null,
       wishlist: status === "WISHLIST" ? (wishlistSummary(rows) as any) : null,
-      items: rows.slice(0, input.limit ?? 100),
+      spent: Math.round(spentTotal(rows) * 100) / 100,
+      categoryCounts,
+      detailTypes: [...new Set(rows.map((o) => o.detailType).filter((t): t is string => !!t))],
+      items: rows.slice(offset, offset + limit),
       hiddenPrivate: !viewer.username,
+    };
+  },
+});
+
+// ── list_inventory_names ─────────────────────────────────────────────────────
+
+export const listInventoryNames = defineOp({
+  name: "list_inventory_names",
+  domain: "inventory",
+  access: "read",
+  description:
+    "Every inventory item, all statuses, with just its id, name, category, status and what it's installed on: for pickers (\"installed on\") and per-category counts. Small on purpose; use list_inventory for the details.",
+  input: z.object({}),
+  output: z.object({
+    items: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        categoryId: z.string().nullable(),
+        category: z.string().nullable().describe("Its category path"),
+        parentItemId: z.string().nullable(),
+        status: z.string().nullable(),
+      }),
+    ),
+  }),
+  async run(ctx) {
+    const folks = await people(ctx);
+    const viewer = await viewerOf(ctx, folks);
+    const store = await loadInventoryStore(ctx.client, { viewer: viewer.username, details: false });
+    return {
+      items: store.items
+        .map((i) => ({
+          id: i.id,
+          name: i.name,
+          categoryId: i.categoryId ?? null,
+          category: (i.categoryId && store.nodes.get(i.categoryId)?.path) || null,
+          parentItemId: i.parentItemId ?? null,
+          status: i.status ?? null,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     };
   },
 });
@@ -1173,6 +1238,7 @@ export const saveAmmoThreshold = defineOp({
 
 export const inventoryItemOps = [
   listInventory,
+  listInventoryNames,
   getInventoryOverview,
   getInventoryItem,
   manageInventoryItem,

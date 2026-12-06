@@ -382,3 +382,39 @@ describe("inventory receipts", () => {
     expect(f.tables.homeInventoryItem.get("tv").invoiceId).toBeNull();
   });
 });
+
+describe("list_inventory pages", () => {
+  const seed = () => ({
+    homePerson: household,
+    homeInventoryCategory: [
+      { id: "kit", name: "Kitchen", sortOrder: 2 },
+      { id: "cam", name: "Cameras", sortOrder: 1 },
+    ],
+    homeInventoryItem: [
+      { id: "a", name: "Pan", status: "OWNED", categoryId: "kit", pricePaid: 40, quantity: 2, acquiredVia: "PURCHASED" },
+      { id: "b", name: "Knife", status: "OWNED", categoryId: "kit", pricePaid: 100 },
+      { id: "c", name: "Lens", status: "OWNED", categoryId: "cam", pricePaid: 500, acquiredVia: "GIFT" },
+      { id: "d", name: "Tripod", status: "SOLD", categoryId: "cam" },
+      { id: "e", name: "Box", status: "OWNED" },
+    ],
+  });
+
+  it("pages in category tree order, with totals for every match", async () => {
+    const f = fakeCtx(seed());
+    const p1: any = await runOp(f.ctx, "list_inventory", { status: "OWNED", limit: 2 });
+    expect(p1.result.items.map((i: any) => i.name)).toEqual(["Lens", "Knife"]);
+    expect(p1.result).toMatchObject({ count: 4, nextOffset: 2, spent: 180, categoryCounts: { cam: 1, kit: 2, none: 1 } });
+    const p2: any = await runOp(f.ctx, "list_inventory", { status: "OWNED", limit: 2, offset: 2 });
+    expect(p2.result.items.map((i: any) => i.name)).toEqual(["Pan", "Box"]);
+    expect(p2.result.nextOffset).toBeNull();
+    const past: any = await runOp(f.ctx, "list_inventory", { status: "PAST" });
+    expect(past.result.items.map((i: any) => i.name)).toEqual(["Tripod"]);
+  });
+
+  it("names: every item, small", async () => {
+    const f = fakeCtx(seed());
+    const r: any = await runOp(f.ctx, "list_inventory_names", {});
+    expect(r.result.items).toHaveLength(5);
+    expect(r.result.items[0]).toEqual({ id: "e", name: "Box", categoryId: null, category: null, parentItemId: null, status: "OWNED" });
+  });
+});

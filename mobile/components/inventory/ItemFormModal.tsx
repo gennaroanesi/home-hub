@@ -27,6 +27,8 @@ import { receiptLabel, receiptOptions } from "../../../lib/inventory-receipts";
 import { openFinancePdf } from "../finance/paycheck-screen-pdf";
 
 export type InventoryItem = OpResultOf<"list_inventory">["items"][number];
+/** An item by name (list_inventory_names), for pickers. */
+export type InventoryName = OpResultOf<"list_inventory_names">["items"][number];
 export type InventoryCategory = OpResultOf<"list_inventory_categories">["categories"][number];
 
 const STATUS_LABELS: Record<string, string> = { OWNED: "Owned", WISHLIST: "Wishlist", SOLD: "Sold", GIVEN_AWAY: "Given away", DRAFT: "Draft" };
@@ -52,7 +54,8 @@ export function ItemFormModal({
   /** New items start in this category (the list it was added from). */
   defaultCategoryId?: string;
   categories: InventoryCategory[];
-  items: InventoryItem[];
+  /** Every item by name, for "installed on". */
+  items: InventoryName[];
   lists: Array<{ id: string; name: string }>;
   rooms: Array<{ id: string; label: string }>;
   /** Owner keys as the ops take them: "household", a person id, "pet:<id>". */

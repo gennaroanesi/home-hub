@@ -14,7 +14,7 @@ import { callOp } from "../../../../lib/ops";
 import { categoryAndDescendants, formatUsd, sizeRank, wishlistSummary } from "../../../../../lib/inventory";
 import { Input } from "../../../../components/finance/form";
 import { ACCENT, Chip, FinanceHeader, HeaderButton, WARN, fs } from "../../../../components/finance/ui";
-import { ItemFormModal, type InventoryItem } from "../../../../components/inventory/ItemFormModal";
+import { ItemFormModal, type InventoryItem, type InventoryName } from "../../../../components/inventory/ItemFormModal";
 import { ItemRow } from "../../../../components/inventory/ItemRow";
 import { AmmoCard } from "../../../../components/inventory/AmmoCard";
 import { loadAllInventoryItems, openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
@@ -39,7 +39,7 @@ export default function InventoryListScreen() {
   const [sub, setSub] = useState("");
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
-  const [everything, setEverything] = useState<InventoryItem[]>([]);
+  const [everything, setEverything] = useState<InventoryName[]>([]);
 
   const load = useCallback(async () => {
     const scope = { categoryId: p.categoryId, roomId: p.roomId, ownerName: p.owner, limit: 1000 };

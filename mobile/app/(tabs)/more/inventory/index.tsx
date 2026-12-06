@@ -16,7 +16,7 @@ import { resizedImageUrl } from "../../../../lib/image";
 import { formatUsd } from "../../../../../lib/inventory";
 import { Input } from "../../../../components/finance/form";
 import { ACCENT, Chip, FinanceHeader, HeaderButton, WARN, fs, type OpResultOf } from "../../../../components/finance/ui";
-import { ItemFormModal, type InventoryItem } from "../../../../components/inventory/ItemFormModal";
+import { ItemFormModal, type InventoryItem, type InventoryName } from "../../../../components/inventory/ItemFormModal";
 import { ItemRow } from "../../../../components/inventory/ItemRow";
 import { loadAllInventoryItems, openInventoryItem, useInventoryRefs } from "../../../../components/inventory/refs";
 import type { ListTab } from "./list";
@@ -50,7 +50,7 @@ export default function InventoryHome() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<{ items: InventoryItem[]; count: number } | null>(null);
   const [adding, setAdding] = useState(false);
-  const [everything, setEverything] = useState<InventoryItem[]>([]);
+  const [everything, setEverything] = useState<InventoryName[]>([]);
 
   const load = useCallback(async () => {
     const r = await callOp("get_inventory_overview", {});

@@ -44,14 +44,12 @@ import {
   categoryTree,
   formatUsd,
   parentItemOptions,
-  sizeRank,
-  spentTotal,
   wishlistSummary,
   type CategoryNode,
   type InventoryStatus,
 } from "@/lib/inventory";
 import { DETAIL_SPECS, detailSpec, type DetailType } from "@/lib/inventory-details";
-import { roomAndDescendants, roomLabel } from "@/lib/floorplan";
+import { roomLabel } from "@/lib/floorplan";
 import { originalPhotoUrl, photoUrl } from "@/lib/image-loader";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
@@ -63,6 +61,43 @@ import { NotesField } from "@/components/notes-field";
 const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Item = OpOutput<"list_inventory">["items"][number];
+type ItemName = OpOutput<"list_inventory_names">["items"][number];
+type ListOut = OpOutput<"list_inventory">;
+/** The rows loaded so far for one set of filters, and the totals for all of them. */
+type ItemPage = Pick<ListOut, "count" | "nextOffset" | "spent" | "wishlist" | "categoryCounts" | "detailTypes"> & { key: string; items: Item[] };
+
+const PAGE_SIZE = 100;
+
+/** `value`, once it has stopped changing for `ms`. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
+}
+
+/** Calls `onVisible` when this scrolls into view (the next page). */
+function LoadMore({ onVisible, left, busy }: { onVisible: () => void; left: number; busy: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cb = useRef(onVisible);
+  cb.current = onVisible;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && cb.current(), { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="flex justify-center py-4">
+      <Button size="sm" variant="flat" isLoading={busy} onPress={() => cb.current()}>
+        Show more ({left} left)
+      </Button>
+    </div>
+  );
+}
 type Person = Schema["homePerson"]["type"];
 type Pregnancy = Schema["homePregnancy"]["type"];
 type Category = Schema["homeInventoryCategory"]["type"];
@@ -114,12 +149,15 @@ const failed = (title: string, error: string) => addToast({ title, description: 
 export default function InventoryPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [items, setItems] = useState<Item[]>([]);
-  // The items load only once something needs them (a drilled-in list, a
-  // tab, the item form, a ?item= link): the first view is the overview,
-  // whose counts and totals get_inventory_overview works out on the server.
-  const [itemsState, setItemsState] = useState<"idle" | "loading" | "loaded">("idle");
-  const itemsLoaded = itemsState === "loaded";
+  // The first view is the overview (get_inventory_overview: counts and
+  // totals worked out on the server). A drilled-in list is one page of
+  // list_inventory at a time, filtered and sorted on the server, which also
+  // sends the totals for everything that matches. Pickers that need every
+  // item (installed on, the category manager) use list_inventory_names.
+  const [page, setPage] = useState<ItemPage | null>(null);
+  const [pageLoading, setPageLoading] = useState(false);
+  const [names, setNames] = useState<ItemName[] | null>(null);
+  const items = page?.items ?? [];
   const [categories, setCategories] = useState<Category[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [pregnancies, setPregnancies] = useState<Pregnancy[]>([]);
@@ -172,19 +210,21 @@ export default function InventoryPage() {
     setUrlQuery({ new: null });
   }, [router.isReady, router.query.new]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ?item=… (a refresh, or a shared link) opens that item once the list is in.
+  // ?item=… (a refresh, or a shared link) opens that item.
   useEffect(() => {
-    if (restoredItem.current || !items.length || !router.isReady) return;
+    if (restoredItem.current || !router.isReady) return;
     restoredItem.current = true;
-    const it = itemParam ? items.find((i) => i.id === itemParam) : undefined;
-    if (it) {
-      setEditing(it);
+    if (!itemParam) return;
+    void callOp(client, "get_inventory_item", { itemId: itemParam }).then((r) => {
+      if ("error" in r) {
+        setItemParam(null);
+        addToast({ title: "That item isn't here", description: "It may have been deleted, or belongs to someone else.", color: "warning" });
+        return;
+      }
+      setEditing(r.result.item);
       setModalOpen(true);
-    } else if (itemParam) {
-      setItemParam(null);
-      addToast({ title: "That item isn't here", description: "It may have been deleted, or belongs to someone else.", color: "warning" });
-    }
-  }, [items, router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
+    });
+  }, [router.isReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openItem(it: Item) {
     setEditing(it);
@@ -199,26 +239,50 @@ export default function InventoryPage() {
     return ov.result;
   }
 
-  async function loadItems() {
-    setItemsState((s) => (s === "loaded" ? s : "loading"));
+  async function loadNames() {
+    const r = await callOp(client, "list_inventory_names", {});
+    if (!("error" in r)) setNames(r.result.items);
+  }
+
+  /**
+   * One page of the list for `key` (the filters, pageQuery). offset 0
+   * replaces the list; a later page is appended. `limit` lets a reload keep
+   * as many rows as were showing. A reply for filters no longer shown is dropped.
+   */
+  async function loadPage(key: string, offset: number, limit = PAGE_SIZE) {
+    pageKeyRef.current = key;
+    setPageLoading(true);
     try {
-      const [r] = await Promise.all([callOp(client, "list_inventory", { status: "ALL", limit: 1000 }), loadOverview().catch(() => null)]);
+      const r = await callOp(client, "list_inventory", { ...JSON.parse(key), offset, limit });
+      if (pageKeyRef.current !== key) return;
       if ("error" in r) throw new Error(r.error);
-      setItems(r.result.items);
-      setItemsState("loaded");
+      const res = r.result;
+      setPage((prev) => ({
+        key,
+        items: offset > 0 && prev?.key === key ? [...prev.items, ...res.items] : res.items,
+        count: res.count,
+        nextOffset: res.nextOffset,
+        spent: res.spent,
+        wishlist: res.wishlist,
+        categoryCounts: res.categoryCounts,
+        detailTypes: res.detailTypes,
+      }));
       setVersion((v) => v + 1);
-      return r.result.items;
     } catch (err) {
       console.error("Failed to load inventory items:", err);
       addToast({ title: "Couldn't load the items", color: "danger" });
-      setItemsState((s) => (s === "loaded" ? s : "idle"));
-      return [];
+    } finally {
+      if (pageKeyRef.current === key) setPageLoading(false);
     }
   }
 
-  /** After a change: the items too once they're in, else just the overview. */
-  function reload() {
-    return itemsLoaded ? loadItems() : loadOverview().catch(() => null);
+  /** After a change: the overview, the rows showing, and the names if they're in. */
+  async function reload() {
+    await Promise.all([
+      loadOverview().catch(() => null),
+      page ? loadPage(page.key, 0, Math.max(PAGE_SIZE, page.items.length)) : null,
+      names ? loadNames() : null,
+    ]);
   }
 
   async function loadAll() {
@@ -257,31 +321,31 @@ export default function InventoryPage() {
 
   // Owner options: household, the baby on the way, household members,
   // then anyone else who already owns something (e.g. a kid).
+  // Who owns something (owned or wished for), from the overview.
+  const ownerKeys = useMemo(() => new Set((overview?.owners ?? []).map((o) => o.key)), [overview]);
   const ownerOptions = useMemo(() => {
     const opts: { key: string; label: string }[] = [{ key: HOUSEHOLD, label: "Household (shared)" }];
     // The baby on the way, until the baby has its own profile (then the
     // baby is a household member below, lib/pregnancy.ts babyProfileFor);
     // still listed while items sit on the pregnancy.
     for (const p of pregnancies.filter((p) => p.status === "ACTIVE")) {
-      if (!babyProfileFor(p, people) || items.some((i) => i.pregnancyId === p.id)) opts.push({ key: babyKey(p.id), label: "👶 Baby on the way" });
+      if (!babyProfileFor(p, people) || ownerKeys.has(babyKey(p.id))) opts.push({ key: babyKey(p.id), label: "👶 Baby on the way" });
     }
     const members = householdMembers(people);
-    const ownerIds = new Set(items.map((i) => i.ownerPersonId).filter(Boolean));
-    const others = people.filter((p) => ownerIds.has(p.id) && !members.includes(p));
+    const others = people.filter((p) => ownerKeys.has(p.id) && !members.includes(p));
     for (const p of [...members, ...others]) {
       opts.push({ key: p.id, label: `${p.emoji ? `${p.emoji} ` : ""}${p.name}` });
     }
     // Pets: active ones, plus any retired pet that still owns something.
-    const petOwnerIds = new Set(items.map((i) => i.petId).filter(Boolean));
-    for (const p of pets.filter((p) => p.active !== false || petOwnerIds.has(p.id))) {
+    for (const p of pets.filter((p) => p.active !== false || ownerKeys.has(petKey(p.id)))) {
       opts.push({ key: petKey(p.id), label: `${PET_EMOJI[p.species ?? ""] ?? "🐾"} ${p.name}` });
     }
     // Items linked to a pregnancy that's no longer active still need a label.
     for (const p of pregnancies.filter((p) => p.status !== "ACTIVE")) {
-      if (items.some((i) => i.pregnancyId === p.id)) opts.push({ key: babyKey(p.id), label: "👶 Baby (past pregnancy)" });
+      if (ownerKeys.has(babyKey(p.id))) opts.push({ key: babyKey(p.id), label: "👶 Baby (past pregnancy)" });
     }
     return opts;
-  }, [people, pregnancies, pets, items]);
+  }, [people, pregnancies, pets, ownerKeys]);
 
   const ownerLabel = (i: Item) => ownerOptions.find((o) => o.key === ownerKeyOf(i))?.label ?? i.owner;
 
@@ -294,78 +358,76 @@ export default function InventoryPage() {
       .sort((a, b) => a.level - b.level || a.label.localeCompare(b.label))
       .map(({ key, label, floor }) => ({ key, label, floor }));
   }, [rooms, floors]);
-  const roomFilterIds = useMemo(() => (roomFilter && roomFilter !== "none" ? roomAndDescendants(roomFilter, rooms) : null), [roomFilter, rooms]);
 
   const categoryNodes = useMemo(() => categoryTree(categories), [categories]);
-  const categoryFilterIds = useMemo(() => (category && category !== "none" ? categoryAndDescendants(category, categories) : null), [category, categories]);
 
-  const tabItems = useMemo(
-    () => items.filter((i) => (tab === "PAST" ? i.status === "SOLD" || i.status === "GIVEN_AWAY" : i.status === tab)),
-    [items, tab],
-  );
-
-  const visible = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    return tabItems
-      .filter((i) => (category === "none" ? !i.categoryId || !categoryNodes.some((n) => n.category.id === i.categoryId) : !categoryFilterIds || (!!i.categoryId && categoryFilterIds.has(i.categoryId))))
-      .filter((i) => !owner || ownerKeyOf(i) === owner)
-      .filter((i) => (roomFilter === "none" ? !i.roomId : !roomFilterIds || (!!i.roomId && roomFilterIds.has(i.roomId))))
-      .filter((i) => !lowOnly || !!i.lowStock)
-      .filter((i) => {
-        if (!q) return true;
-        return [i.name, i.brand, i.notes, i.room, i.location, ...i.tags, i.summary, i.parentName, ...Object.values(i.details ?? {}).filter((v) => typeof v === "string")]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase()
-          .includes(q);
-      });
-  }, [tabItems, category, categoryNodes, categoryFilterIds, owner, roomFilter, roomFilterIds, lowOnly, search]);
-
+  // Groups in the order the server sends them (category tree order);
+  // a header counts every match in it, not just the rows loaded so far.
   const grouped = useMemo(() => {
     const groups = new Map<string, Item[]>();
-    for (const i of visible) {
+    for (const i of items) {
       const k = i.categoryId && categoryNodes.some((n) => n.category.id === i.categoryId) ? i.categoryId : "";
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k)!.push(i);
     }
-    // Tree order; items without a category go last.
-    const order = (id: string) => (id ? categoryNodes.findIndex((n) => n.category.id === id) : categoryNodes.length);
-    return Array.from(groups.entries())
-      .sort(([a], [b]) => order(a) - order(b))
-      .map(([id, rows]) => ({
-        id,
-        label: categoryNodes.find((n) => n.category.id === id)?.path ?? "Uncategorized",
-        rows: rows.sort(
-          (a, b) =>
-            (tab === "WISHLIST" ? Number(a.priority !== "MUST_HAVE") - Number(b.priority !== "MUST_HAVE") : 0) ||
-            sizeRank(a.details?.size as string | undefined) - sizeRank(b.details?.size as string | undefined) ||
-            a.name.localeCompare(b.name),
-        ),
-      }));
-  }, [visible, tab, categoryNodes]);
+    return Array.from(groups.entries()).map(([id, rows]) => ({
+      id,
+      label: categoryNodes.find((n) => n.category.id === id)?.path ?? "Uncategorized",
+      rows,
+      total: page?.categoryCounts[id || "none"] ?? rows.length,
+    }));
+  }, [items, categoryNodes, page]);
 
-  const wish = useMemo(() => wishlistSummary(visible), [visible]);
-  const spent = useMemo(() => spentTotal(visible), [visible]);
-  const lowCount = useMemo(() => (itemsLoaded ? items.filter((i) => i.lowStock).length : (overview?.lowStock ?? 0)), [items, itemsLoaded, overview]);
-  const hasAmmo = useMemo(() => visible.some((i) => i.detailType === "AMMO"), [visible]);
+  // Everything on this tab (from the overview), to tell "nothing here" from "nothing matches".
+  const tabTotal = tab === "OWNED" ? (overview?.owned.count ?? 0) : (overview?.statusCounts[tab] ?? 0);
+  const wish = { count: 0, estimatedTotal: 0, mustHaveTotal: 0, unpriced: 0, ...(page?.wishlist ?? {}) } as ReturnType<typeof wishlistSummary>;
+  const spent = page?.spent ?? 0;
+  const lowCount = overview?.lowStock ?? 0;
+  const hasAmmo = !!page?.detailTypes.includes("AMMO");
   // Nothing picked yet: the overview instead of every item.
   const browsing = tab === "OWNED" && !category && !owner && !roomFilter && !lowOnly && !search.trim() && !!overview;
   const filtered = tab === "OWNED" && !browsing;
-  // Off the overview, or about to edit / open one: now the items are needed.
-  const needItems = !loading && (!browsing || modalOpen || managerOpen || !!itemParam);
+
+  // The list's filters, as list_inventory takes them; typing waits a moment.
+  const debouncedSearch = useDebounced(search.trim(), 300);
+  const pageQuery = useMemo(
+    () =>
+      JSON.stringify({
+        status: tab,
+        ...(category ? { categoryId: category } : {}),
+        ...(roomFilter ? { roomId: roomFilter } : {}),
+        ...(owner ? { ownerName: owner } : {}),
+        ...(lowOnly ? { lowStockOnly: true } : {}),
+        ...(debouncedSearch ? { query: debouncedSearch } : {}),
+      }),
+    [tab, category, roomFilter, owner, lowOnly, debouncedSearch],
+  );
+  const pageKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (needItems && itemsState === "idle") void loadItems();
-  }, [needItems, itemsState]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (loading || browsing || page?.key === pageQuery) return;
+    // Drafts are reviewed all at once: one page holds them all.
+    void loadPage(pageQuery, 0, tab === "DRAFT" ? 1000 : PAGE_SIZE);
+  }, [loading, browsing, pageQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+  const listReady = !!page && page.key === pageQuery;
+  const loadMore = () => {
+    if (page && page.nextOffset != null && !pageLoading) void loadPage(page.key, page.nextOffset);
+  };
+
+  // The form's "installed on" picker and the category manager need every item, by name.
+  useEffect(() => {
+    if ((modalOpen || managerOpen) && !names) void loadNames();
+  }, [modalOpen, managerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   const subcategories = useMemo(() => {
-    if (!category || category === "none") return [];
+    if (!category || category === "none" || !page) return [];
     return categoryNodes
       .filter((n) => n.category.parentId === category)
       .map((n) => {
         const ids = categoryAndDescendants(n.category.id, categories);
-        return { id: n.category.id, name: n.category.name, n: tabItems.filter((i) => !!i.categoryId && ids.has(i.categoryId)).length };
+        const count = Object.entries(page.categoryCounts).reduce((sum, [id, c]) => sum + (ids.has(id) ? c : 0), 0);
+        return { id: n.category.id, name: n.category.name, n: count };
       })
       .filter((c) => c.n > 0);
-  }, [category, categoryNodes, categories, tabItems]);
+  }, [category, categoryNodes, categories, page]);
   const parentCategory = category && category !== "none" ? categoryNodes.find((n) => n.category.id === category)?.category.parentId : null;
 
   function clearFilters() {
@@ -386,7 +448,8 @@ export default function InventoryPage() {
   }
 
   function upsertLocal(item: Item) {
-    setItems((prev) => (prev.some((i) => i.id === item.id) ? prev.map((i) => (i.id === item.id ? item : i)) : [...prev, item]));
+    setPage((prev) => (prev ? { ...prev, items: prev.items.map((i) => (i.id === item.id ? item : i)) } : prev));
+    void loadOverview().catch(() => null);
   }
 
   async function adjustQuantity(item: Item, delta: number) {
@@ -402,7 +465,7 @@ export default function InventoryPage() {
     if ("error" in r) return failed("Couldn't update drafts", r.error);
     const n = action === "approve" ? r.result.approved : r.result.discarded;
     addToast({ title: `${action === "approve" ? "Approved" : "Discarded"} ${n} item${n === 1 ? "" : "s"}`, color: action === "approve" ? "success" : "default" });
-    await loadItems();
+    await reload();
   }
 
   async function markOwned(item: Item) {
@@ -446,11 +509,7 @@ export default function InventoryPage() {
         {/* Tabs */}
         <div className="flex flex-wrap gap-2 mb-4">
           {TABS.map((t) => {
-            const count = itemsLoaded
-              ? items.filter((i) => (t.key === "PAST" ? i.status === "SOLD" || i.status === "GIVEN_AWAY" : i.status === t.key)).length
-              : t.key === "OWNED"
-                ? (overview?.owned.count ?? 0)
-                : (overview?.statusCounts[t.key] ?? 0);
+            const count = t.key === "OWNED" ? (overview?.owned.count ?? 0) : (overview?.statusCounts[t.key] ?? 0);
             if (t.key === "DRAFT" && count === 0 && tab !== "DRAFT") return null;
             return (
               <button
@@ -536,15 +595,15 @@ export default function InventoryPage() {
         )}
 
         {/* Totals */}
-        {!loading && tab === "DRAFT" && visible.length > 0 && (
+        {!loading && tab === "DRAFT" && items.length > 0 && (
           <div className="mb-6 flex flex-wrap items-center gap-2 rounded-md border border-warning-200 bg-warning-50 px-3 py-2">
             <p className="text-sm text-warning-800 flex-1 min-w-[200px]">
-              {visible.length} item{visible.length === 1 ? "" : "s"} identified by Janet — check them, then approve. Drafts don&apos;t count in totals, the map or low-stock refills.
+              {items.length} item{items.length === 1 ? "" : "s"} identified by Janet — check them, then approve. Drafts don&apos;t count in totals, the map or low-stock refills.
             </p>
-            <Button size="sm" color="success" variant="flat" onPress={() => review("approve", visible)}>
+            <Button size="sm" color="success" variant="flat" onPress={() => review("approve", items)}>
               Approve all
             </Button>
-            <Button size="sm" color="danger" variant="light" onPress={() => review("discard", visible)}>
+            <Button size="sm" color="danger" variant="light" onPress={() => review("discard", items)}>
               Discard all
             </Button>
           </div>
@@ -557,7 +616,7 @@ export default function InventoryPage() {
             <Stat label="No price yet" value={String(wish.unpriced)} muted={wish.unpriced === 0} />
           </div>
         )}
-        {!loading && filtered && hasAmmo && <AmmoPanel client={client} version={version} onChanged={() => void loadItems()} />}
+        {!loading && filtered && hasAmmo && <AmmoPanel client={client} version={version} onChanged={() => void reload()} />}
         {!loading && filtered && spent > 0 && (
           <p className="mb-6 text-sm text-default-500">
             Spent on what&apos;s shown: <span className="font-semibold text-foreground">{formatUsd(spent)}</span>{" "}
@@ -565,7 +624,7 @@ export default function InventoryPage() {
           </p>
         )}
 
-        {loading || (!browsing && !itemsLoaded) ? (
+        {loading || (!browsing && !listReady) ? (
           <div className="flex justify-center py-12">
             <Spinner label="Loading inventory..." />
           </div>
@@ -574,21 +633,21 @@ export default function InventoryPage() {
             overview={overview!}
             onPick={pick}
             onOpenItem={(id) => {
-              const it = items.find((i) => i.id === id) ?? overview?.recent.find((i) => i.id === id);
+              const it = overview?.recent.find((i) => i.id === id);
               if (it) openItem(it as Item);
             }}
           />
         ) : grouped.length === 0 ? (
           <div className="text-center py-12 text-default-400">
-            <p>{tabItems.length === 0 ? `Nothing here yet.` : "No items match these filters."}</p>
-            {tabItems.length === 0 && <p className="text-sm mt-1">Add items here, or tell Janet — “add a stroller to the baby wishlist, about $400”.</p>}
+            <p>{tabTotal === 0 ? `Nothing here yet.` : "No items match these filters."}</p>
+            {tabTotal === 0 && <p className="text-sm mt-1">Add items here, or tell Janet — “add a stroller to the baby wishlist, about $400”.</p>}
           </div>
         ) : (
           <div className="space-y-8">
-            {grouped.map(({ id, label, rows }) => (
+            {grouped.map(({ id, label, rows, total }) => (
               <section key={id}>
                 <h2 className="text-xs font-medium uppercase tracking-wider text-default-400 mb-2">
-                  {label} · {rows.length}
+                  {label} · {total}
                 </h2>
                 <div className="divide-y divide-default-100 border border-default-200 rounded-md bg-default-50">
                   {rows.map((i) => (
@@ -607,6 +666,7 @@ export default function InventoryPage() {
                 </div>
               </section>
             ))}
+            {page && page.nextOffset != null && <LoadMore onVisible={loadMore} left={page.count - page.items.length} busy={pageLoading} />}
           </div>
         )}
       </div>
@@ -618,7 +678,7 @@ export default function InventoryPage() {
           setItemParam(null);
         }}
         editing={editing}
-        items={items}
+        items={names ?? []}
         defaultStatus={tab === "WISHLIST" ? "WISHLIST" : "OWNED"}
         defaultCategory={category === "none" ? "" : category}
         categoryNodes={categoryNodes}
@@ -630,10 +690,11 @@ export default function InventoryPage() {
         lists={lists}
         onSaved={() => void reload()}
       />
-      <CategoryManager isOpen={managerOpen} onClose={() => setManagerOpen(false)} client={client} categories={categories} items={items}
+      <CategoryManager isOpen={managerOpen} onClose={() => setManagerOpen(false)} client={client} categories={categories}
+        items={names ?? []}
         onChanged={async () => {
           await loadAll();
-          if (itemsLoaded) await loadItems();
+          await reload();
         }}
       />
     </DefaultLayout>
@@ -780,7 +841,8 @@ function ItemModal({
   isOpen: boolean;
   onClose: () => void;
   editing: Item | null;
-  items: Item[];
+  /** Every item by name, for "installed on" (list_inventory_names). */
+  items: ItemName[];
   defaultStatus: InventoryStatus;
   defaultCategory: string;
   categoryNodes: CategoryNode<Category>[];
@@ -797,6 +859,13 @@ function ItemModal({
   const [saving, setSaving] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  // What's installed on the item being edited.
+  const [parts, setParts] = useState<Item[]>([]);
+  useEffect(() => {
+    setParts([]);
+    if (!isOpen || !editing || !editing.partCount) return;
+    void callOp(client, "get_inventory_item", { itemId: editing.id }).then((r) => !("error" in r) && setParts(r.result.parts));
+  }, [isOpen, editing]);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   // Presign → PUT straight to S3 (home/inventory/) → keep the key. The
@@ -1091,9 +1160,7 @@ function ItemModal({
             <div className="text-xs text-default-500">
               <p className="mb-1">Parts installed on it</p>
               <ul className="space-y-0.5">
-                {items
-                  .filter((i) => i.parentItemId === editing.id)
-                  .map((p) => (
+                {parts.map((p) => (
                     <li key={p.id}>
                       {p.name}
                       {p.pricePaid != null && <span className="text-default-400"> · {formatUsd(p.pricePaid)}</span>}

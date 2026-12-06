@@ -43,7 +43,8 @@ export function tableForCategory(nodes: Map<string, CategoryNode<any>>, category
   return detailSpec(detailTypeOfCategory(nodes, categoryId))?.private ? "private" : "household";
 }
 
-export async function loadInventoryStore(client: DataClient, opts: { viewer: string | null }): Promise<InventoryStore> {
+/** `details: false` skips the detail tables (names and categories only). */
+export async function loadInventoryStore(client: DataClient, opts: { viewer: string | null; details?: boolean }): Promise<InventoryStore> {
   const mine = (row: any) => !!opts.viewer && row.ownerUsername === opts.viewer;
   const privateModels = DETAIL_TYPES.filter((t) => DETAIL_SPECS[t].private);
   const [household, priv, categories, ...detailRows] = await Promise.all([
@@ -52,7 +53,7 @@ export async function loadInventoryStore(client: DataClient, opts: { viewer: str
     listAllPages<any>(client.models.homeInventoryCategory),
     ...DETAIL_TYPES.map((t) => {
       const model = client.models[DETAIL_SPECS[t].model];
-      if (!model || (privateModels.includes(t) && !opts.viewer)) return Promise.resolve([] as any[]);
+      if (!model || opts.details === false || (privateModels.includes(t) && !opts.viewer)) return Promise.resolve([] as any[]);
       return listAllPages<any>(model);
     }),
   ]);
