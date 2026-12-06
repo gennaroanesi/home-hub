@@ -4,22 +4,23 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
-import { generateClient } from "aws-amplify/data";
 import { FaExternalLinkAlt } from "react-icons/fa";
 
 import type { Schema } from "@/amplify/data/resource";
+import { financeClient as client } from "@/components/finance/client";
 import { SearchSelect } from "@/components/search-select";
 import { fileUrl } from "@/components/finance/invoice-detail-modal";
 import { invoiceVisibleTo } from "@/lib/finance/invoice-owner";
 import { receiptLabel, receiptOptions } from "@/lib/inventory-receipts";
 import { listAllPages } from "@/lib/list-all";
 
-const client = generateClient<Schema>();
+// Invoices are home-users only: read them signed in (the finance client), not with the default IAM auth.
 
 type Invoice = Schema["homeInvoice"]["type"];
 
 export function ReceiptPicker({ value, onChange, vendor }: { value: string; onChange: (id: string) => void; vendor?: string | null }) {
   const [invoices, setInvoices] = useState<Invoice[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -31,7 +32,11 @@ export function ReceiptPicker({ value, onChange, vendor }: { value: string; onCh
       ]);
       const me = people.find((p) => p.cognitoUsername === username)?.id ?? null;
       if (live) setInvoices(rows.filter((i) => invoiceVisibleTo(i, me)));
-    })().catch(() => live && setInvoices([]));
+    })().catch((e) => {
+      if (!live) return;
+      setError(e instanceof Error ? e.message : (e?.errors?.[0]?.message ?? "Couldn't load invoices"));
+      setInvoices([]);
+    });
     return () => {
       live = false;
     };
@@ -49,7 +54,7 @@ export function ReceiptPicker({ value, onChange, vendor }: { value: string; onCh
         value={value}
         onChange={onChange}
         options={options}
-        emptyContent="No invoices match. Upload one on Home → Invoices."
+        emptyContent={error ? `Couldn't load invoices: ${error}` : "No invoices match. Upload one on Home → Invoices."}
       />
       {picked && (
         <div className="flex gap-3 text-xs px-1">
