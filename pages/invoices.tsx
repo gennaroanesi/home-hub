@@ -1,6 +1,6 @@
 "use client";
 
-// /finance/invoices — household invoices, receipts and bills. They arrive by
+// /invoices (Home → Invoices; /finance/invoices redirects here) — household invoices, receipts and bills. They arrive by
 // email (invoices@import.cristinegennaro.com → SES → invoice-processor) or
 // are uploaded here (→ ingestInvoicePdf); Claude reads the fields, and the
 // processor links the one transaction that paid it when exactly one
@@ -8,15 +8,19 @@
 // Ported and trimmed from gennaroanesi.com's /finance/invoices.
 // Each has an owner (household or a member) and can be private: another
 // member's private invoices aren't listed (lib/finance/invoice-owner.ts).
+// Each row lists its line items with their categories (the most expensive
+// few when there are many, invoiceItemPreview). Select rows to mark them
+// paid / unpaid at once (set_invoices_paid).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@heroui/button";
 import { Card, CardBody } from "@heroui/card";
+import { Checkbox } from "@heroui/checkbox";
 import { Chip } from "@heroui/chip";
 import { Input } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
 import { Spinner, addToast } from "@heroui/react";
-import { FaEnvelope, FaExternalLinkAlt, FaFileUpload, FaLink, FaLock, FaSearch } from "react-icons/fa";
+import { FaCheck, FaEnvelope, FaExternalLinkAlt, FaFileInvoiceDollar, FaFileUpload, FaLink, FaLock, FaSearch } from "react-icons/fa";
 import { getCurrentUser } from "aws-amplify/auth";
 
 import { FinanceShell } from "@/components/finance/finance-shell";
@@ -25,13 +29,16 @@ import { EmptyState, Money } from "@/components/finance/ui";
 import { useFinanceRefs } from "@/components/finance/use-finance-refs";
 import { InvoiceDetailModal, fileUrl } from "@/components/finance/invoice-detail-modal";
 import { listAllPages } from "@/lib/list-all";
+import { callOp } from "@/lib/ops-client";
 import { fmtDate } from "@/lib/finance/dates";
 import { invoiceOwnerIds, invoiceOwnerLabel } from "@/lib/finance/invoice-owner";
 import { useUrlState } from "@/components/use-url-state";
 import {
   INVOICE_INBOX as INBOX,
   filterInvoices,
+  invoiceCategories,
   invoiceIsPaid,
+  invoiceItemPreview,
   invoiceTotals,
   invoiceYears,
   type InvoicePaidFilter as PaidFilter,
@@ -65,6 +72,9 @@ export default function InvoicesPage() {
   const [openParam, setOpenId] = useUrlState("invoice");
   const openId: string | null = openParam || null;
   const [uploading, setUploading] = useState(false);
+  // Bulk: the rows picked with their checkboxes.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [marking, setMarking] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -99,6 +109,37 @@ export default function InvoicesPage() {
     [invoices, linkedIds, status, paid, year, query, viewerId, owner],
   );
   const totals = useMemo(() => invoiceTotals(shown, linkedIds), [shown, linkedIds]);
+  // Only what's on screen counts as picked (a filter change hides the rest).
+  const picked = useMemo(() => shown.filter((i) => selected.has(i.id)), [shown, selected]);
+  const allPicked = shown.length > 0 && picked.length === shown.length;
+  const toggle = (id: string) =>
+    setSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  async function markPicked(paidNow: boolean) {
+    setMarking(true);
+    try {
+      const r = await callOp(financeClient, "set_invoices_paid", { invoiceIds: picked.map((i) => i.id), paid: paidNow });
+      if ("error" in r) throw new Error(r.error);
+      const n = r.result.changed.length;
+      const linked = r.result.stillPaidByLink.length;
+      addToast({
+        title: `${n} invoice${n === 1 ? "" : "s"} marked ${paidNow ? "paid" : "unpaid"}`,
+        description: linked ? `${linked} stay paid: they're linked to the payment that paid them.` : undefined,
+        color: "success",
+      });
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      addToast({ title: "Couldn't mark them", description: e instanceof Error ? e.message : String(e), color: "danger" });
+    } finally {
+      setMarking(false);
+    }
+  }
 
   async function upload(file: File) {
     if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
@@ -144,6 +185,8 @@ export default function InvoicesPage() {
   return (
     <FinanceShell
       title="Invoices"
+      icon={<FaFileInvoiceDollar className="text-default-500" />}
+      sync={false}
       subtitle={
         <span className="flex items-center gap-1">
           <FaEnvelope /> Forward invoices and receipts to <span className="font-mono">{INBOX}</span>; only our own addresses are processed.
@@ -161,7 +204,7 @@ export default function InvoicesPage() {
       {uploading && <p className="text-xs text-default-500 mb-3">Reading the PDF with Claude; this takes 20–40 seconds.</p>}
 
       <div className="flex flex-wrap items-end gap-2 mb-3">
-        <Input size="sm" className="w-56" placeholder="Vendor, number, notes" startContent={<FaSearch className="text-default-400" />} value={query} onValueChange={setQuery} aria-label="Search" />
+        <Input size="sm" className="w-56" placeholder="Vendor, item, category, notes" startContent={<FaSearch className="text-default-400" />} value={query} onValueChange={setQuery} aria-label="Search" />
         <Select size="sm" className="w-40" aria-label="Status" selectedKeys={new Set([status])} onSelectionChange={(k) => setStatus((Array.from(k as Set<string>)[0] as StatusFilter) ?? "all")}>
           <SelectItem key="all">All statuses</SelectItem>
           <SelectItem key="review">Needs review</SelectItem>
@@ -216,9 +259,35 @@ export default function InvoicesPage() {
           ) : (
             <Card>
               <CardBody className="p-0">
+                <div className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-default-100 bg-default-50/60">
+                  <Checkbox
+                    size="sm"
+                    isSelected={allPicked}
+                    isIndeterminate={picked.length > 0 && !allPicked}
+                    onValueChange={(v) => setSelected(v ? new Set(shown.map((i) => i.id)) : new Set())}
+                    aria-label="Select all"
+                  >
+                    <span className="text-xs text-default-500">{picked.length ? `${picked.length} selected` : "Select all"}</span>
+                  </Checkbox>
+                  {picked.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" color="success" variant="flat" startContent={<FaCheck />} isLoading={marking} onPress={() => markPicked(true)}>
+                        Mark paid
+                      </Button>
+                      <Button size="sm" variant="flat" isDisabled={marking} onPress={() => markPicked(false)}>
+                        Mark unpaid
+                      </Button>
+                      <Button size="sm" variant="light" isDisabled={marking} onPress={() => setSelected(new Set())}>
+                        Clear
+                      </Button>
+                    </div>
+                  )}
+                </div>
                 {shown.map((inv) => {
                   const isLinked = linkedIds.has(inv.id);
                   const isPaid = invoiceIsPaid(inv, linkedIds);
+                  const preview = invoiceItemPreview(inv);
+                  const cats = invoiceCategories(inv);
                   return (
                     <div
                       key={inv.id}
@@ -226,8 +295,11 @@ export default function InvoicesPage() {
                       tabIndex={0}
                       onClick={() => setOpenId(inv.id)}
                       onKeyDown={(e) => e.key === "Enter" && setOpenId(inv.id)}
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 border-b border-default-100 last:border-0 hover:bg-default-50 cursor-pointer"
+                      className={`flex flex-wrap items-start gap-x-3 gap-y-1 px-4 py-3 border-b border-default-100 last:border-0 hover:bg-default-50 cursor-pointer ${selected.has(inv.id) ? "bg-primary-50/50" : ""}`}
                     >
+                      <div className="pt-0.5" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox size="sm" isSelected={selected.has(inv.id)} onValueChange={() => toggle(inv.id)} aria-label={`Select ${inv.vendor ?? "invoice"}`} />
+                      </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium truncate">{inv.vendor ?? "Unknown vendor"}</span>
@@ -242,11 +314,12 @@ export default function InvoicesPage() {
                               needs review
                             </Chip>
                           )}
-                          {inv.category && (
-                            <Chip size="sm" variant="flat">
-                              {inv.category}
-                            </Chip>
-                          )}
+                          {preview.items.length === 0 &&
+                            cats.map((c) => (
+                              <Chip key={c} size="sm" variant="flat">
+                                {c}
+                              </Chip>
+                            ))}
                           {invoiceOwnerIds(inv).length > 0 && (
                             <Chip size="sm" variant="bordered" startContent={inv.private ? <FaLock className="ml-1" size={9} /> : undefined}>
                               {invoiceOwnerLabel(inv, refs.household)}
@@ -260,8 +333,23 @@ export default function InvoicesPage() {
                           <span>{inv.source === "EMAIL" ? `emailed by ${inv.emailFrom ?? "?"}` : "uploaded"}</span>
                           {inv.parseStatus !== "PARSED" && inv.parseError && <span className="text-warning-600">{inv.parseError}</span>}
                         </div>
+                        {preview.items.length > 0 && (
+                          <ul className="mt-1 text-xs text-default-600 flex flex-col gap-0.5 max-w-2xl">
+                            {preview.items.map((it, k) => (
+                              <li key={k} className="flex items-baseline gap-2">
+                                <span className="truncate">
+                                  {it.qty != null && it.qty !== 1 ? `${it.qty} × ` : ""}
+                                  {it.description}
+                                </span>
+                                {it.category && <span className="text-[11px] text-default-400 whitespace-nowrap">{it.category}</span>}
+                                <span className="ml-auto tabular-nums text-default-500">{it.amount != null && <Money value={it.amount} />}</span>
+                              </li>
+                            ))}
+                            {preview.more > 0 && <li className="text-default-400">… and {preview.more} more</li>}
+                          </ul>
+                        )}
                       </div>
-                      <div className="flex items-center gap-3 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center gap-3 shrink-0 pt-0.5" onClick={(e) => e.stopPropagation()}>
                         {isPaid ? (
                           <Chip size="sm" color="success" variant="flat" startContent={isLinked ? <FaLink className="ml-1" /> : undefined}>
                             {isLinked ? "paid · linked" : "paid"}

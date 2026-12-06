@@ -248,6 +248,7 @@ describe("finance category tree", () => {
       ],
       homeFinanceCategoryRule: [{ id: "r", pattern: "ALASKA AIR", category: "Travel: Seattle", sortOrder: 0, active: true }],
       homeFinanceBudget: [{ id: "b", seriesId: "s", name: "Travel", kind: "EXPENSE", categories: ["Travel", "Travel: Seattle"], amount: 500, period: "MONTHLY", effectiveFrom: "2026-01-01" }],
+      homeInvoice: [{ id: "inv", vendor: "Hotel", items: JSON.stringify([{ description: "Room", amount: 200, category: "Travel: Seattle" }, { description: "Snack", amount: 5, category: "Food" }]) }],
     });
 
   it("lists the tree in order with counts", async () => {
@@ -269,6 +270,7 @@ describe("finance category tree", () => {
     expect(JSON.parse(tables.homeFinanceTransaction[2].lineItems)[0].category).toBe("Trips: Seattle");
     expect(tables.homeFinanceCategoryRule[0].category).toBe("Trips: Seattle");
     expect(tables.homeFinanceBudget[0].categories).toEqual(["Trips", "Trips: Seattle"]);
+    expect(JSON.parse(tables.homeInvoice[0].items).map((i: any) => i.category)).toEqual(["Trips: Seattle", "Food"]);
   });
 
   it("moves a category under another, and refuses a loop or a clash", async () => {
@@ -960,9 +962,33 @@ describe("invoices", () => {
     const { ctx, tables } = setup({ homeInvoice: [crate] });
     const out: any = await runOp(ctx, "save_invoice", { invoiceId: "inv2", total: 1590.76, category: "Baby > Furniture", notes: " nursery dresser " });
     expect(out.error).toBeUndefined();
-    expect(tables.homeInvoice[0]).toMatchObject({ total: 1590.76, category: "Baby: Furniture", notes: "nursery dresser", parseStatus: "PARSED", parseError: null });
+    // The category goes on the items: no items yet, so one line for the total.
+    expect(tables.homeInvoice[0]).toMatchObject({ total: 1590.76, category: null, notes: "nursery dresser", parseStatus: "PARSED", parseError: null });
+    expect(out.result.invoice).toMatchObject({ categories: ["Baby: Furniture"], items: [{ description: "Crate & Barrel", amount: 1590.76, category: "Baby: Furniture" }] });
     expect(((await runOp(ctx, "save_invoice", { invoiceId: "inv2" })) as any).error).toMatch(/Nothing to change/);
     expect(((await runOp(ctx, "save_invoice", { invoiceId: "nope", paid: true })) as any).error).toMatch(/No invoice/);
+  });
+
+  it("keeps categories per item, and moves an older invoice-wide one onto them", async () => {
+    const old = { ...plumber, category: "Home", items: JSON.stringify([{ description: "Water heater", amount: 400 }, { description: "Permit", amount: 50 }]) };
+    const { ctx, tables } = setup({ homeInvoice: [old] });
+    expect(((await runOp(ctx, "list_invoices", { query: "permit home" })) as any).result.invoices[0].items.map((i: any) => i.category)).toEqual(["Home", "Home"]);
+    const out: any = await runOp(ctx, "save_invoice", {
+      invoiceId: "inv1",
+      items: [{ description: "Water heater", amount: 400, category: "Home: Repairs" }, { description: "Permit", amount: 50 }],
+    });
+    expect(out.result.invoice.categories).toEqual(["Home: Repairs", "Home"]);
+    expect(tables.homeInvoice[0].category).toBeNull();
+    expect(JSON.parse(tables.homeInvoice[0].items).map((i: any) => i.category)).toEqual(["Home: Repairs", "Home"]);
+  });
+
+  it("marks several paid or unpaid at once; a linked one stays paid", async () => {
+    const { ctx, tables } = setup({ homeInvoice: [plumber, { ...crate, total: 99 }], homeInvoiceLink: [{ id: "l1", invoiceId: "inv1", transactionId: "t1" }] });
+    const out: any = await runOp(ctx, "set_invoices_paid", { invoiceIds: ["inv1", "inv2", "nope"] });
+    expect(out.result).toMatchObject({ changed: ["inv1", "inv2"], missing: ["nope"] });
+    expect(tables.homeInvoice.every((i: any) => i.paid)).toBe(true);
+    const back: any = await runOp(ctx, "set_invoices_paid", { invoiceIds: ["inv1", "inv2"], paid: false });
+    expect(back.result).toMatchObject({ changed: ["inv1", "inv2"], stillPaidByLink: ["inv1"] });
   });
 
   it("keeps a private invoice to its owner: hidden from others and from group chats", async () => {

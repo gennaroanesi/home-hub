@@ -123,7 +123,7 @@ async function update(model: any, patch: Record<string, unknown>): Promise<void>
 /**
  * Rename category paths everywhere a category is stored: transactions
  * (category and itemized lines), rules, budget lines (every version),
- * schedules, invoices, and the legacy `categories` setting. `map` returns
+ * schedules, invoices (and their line items), and the legacy `categories` setting. `map` returns
  * the new path for a stored one ("" = Uncategorized).
  */
 export async function rewriteCategories(client: Client, map: (cat: string) => string): Promise<RewriteCounts> {
@@ -166,7 +166,6 @@ export async function rewriteCategories(client: Client, map: (cat: string) => st
   for (const [model, field, key] of [
     [m.homeFinanceCategoryRule, "category", "rules"],
     [m.homeFinanceRecurring, "category", "schedules"],
-    [m.homeInvoice, "category", "invoices"],
   ] as const) {
     if (!model) continue;
     const rows = await listAllPages<any>(model, { limit: 1000 });
@@ -174,6 +173,28 @@ export async function rewriteCategories(client: Client, map: (cat: string) => st
     await inBatches(patches, (p) => update(model, p));
     counts[key] = patches.length;
   }
+
+  // Invoices: an older invoice-wide category, and each line item's.
+  const invoices = m.homeInvoice ? await listAllPages<any>(m.homeInvoice, { limit: 1000 }) : [];
+  const invPatches: Record<string, unknown>[] = [];
+  for (const inv of invoices) {
+    const patch: Record<string, unknown> = {};
+    const c = next(inv.category);
+    if (c !== inv.category) patch.category = c;
+    if (inv.items) {
+      try {
+        const items = typeof inv.items === "string" ? JSON.parse(inv.items) : inv.items;
+        if (Array.isArray(items) && items.some((i: any) => next(i?.category) !== i?.category)) {
+          patch.items = JSON.stringify(items.map((i: any) => ({ ...i, category: next(i?.category) ?? null })));
+        }
+      } catch {
+        /* leave malformed items alone */
+      }
+    }
+    if (Object.keys(patch).length) invPatches.push({ id: inv.id, ...patch });
+  }
+  await inBatches(invPatches, (p) => update(m.homeInvoice, p));
+  counts.invoices = invPatches.length;
 
   const lines = await listAllPages<any>(m.homeFinanceBudget, { limit: 1000 });
   const linePatches: Record<string, unknown>[] = [];

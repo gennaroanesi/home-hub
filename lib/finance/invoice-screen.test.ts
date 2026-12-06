@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterInvoices, invoiceForm, invoiceItemsSum, invoiceTotals, invoiceUpdate, invoiceYears, parseInvoiceItems, paymentCandidates } from "./invoice-screen";
+import { filterInvoices, invoiceCategories, invoiceForm, invoiceItemPreview, invoiceItemsSum, invoiceTotals, invoiceUpdate, invoiceYears, parseInvoiceItems, paymentCandidates } from "./invoice-screen";
 
 const invoices = [
   { id: "1", vendor: "Plumber Co", issueDate: "2026-03-01", total: 200, parseStatus: "PARSED", paid: true },
@@ -32,8 +32,8 @@ describe("invoice detail", () => {
   it("round-trips the form", () => {
     const f = invoiceForm({ vendor: " ACME ", total: 10.5, currency: "usd", items: JSON.stringify(JSON.stringify([{ description: "Bolt", qty: "2", amount: 10.5 }, { description: "" }])) });
     expect(f.items).toEqual([
-      { description: "Bolt", qty: "2", unitPrice: "", amount: "10.5" },
-      { description: "", qty: "", unitPrice: "", amount: "" },
+      { description: "Bolt", qty: "2", unitPrice: "", amount: "10.5", category: "" },
+      { description: "", qty: "", unitPrice: "", amount: "", category: "" },
     ]);
     const u = invoiceUpdate({ ...f, total: "$1,010.50" });
     expect(u.vendor).toBe("ACME");
@@ -45,9 +45,42 @@ describe("invoice detail", () => {
 
   it("keeps cents typed into line items", () => {
     // Mid-typing values stay as typed; they're parsed on save.
-    const items = [{ description: "Labor", qty: "1.5", unitPrice: "80.", amount: "120.05" }];
+    const items = [{ description: "Labor", qty: "1.5", unitPrice: "80.", amount: "120.05", category: " Home " }];
     expect(invoiceItemsSum(items)).toBe(120.05);
-    expect(parseInvoiceItems(invoiceUpdate({ ...invoiceForm({}), items }).items)).toEqual([{ description: "Labor", qty: 1.5, unitPrice: 80, amount: 120.05 }]);
+    expect(parseInvoiceItems(invoiceUpdate({ ...invoiceForm({}), items }).items)).toEqual([{ description: "Labor", qty: 1.5, unitPrice: 80, amount: 120.05, category: "Home" }]);
+  });
+
+  it("moves an older invoice-wide category onto the items", () => {
+    const old = { vendor: "Target", total: 40, category: "Baby", items: JSON.stringify([{ description: "Diapers", amount: 30 }, { description: "Lamp", amount: 10, category: "Home" }]) };
+    expect(invoiceForm(old).items.map((i) => i.category)).toEqual(["Baby", "Home"]);
+    expect(invoiceCategories(old)).toEqual(["Baby", "Home"]);
+    // No items: one line for the total, so the category survives the save.
+    const bare = invoiceForm({ vendor: "Vet", total: 85, category: "Pets" });
+    expect(bare.items).toEqual([{ description: "Vet", qty: "", unitPrice: "", amount: "85", category: "Pets" }]);
+    const u = invoiceUpdate(bare);
+    expect(u.category).toBeNull();
+    expect(parseInvoiceItems(u.items)).toEqual([{ description: "Vet", qty: null, unitPrice: null, amount: 85, category: "Pets" }]);
+    expect(invoiceCategories({})).toEqual([]);
+  });
+
+  it("previews the items: all of a few, else the priciest three and how many more", () => {
+    const few = { items: JSON.stringify([{ description: "A", amount: 1 }, { description: "B", amount: 2 }]) };
+    expect(invoiceItemPreview(few)).toEqual({ items: parseInvoiceItems(few.items), more: 0 });
+    const many = { items: JSON.stringify([5, 50, 1, 30, 2, 40, 3].map((a, i) => ({ description: `i${i}`, amount: a }))) };
+    const p = invoiceItemPreview(many);
+    // Priciest three, kept in the invoice's order.
+    expect(p.items.map((i) => i.description)).toEqual(["i1", "i3", "i5"]);
+    expect(p.more).toBe(4);
+  });
+
+  it("searches item names and categories", () => {
+    const invs = [
+      { id: "1", vendor: "Target", items: JSON.stringify([{ description: "Crib sheet", category: "Baby" }]) },
+      { id: "2", vendor: "Lowe's", items: JSON.stringify([{ description: "Drill", category: "Home: Tools" }]) },
+    ];
+    const f = (query: string) => filterInvoices(invs, new Set(), { status: "all", paid: "all", year: "all", query, viewer: null }).map((i) => i.id);
+    expect(f("crib")).toEqual(["1"]);
+    expect(f("tools")).toEqual(["2"]);
   });
 
   it("finds exact and close payments, leaving out linked ones", () => {

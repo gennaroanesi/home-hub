@@ -1,5 +1,5 @@
 // The purchase receipt of an inventory item: picks one of the invoices
-// (/finance/invoices) the viewer may see, and opens its PDF. Saved as the
+// (/invoices) the viewer may see, and opens its PDF. Saved as the
 // item's invoiceId through manage_inventory_item.
 
 import React, { useEffect, useMemo, useState } from "react";
@@ -49,14 +49,14 @@ export function ReceiptPicker({ value, onChange, vendor }: { value: string; onCh
         value={value}
         onChange={onChange}
         options={options}
-        emptyContent="No invoices match. Upload one on Finance → Invoices."
+        emptyContent="No invoices match. Upload one on Home → Invoices."
       />
       {picked && (
         <div className="flex gap-3 text-xs px-1">
           <a href={fileUrl(picked.s3KeyPdf)} target="_blank" rel="noreferrer" className="text-primary flex items-center gap-1">
             Open receipt <FaExternalLinkAlt className="text-[10px]" />
           </a>
-          <a href={`/finance/invoices?invoice=${picked.id}`} className="text-primary">
+          <a href={`/invoices?invoice=${picked.id}`} className="text-primary">
             {receiptLabel(picked)}
           </a>
         </div>

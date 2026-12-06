@@ -276,9 +276,6 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
               </Field>
             </View>
           </View>
-          <Field label="Category">
-            <CategoryField value={form.category} onChange={(v) => set("category", v)} />
-          </Field>
           {groups.length > 0 && (
             <Field label="Spend group">
               {groupSearch.box}
@@ -328,11 +325,15 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
           <View style={ff.box}>
             <View style={fs.rowBetween}>
               <Text style={ff.label}>Items</Text>
-              <Pressable onPress={() => set("items", [...form.items, { ...EMPTY_INVOICE_ITEM }])} hitSlop={8}>
+              <Pressable
+                // The first line starts as the whole invoice, so a receipt without itemization gets a category in one step.
+                onPress={() => set("items", [...form.items, form.items.length ? { ...EMPTY_INVOICE_ITEM } : { ...EMPTY_INVOICE_ITEM, description: form.vendor, amount: form.total }])}
+                hitSlop={8}
+              >
                 <Text style={fs.link}>+ Add item</Text>
               </Pressable>
             </View>
-            {form.items.length === 0 && <Text style={fs.muted}>No itemization.</Text>}
+            {form.items.length === 0 && <Text style={fs.muted}>No itemization. Add an item to give it a category.</Text>}
             {form.items.map((it, i) => (
               <View key={i} style={{ gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: "#f0f0f0" }}>
                 <View style={[fs.rowBetween, { gap: 8 }]}>
@@ -346,6 +347,7 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
                   <Input value={it.unitPrice} onChangeText={(v) => setItem(i, { unitPrice: v })} placeholder="Unit price" keyboardType="decimal-pad" style={{ flex: 1 }} />
                   <Input value={it.amount} onChangeText={(v) => setItem(i, { amount: v })} placeholder="Amount" keyboardType="decimal-pad" style={{ flex: 1 }} />
                 </View>
+                <CategoryField value={it.category} onChange={(v) => setItem(i, { category: v })} placeholder="Category" />
               </View>
             ))}
             {form.items.length > 0 && (

@@ -31,7 +31,11 @@ const nextConfig = {
   // so POST bodies and the Authorization header pass through untouched).
   // Settings lives under /admin; /settings is the short address.
   async redirects() {
-    return [{ source: "/settings", destination: "/admin/settings", permanent: false }];
+    return [
+      { source: "/settings", destination: "/admin/settings", permanent: false },
+      // Invoices moved from Finance → Income & tax to Home; old shared links keep working (query kept).
+      { source: "/finance/invoices", destination: "/invoices", permanent: false },
+    ];
   },
   async rewrites() {
     return [

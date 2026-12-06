@@ -23,11 +23,13 @@ import { rememberCategories } from "../finance/category-list";
 import {
   filterInvoices,
   invoiceDate,
+  invoiceCategories,
   invoiceIsPaid,
+  invoiceLineItems,
   invoiceTotals,
-  parseInvoiceItems,
   paymentCandidates,
   paymentSearchRange,
+  type InvoiceItem,
 } from "../finance/invoice-screen";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -37,7 +39,13 @@ import { hasFeature } from "../person-features";
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 
-const ItemOut = z.object({ description: z.string(), qty: z.number().nullable(), unitPrice: z.number().nullable(), amount: z.number().nullable() });
+const ItemOut = z.object({
+  description: z.string(),
+  qty: z.number().nullable(),
+  unitPrice: z.number().nullable(),
+  amount: z.number().nullable(),
+  category: z.string().nullable().describe('Finance category of this line, "Parent: Child" for a sub-category'),
+});
 
 const PaymentOut = z.object({
   linkId: z.string(),
@@ -59,7 +67,7 @@ const InvoiceOut = z.object({
   subtotal: z.number().nullable(),
   tax: z.number().nullable(),
   total: z.number().nullable(),
-  category: z.string().nullable(),
+  categories: z.array(z.string()).describe("The items' categories, biggest first (categories are per line item)"),
   spendGroupId: z.string().nullable(),
   ownerPersonIds: z.array(z.string()).describe("[] = the household's"),
   owners: z.array(z.string()).describe("Owners' names; [] = household"),
@@ -157,7 +165,7 @@ async function invoiceView(ctx: OpContext, inv: any, links: any[], linkedIds: Se
     subtotal: inv.subtotal ?? null,
     tax: inv.tax ?? null,
     total: inv.total ?? null,
-    category: inv.category ?? null,
+    categories: invoiceCategories(inv),
     spendGroupId: inv.spendGroupId ?? null,
     ownerPersonIds,
     owners: ownerPersonIds.map((id) => folks.find((p) => p.id === id)?.name ?? id),
@@ -170,7 +178,7 @@ async function invoiceView(ctx: OpContext, inv: any, links: any[], linkedIds: Se
     emailFrom: inv.emailFrom ?? null,
     emailSubject: inv.emailSubject ?? null,
     notes: inv.notes ?? null,
-    items: parseInvoiceItems(inv.items),
+    items: invoiceLineItems(inv),
     payments,
     pdfLink: await pdfLink(ctx, inv.s3KeyPdf),
   };
@@ -203,10 +211,10 @@ export const listInvoices = defineOp({
   domain: "finance",
   access: "read",
   description:
-    "The household's invoices, receipts and bills (emailed to the invoices inbox or uploaded as PDFs): vendor, number, dates, total, line items, category, whether it's paid and by which transactions, and a link to the PDF. Ones that need review (total unread) come first, then newest. Answers 'what do we owe the contractor?', 'unpaid invoices', 'how much did the plumber charge in March?', 'show me the Crate & Barrel receipt'. query matches vendor, number, category and notes. personName narrows to that member's invoices plus the household's ('my invoices': pass the speaker). Private invoices are only listed for their owner, never in a group chat.",
+    "The household's invoices, receipts and bills (emailed to the invoices inbox or uploaded as PDFs): vendor, number, dates, total, line items with their categories, whether it's paid and by which transactions, and a link to the PDF. Ones that need review (total unread) come first, then newest. Answers 'what do we owe the contractor?', 'unpaid invoices', 'how much did the plumber charge in March?', 'show me the Crate & Barrel receipt'. query matches vendor, number, notes and the items' names and categories. personName narrows to that member's invoices plus the household's ('my invoices': pass the speaker). Private invoices are only listed for their owner, never in a group chat.",
   input: z.object({
     invoiceId: z.string().optional().describe("Return just this invoice, with its payments' dates and descriptions."),
-    query: z.string().optional().describe("Words that must all appear in vendor, invoice number, category or notes."),
+    query: z.string().optional().describe("Words that must all appear in vendor, invoice number, notes or an item's name / category."),
     paid: z.enum(["all", "unpaid", "paid"]).optional().describe("Default all. Paid = marked paid or linked to a payment."),
     status: z.enum(["all", "review", "parsed"]).optional().describe("review = NEEDS_REVIEW or ERROR. Default all."),
     year: z.string().regex(/^\d{4}$/).optional().describe("Issue year (else the year it arrived)."),
@@ -254,6 +262,7 @@ const ItemIn = z.object({
   qty: z.number().nullable().optional(),
   unitPrice: z.number().nullable().optional(),
   amount: z.number().nullable().optional(),
+  category: z.string().nullable().optional().describe('Finance category of this line, "Parent: Child" for a sub-category'),
 });
 
 export const saveInvoice = defineOp({
@@ -261,7 +270,7 @@ export const saveInvoice = defineOp({
   domain: "finance",
   access: "write",
   description:
-    "Correct or file an invoice (they arrive by email or PDF upload, so this edits, it doesn't create). Only the fields given change; null clears one. Use it to fix what the reader got wrong (vendor, total, dates), set its category or spend group, say whose it is (ownerNames: a member, 'both', or 'household') and whether it's private (only its owners see it; needs an owner), add notes, or mark it paid without a matching transaction (link_invoice_payment links the one that paid it). Setting the total on a NEEDS_REVIEW invoice marks it PARSED. items replaces the line items.",
+    "Correct or file an invoice (they arrive by email or PDF upload, so this edits, it doesn't create). Only the fields given change; null clears one. Use it to fix what the reader got wrong (vendor, total, dates), set the line items' categories or its spend group, say whose it is (ownerNames: a member, 'both', or 'household') and whether it's private (only its owners see it; needs an owner), add notes, or mark it paid without a matching transaction (link_invoice_payment links the one that paid it). Setting the total on a NEEDS_REVIEW invoice marks it PARSED. items replaces the line items (each with its own category). category alone puts one category on every item (an invoice without items gets one line for its total).",
   input: z.object({
     invoiceId: z.string(),
     vendor: z.string().nullable().optional(),
@@ -272,7 +281,7 @@ export const saveInvoice = defineOp({
     subtotal: z.number().nullable().optional(),
     tax: z.number().nullable().optional(),
     total: z.number().nullable().optional(),
-    category: z.string().nullable().optional().describe('A finance category, "Parent: Child" for a sub-category'),
+    category: z.string().nullable().optional().describe('Put this category on every line item ("Parent: Child" for a sub-category); per-item categories go in items'),
     spendGroupId: z.string().nullable().optional().describe("From list_finance_spend_groups"),
     paid: z.boolean().optional(),
     notes: z.string().nullable().optional(),
@@ -290,7 +299,6 @@ export const saveInvoice = defineOp({
     for (const k of ["vendor", "invoiceNumber", "notes"] as const) if (input[k] !== undefined) patch[k] = text(input[k]);
     for (const k of ["issueDate", "dueDate", "subtotal", "tax", "total", "paid"] as const) if (input[k] !== undefined) patch[k] = input[k];
     if (input.currency !== undefined) patch.currency = input.currency.toUpperCase();
-    if (input.category !== undefined) patch.category = normalizeCategoryName(input.category ?? "") || null;
     if (input.spendGroupId !== undefined) {
       if (input.spendGroupId) {
         const { data: g } = await ctx.client.models.homeFinanceSpendGroup.get({ id: input.spendGroupId });
@@ -298,11 +306,23 @@ export const saveInvoice = defineOp({
       }
       patch.spendGroupId = input.spendGroupId || null;
     }
+    // Categories live on the items; the invoice-wide field is only read from older rows, so any item change clears it.
+    const cat = (c: string | null | undefined) => normalizeCategoryName(c ?? "") || null;
+    let items: InvoiceItem[] | undefined;
     if (input.items !== undefined) {
-      const items = input.items
-        .map((it) => ({ description: it.description.trim(), qty: it.qty ?? null, unitPrice: it.unitPrice ?? null, amount: it.amount ?? null }))
+      items = input.items
+        .map((it) => ({ description: it.description.trim(), qty: it.qty ?? null, unitPrice: it.unitPrice ?? null, amount: it.amount ?? null, category: it.category === undefined ? cat(inv.category) : cat(it.category) }))
         .filter((it) => it.description || it.amount != null);
+    }
+    if (input.category !== undefined) {
+      const base = items ?? invoiceLineItems({ ...inv, total: input.total !== undefined ? input.total : inv.total });
+      items = base.length
+        ? base.map((it) => ({ ...it, category: cat(input.category) }))
+        : [{ description: inv.vendor ?? "Total", qty: null, unitPrice: null, amount: input.total !== undefined ? input.total : (inv.total ?? null), category: cat(input.category) }];
+    }
+    if (items !== undefined) {
       patch.items = items.length ? JSON.stringify(items) : null;
+      patch.category = null;
     }
     const folks = await household(ctx);
     const owners = ownerIdsFrom(folks, input.ownerPersonIds, input.ownerNames);
@@ -320,7 +340,8 @@ export const saveInvoice = defineOp({
     if (!Object.keys(patch).length) throw new OpError("Nothing to change");
     const r = await ctx.client.models.homeInvoice.update({ id: inv.id, ...patch });
     if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Save failed");
-    const newCategories = patch.category ? await rememberCategories(ctx.client, [patch.category as string]) : [];
+    const itemCats = [...new Set((items ?? []).map((it) => it.category).filter((c): c is string => !!c))];
+    const newCategories = itemCats.length ? await rememberCategories(ctx.client, itemCats) : [];
     const { links, linkedIds } = await loadInvoices(ctx);
     return { invoice: await invoiceView(ctx, r.data, links, linkedIds, true, folks), newCategories };
   },
@@ -398,4 +419,38 @@ export const linkInvoicePayment = defineOp({
   },
 });
 
-export const invoiceOps = [listInvoices, saveInvoice, findInvoicePayments, linkInvoicePayment];
+// ── set_invoices_paid ──────────────────────────────────────────────────────
+
+export const setInvoicesPaid = defineOp({
+  name: "set_invoices_paid",
+  domain: "finance",
+  access: "write",
+  description:
+    "Mark several invoices paid (or not paid, paid: false) at once, without linking the transactions that paid them (link_invoice_payment does that). " +
+    "An invoice linked to a payment stays paid. Ones the caller can't see are reported as missing.",
+  input: z.object({ invoiceIds: z.array(z.string()).min(1).max(500), paid: z.boolean().default(true) }),
+  output: z.object({ changed: z.array(z.string()), unchanged: z.array(z.string()), missing: z.array(z.string()), stillPaidByLink: z.array(z.string()) }),
+  async run(ctx, { invoiceIds, paid }) {
+    const { invoices, linkedIds } = await loadInvoices(ctx);
+    const byId = new Map(invoices.map((i) => [i.id, i]));
+    const out = { changed: [] as string[], unchanged: [] as string[], missing: [] as string[], stillPaidByLink: [] as string[] };
+    for (const id of [...new Set(invoiceIds)]) {
+      const inv = byId.get(id);
+      if (!inv) {
+        out.missing.push(id);
+        continue;
+      }
+      if (!paid && linkedIds.has(id)) out.stillPaidByLink.push(id);
+      if (!!inv.paid === paid) {
+        out.unchanged.push(id);
+        continue;
+      }
+      const r = await ctx.client.models.homeInvoice.update({ id, paid });
+      if (r.errors?.length) throw new Error(r.errors[0].message);
+      out.changed.push(id);
+    }
+    return out;
+  },
+});
+
+export const invoiceOps = [listInvoices, saveInvoice, findInvoicePayments, linkInvoicePayment, setInvoicesPaid];

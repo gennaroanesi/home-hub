@@ -43,9 +43,15 @@ export function FinanceShell({
   subtitle,
   actions,
   onSynced,
+  icon,
+  sync = true,
   children,
 }: {
   title: string;
+  /** The title's icon (default the wallet); pages outside Finance (Invoices) pass their own. */
+  icon?: React.ReactNode;
+  /** Show "Sync now" (default); off for pages that don't read synced accounts. */
+  sync?: boolean;
   subtitle?: React.ReactNode;
   actions?: React.ReactNode;
   onSynced?: () => void;
@@ -79,7 +85,7 @@ export function FinanceShell({
         <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold flex items-center gap-2">
-              <FaWallet className="text-default-500" />
+              {icon ?? <FaWallet className="text-default-500" />}
               {title}
             </h1>
             {subtitle && <div className="text-xs text-default-500 mt-0.5">{subtitle}</div>}
@@ -87,9 +93,11 @@ export function FinanceShell({
           <div className="flex items-center gap-2">
             <HideAmountsButton />
             {actions}
-            <Button size="sm" variant="flat" startContent={<FaSyncAlt className={syncing ? "animate-spin" : ""} />} isDisabled={syncing} onPress={syncNow}>
-              Sync now
-            </Button>
+            {sync && (
+              <Button size="sm" variant="flat" startContent={<FaSyncAlt className={syncing ? "animate-spin" : ""} />} isDisabled={syncing} onPress={syncNow}>
+                Sync now
+              </Button>
+            )}
           </div>
         </div>
         {group && group.pages.length > 1 && (

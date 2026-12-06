@@ -58,7 +58,6 @@ export const FINANCE_GROUPS: FinanceGroup[] = [
     pages: [
       { name: "Tax outlook", href: "/finance/tax-outlook" },
       { name: "Paychecks", href: "/finance/paychecks" },
-      { name: "Invoices", href: "/finance/invoices" },
     ],
   },
   {

@@ -4,7 +4,7 @@ import { defineFunction } from "@aws-amplify/backend";
 // transaction matches).
 //   - S3 trigger: SES stores mail for invoices@import.cristinegennaro.com in
 //     the inbound bucket under invoices/.
-//   - ingestInvoicePdf mutation: a PDF uploaded from /finance/invoices.
+//   - ingestInvoicePdf mutation: a PDF uploaded from /invoices.
 // An email without a PDF is rendered to one with headless Chromium, from the
 // public @sparticuz/chromium layer (same layer and version as
 // gennaroanesi.com's invoiceProcessor); declaring it here also keeps the

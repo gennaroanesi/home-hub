@@ -64,6 +64,7 @@ const FEATURE_ROWS: FeatureRow[] = [
     ],
   },
   { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
+  { label: "Invoices", icon: "receipt-outline", route: "/more/invoices" },
   { label: "Health", icon: "medkit-outline", route: "/more/health" },
   { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
   { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },

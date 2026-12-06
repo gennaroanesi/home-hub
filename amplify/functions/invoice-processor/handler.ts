@@ -202,7 +202,8 @@ async function ingest(client: DataClient, pdf: Buffer, meta: IngestMeta): Promis
     subtotal: fields?.subtotal ?? null,
     tax: fields?.tax ?? null,
     total: fields?.total ?? null,
-    category: fields?.category ?? null,
+    // Categories are on the items (normalizeInvoiceFields moved an invoice-wide one there).
+    category: fields?.category && !fields.items.length ? fields.category : null,
     items: fields?.items.length ? JSON.stringify(fields.items) : null,
     s3KeyPdf,
     s3KeyOriginal,

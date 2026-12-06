@@ -51,7 +51,6 @@ const GROUPS = [
     items: [
       { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
       { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
-      { label: "Invoices", icon: "receipt-outline", route: "invoices" },
     ],
   },
   {

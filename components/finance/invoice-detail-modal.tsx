@@ -1,6 +1,6 @@
 "use client";
 
-// Invoice detail for /finance/invoices: edit the extracted fields and items,
+// Invoice detail for /invoices: edit the extracted fields and items,
 // mark reviewed, see / unlink the transactions that paid it, find a payment
 // (exact auto-match rule plus a looser ±30 days / 5% list), and delete.
 // Whose it is and whether it's private: lib/finance/invoice-owner.ts.
@@ -203,7 +203,7 @@ export function InvoiceDetailModal({
       <ModalContent>
         <ModalHeader className="flex flex-wrap items-center gap-2">
           <span>{invoice.vendor ?? "Invoice"}</span>
-          <ShareLinkButton path={`/finance/invoices?invoice=${invoice.id}`} title={invoice.vendor ?? "Invoice"} />
+          <ShareLinkButton path={`/invoices?invoice=${invoice.id}`} title={invoice.vendor ?? "Invoice"} />
           {invoice.parseStatus !== "PARSED" && (
             <Chip size="sm" color={invoice.parseStatus === "ERROR" ? "danger" : "warning"} variant="flat">
               {invoice.parseStatus === "ERROR" ? "Couldn't read" : "Needs review"}
@@ -229,7 +229,6 @@ export function InvoiceDetailModal({
             <Input size="sm" label="Tax" inputMode="decimal" value={form.tax} onValueChange={(v) => set("tax", v)} />
             <Input size="sm" label="Total" inputMode="decimal" value={form.total} onValueChange={(v) => set("total", v)} />
             <Input size="sm" label="Currency" value={form.currency} onValueChange={(v) => set("currency", v)} />
-            <FreeCombobox label="Category" value={form.category} onValueChange={(v) => set("category", v)} options={categories} />
             <SearchSelect
               size="sm"
               label="Spend group"
@@ -274,23 +273,38 @@ export function InvoiceDetailModal({
           <div>
             <div className="flex items-center justify-between mb-1">
               <span className="text-sm font-semibold">Items</span>
-              <Button size="sm" variant="light" startContent={<FaPlus />} onPress={() => set("items", [...form.items, { ...EMPTY_INVOICE_ITEM }])}>
+              <Button size="sm" variant="light" startContent={<FaPlus />} onPress={() =>
+                  // The first line starts as the whole invoice, so a receipt without itemization gets a category in one step.
+                  set("items", [...form.items, form.items.length ? { ...EMPTY_INVOICE_ITEM } : { ...EMPTY_INVOICE_ITEM, description: form.vendor, amount: form.total }])
+                }
+              >
                 Add item
               </Button>
             </div>
             {form.items.length === 0 ? (
-              <p className="text-xs text-default-500">No itemization.</p>
+              <p className="text-xs text-default-500">No itemization. Add an item to give it a category.</p>
             ) : (
               <div className="flex flex-col gap-1">
+                <div className="grid grid-cols-[1fr_4rem_6rem_6rem_2rem] gap-1 text-[11px] text-default-400 px-1">
+                  <span>Item · category</span>
+                  <span>Qty</span>
+                  <span>Unit price</span>
+                  <span>Amount</span>
+                </div>
                 {form.items.map((it, i) => (
-                  <div key={i} className="grid grid-cols-[1fr_4rem_6rem_6rem_2rem] gap-1 items-center">
-                    <Input size="sm" aria-label="Description" value={it.description} onValueChange={(v) => setItem(i, { description: v })} />
-                    <Input size="sm" aria-label="Qty" value={it.qty} onValueChange={(v) => setItem(i, { qty: v })} />
-                    <Input size="sm" aria-label="Unit price" value={it.unitPrice} onValueChange={(v) => setItem(i, { unitPrice: v })} />
-                    <Input size="sm" aria-label="Amount" value={it.amount} onValueChange={(v) => setItem(i, { amount: v })} />
-                    <Button size="sm" isIconOnly variant="light" aria-label="Remove item" onPress={() => set("items", form.items.filter((_, j) => j !== i))}>
-                      <FaTrash className="text-default-400" />
-                    </Button>
+                  <div key={i} className="flex flex-col gap-1 pb-1 border-b border-default-100 last:border-0">
+                    <div className="grid grid-cols-[1fr_4rem_6rem_6rem_2rem] gap-1 items-center">
+                      <Input size="sm" aria-label="Description" value={it.description} onValueChange={(v) => setItem(i, { description: v })} />
+                      <Input size="sm" aria-label="Qty" value={it.qty} onValueChange={(v) => setItem(i, { qty: v })} />
+                      <Input size="sm" aria-label="Unit price" value={it.unitPrice} onValueChange={(v) => setItem(i, { unitPrice: v })} />
+                      <Input size="sm" aria-label="Amount" value={it.amount} onValueChange={(v) => setItem(i, { amount: v })} />
+                      <Button size="sm" isIconOnly variant="light" aria-label="Remove item" onPress={() => set("items", form.items.filter((_, j) => j !== i))}>
+                        <FaTrash className="text-default-400" />
+                      </Button>
+                    </div>
+                    <div className="grid grid-cols-[1fr_2rem] gap-1">
+                      <FreeCombobox placeholder="Category" value={it.category} onValueChange={(v) => setItem(i, { category: v })} options={categories} />
+                    </div>
                   </div>
                 ))}
                 <p className="text-xs text-default-500 text-right">

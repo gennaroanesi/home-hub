@@ -527,7 +527,7 @@ backfill. The projection counts vests by stubs with `rsuGross`, so a vest
 needs its own stub: a regular stub whose YTD columns already include a
 vest nobody entered makes the page project one more.
 | `pages/api/finance/` | `upload-url` (PDF presign to `home/finance/staging/…`), `file` (authenticated 5-minute links; `/api/d` is unauthenticated, so not used for these) |
-| Pages | `/finance/paychecks` (stubs, review inbox, upload, contributions vs pay), `/finance/tax-outlook`, `/finance/invoices` |
+| Pages | `/finance/paychecks` (stubs, review inbox, upload, contributions vs pay), `/finance/tax-outlook`, `/invoices` (under Home in the sidebar) |
 
 **Email.** `paychecks@import.cristinegennaro.com` and
 `invoices@import.cristinegennaro.com` (`home.` is Amplify's CNAME, which

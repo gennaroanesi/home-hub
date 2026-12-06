@@ -26,11 +26,11 @@ export const GOOD = "#2a5a45";
 export type OpResultOf<N extends OpName> = Extract<OpCallResult<N>, { result: unknown }>["result"];
 
 /** `back: false` on the tab's own first screen (the overview), which has nothing to go back to. */
-export function FinanceHeader({ title, right, back = true }: { title: string; right?: React.ReactNode; back?: boolean }) {
+export function FinanceHeader({ title, right, back = true, onBack }: { title: string; right?: React.ReactNode; back?: boolean; onBack?: () => void }) {
   return (
     <View style={[fs.header, !back && { paddingHorizontal: 20 }]}>
       {back && (
-        <Pressable onPress={() => router.back()} style={fs.backBtn} hitSlop={10}>
+        <Pressable onPress={onBack ?? (() => router.back())} style={fs.backBtn} hitSlop={10}>
           <Ionicons name="chevron-back" size={26} color={ACCENT} />
         </Pressable>
       )}
@@ -117,7 +117,6 @@ export type FinanceRoute =
   | "rules"
   | "categories"
   | "paychecks"
-  | "invoices"
   | "tax-outlook";
 
 /**

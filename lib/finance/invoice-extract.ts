@@ -23,15 +23,14 @@ Schema (monetary fields are plain numbers in the invoice's currency, no symbols 
   "subtotal":      number | null,
   "tax":           number | null,
   "total":         number | null,
-  "category":      string | null,
-  "items": [ { "description": string, "qty": number | null, "unitPrice": number | null, "amount": number | null } ]
+  "items": [ { "description": string, "qty": number | null, "unitPrice": number | null, "amount": number | null, "category": string | null } ]
 }
 
 Guidance:
 - "total" is the headline amount due or paid for this invoice.
 - "issueDate" is the invoice/receipt date; "dueDate" only when stated. Convert any date format to YYYY-MM-DD.
-- "category": one short household spending category if obvious (e.g. Home, Utilities, Medical, Baby, Pets, Car, Insurance, Groceries, Dining), else null.
-- "items" is the line-item table, or [] when there is none.
+- "items" is the line-item table. With no table, return one item for the whole invoice (description = what was bought or the vendor, amount = total).
+- Each item's "category": one short household spending category if obvious (e.g. Home, Utilities, Medical, Baby, Pets, Car, Insurance, Groceries, Dining), else null. Items on one invoice can differ (diapers → Baby, a lamp → Home).
 
 If you can't read the document or it isn't an invoice/receipt/bill, return {"error": "<short reason>"} and nothing else.`;
 

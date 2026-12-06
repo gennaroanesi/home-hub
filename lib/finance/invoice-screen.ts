@@ -1,5 +1,5 @@
 // Invoice list filters, totals, the detail form and the payment search,
-// shared by the web (pages/finance/invoices.tsx,
+// shared by the web (pages/invoices.tsx,
 // components/finance/invoice-detail-modal.tsx) and the phone's Invoices
 // screen so both behave the same. Pure.
 
@@ -48,7 +48,10 @@ export function filterInvoices<I extends { id: string }>(
       if (f.paid === "paid" && !isPaid) return false;
       if (f.paid === "unpaid" && isPaid) return false;
       if (f.year !== "all" && invoiceDate(inv).slice(0, 4) !== f.year) return false;
-      const hay = `${inv.vendor ?? ""} ${inv.invoiceNumber ?? ""} ${inv.category ?? ""} ${inv.notes ?? ""}`.toLowerCase();
+      const items = invoiceLineItems(inv)
+        .map((it) => `${it.description} ${it.category ?? ""}`)
+        .join(" ");
+      const hay = `${inv.vendor ?? ""} ${inv.invoiceNumber ?? ""} ${inv.category ?? ""} ${inv.notes ?? ""} ${items}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     })
     .sort((a: any, b: any) => (STATUS_RANK[a.parseStatus ?? "PARSED"] ?? 2) - (STATUS_RANK[b.parseStatus ?? "PARSED"] ?? 2) || invoiceDate(b).localeCompare(invoiceDate(a)));
@@ -69,7 +72,8 @@ export function invoiceTotals(shown: any[], linkedIds: Set<string>): { sum: numb
 
 // ── Detail form ─────────────────────────────────────────────────────────────
 
-export type InvoiceItem = { description: string; qty: number | null; unitPrice: number | null; amount: number | null };
+/** A line item. Categories live on the items (an invoice can mix them); homeInvoice.category is only an older invoice's one category. */
+export type InvoiceItem = { description: string; qty: number | null; unitPrice: number | null; amount: number | null; category: string | null };
 
 export function parseInvoiceItems(raw: unknown): InvoiceItem[] {
   if (!raw) return [];
@@ -78,19 +82,56 @@ export function parseInvoiceItems(raw: unknown): InvoiceItem[] {
     while (typeof v === "string") v = JSON.parse(v);
     if (!Array.isArray(v)) return [];
     const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : x == null || x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : null);
-    return v.map((it: any) => ({ description: String(it?.description ?? ""), qty: num(it?.qty), unitPrice: num(it?.unitPrice), amount: num(it?.amount) }));
+    const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : null);
+    return v.map((it: any) => ({ description: String(it?.description ?? ""), qty: num(it?.qty), unitPrice: num(it?.unitPrice), amount: num(it?.amount), category: str(it?.category) }));
   } catch {
     return [];
   }
 }
 
 /**
+ * The invoice's line items as shown and saved: an older invoice's one
+ * category (homeInvoice.category) goes on the items that have none, and an
+ * invoice with that category but no items reads as one line for its total.
+ */
+export function invoiceLineItems(inv: any): InvoiceItem[] {
+  const legacy = typeof inv?.category === "string" && inv.category.trim() ? inv.category.trim() : null;
+  const items = parseInvoiceItems(inv?.items).map((it) => ({ ...it, category: it.category ?? legacy }));
+  if (items.length || !legacy) return items;
+  return [{ description: inv.vendor ?? "Total", qty: null, unitPrice: null, amount: inv.total ?? null, category: legacy }];
+}
+
+/** The categories on an invoice's items, biggest amount first. */
+export function invoiceCategories(inv: any): string[] {
+  const by = new Map<string, number>();
+  for (const it of invoiceLineItems(inv)) if (it.category) by.set(it.category, (by.get(it.category) ?? 0) + Math.abs(it.amount ?? 0));
+  return [...by.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([c]) => c);
+}
+
+/**
+ * The items a list row shows: all of them up to `max`, else the `top` most
+ * expensive (in the invoice's order) and how many more there are.
+ */
+export function invoiceItemPreview(inv: any, top = 3, max = 5): { items: InvoiceItem[]; more: number } {
+  const all = parseInvoiceItems(inv?.items).filter((it) => it.description.trim());
+  if (all.length <= max) return { items: all, more: 0 };
+  const keep = new Set(
+    all
+      .map((it, i) => ({ i, a: Math.abs(it.amount ?? 0) }))
+      .sort((x, y) => y.a - x.a || x.i - y.i)
+      .slice(0, top)
+      .map((x) => x.i),
+  );
+  return { items: all.filter((_, i) => keep.has(i)), more: all.length - top };
+}
+
+/**
  * A line item as typed in the editor: numbers stay text until save, so "12."
  * or "12.0" on the way to "12.05" isn't reparsed away mid-typing.
  */
-export type InvoiceItemDraft = { description: string; qty: string; unitPrice: string; amount: string };
+export type InvoiceItemDraft = { description: string; qty: string; unitPrice: string; amount: string; category: string };
 
-export const EMPTY_INVOICE_ITEM: InvoiceItemDraft = { description: "", qty: "", unitPrice: "", amount: "" };
+export const EMPTY_INVOICE_ITEM: InvoiceItemDraft = { description: "", qty: "", unitPrice: "", amount: "", category: "" };
 
 export type InvoiceForm = {
   ownerPersonIds: string[];
@@ -103,7 +144,6 @@ export type InvoiceForm = {
   subtotal: string;
   tax: string;
   total: string;
-  category: string;
   spendGroupId: string;
   paid: boolean;
   notes: string;
@@ -132,11 +172,10 @@ export function invoiceForm(inv: any): InvoiceForm {
     subtotal: toStr(inv.subtotal),
     tax: toStr(inv.tax),
     total: toStr(inv.total),
-    category: inv.category ?? "",
     spendGroupId: inv.spendGroupId ?? "",
     paid: !!inv.paid,
     notes: inv.notes ?? "",
-    items: parseInvoiceItems(inv.items).map((it) => ({ description: it.description, qty: toStr(it.qty), unitPrice: toStr(it.unitPrice), amount: toStr(it.amount) })),
+    items: invoiceLineItems(inv).map((it) => ({ description: it.description, qty: toStr(it.qty), unitPrice: toStr(it.unitPrice), amount: toStr(it.amount), category: it.category ?? "" })),
   };
 }
 
@@ -146,7 +185,7 @@ export const invoiceItemsSum = (items: InvoiceItemDraft[]): number => items.redu
 /** The homeInvoice fields to write from the form (items JSON for the AWSJSON field). */
 export function invoiceUpdate(form: InvoiceForm): Record<string, unknown> {
   const items: InvoiceItem[] = form.items
-    .map((it) => ({ description: it.description.trim(), qty: invoiceNum(it.qty), unitPrice: invoiceNum(it.unitPrice), amount: invoiceNum(it.amount) }))
+    .map((it) => ({ description: it.description.trim(), qty: invoiceNum(it.qty), unitPrice: invoiceNum(it.unitPrice), amount: invoiceNum(it.amount), category: it.category.trim() || null }))
     .filter((it) => it.description || it.amount != null);
   return {
     ownerPersonIds: form.ownerPersonIds,
@@ -160,7 +199,8 @@ export function invoiceUpdate(form: InvoiceForm): Record<string, unknown> {
     subtotal: invoiceNum(form.subtotal),
     tax: invoiceNum(form.tax),
     total: invoiceNum(form.total),
-    category: form.category.trim() || null,
+    // Categories are on the items now; the invoice-wide one was moved onto them by invoiceForm.
+    category: null,
     spendGroupId: form.spendGroupId || null,
     paid: form.paid,
     notes: form.notes.trim() || null,

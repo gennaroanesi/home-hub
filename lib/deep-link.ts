@@ -65,7 +65,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
           month: period && /^\d{4}-\d{2}$/.test(period) ? period : undefined,
         });
       }
-      if (b === "invoices") return withQuery("/finance/invoices", { invoice: q("invoice") });
+      if (b === "invoices") return withQuery("/more/invoices", { invoice: q("invoice") });
       if (b === "scheduled")
         return withQuery("/finance/scheduled", { schedule: q("schedule"), ledger: q("ledger"), cat: q("cat"), type: q("type"), pays: q("pays") });
       if (b === "groups") return withQuery("/finance/groups", { id: q("group") });
@@ -73,6 +73,8 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
       if (b === "loans" && parts[2]) return withQuery("/finance/loan", { id: parts[2] });
       return FINANCE_SCREENS.has(b) ? `/finance/${b}` : "/finance";
     }
+    case "invoices":
+      return withQuery("/more/invoices", { invoice: q("invoice") });
     case "inventory":
       return q("item") ? `/more/inventory/${enc(q("item")!)}` : "/more/inventory";
     case "documents":

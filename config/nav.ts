@@ -29,6 +29,7 @@ import {
   FaCog,
   FaLock,
   FaBoxOpen,
+  FaFileInvoiceDollar,
   FaMap,
   FaTshirt,
 } from "react-icons/fa";
@@ -89,6 +90,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: "Map", href: "/map", icon: FaMap },
       { name: "Devices", href: "/devices", icon: FaLightbulb },
       { name: "Inventory", href: "/inventory", icon: FaBoxOpen },
+      { name: "Invoices", href: "/invoices", icon: FaFileInvoiceDollar },
       { name: "Wardrobe", href: "/wardrobe", icon: FaTshirt },
     ],
   },

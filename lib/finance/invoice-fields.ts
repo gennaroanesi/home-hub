@@ -2,6 +2,8 @@
 // normalization and the transaction auto-match rule. The Claude extraction
 // is invoice-extract.ts (server-only).
 
+import { normalizeCategoryName } from "./categories";
+
 export type InvoiceFields = {
   vendor: string | null;
   invoiceNumber: string | null;
@@ -11,13 +13,15 @@ export type InvoiceFields = {
   subtotal: number | null;
   tax: number | null;
   total: number | null;
+  /** An invoice-wide category (older prompt); normalizeInvoiceFields puts it on items that have none. */
   category: string | null;
-  items: unknown[];
+  items: { description: string; qty: number | null; unitPrice: number | null; amount: number | null; category: string | null }[];
 };
 
 export function normalizeInvoiceFields(parsed: any): InvoiceFields { // eslint-disable-line @typescript-eslint/no-explicit-any
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const cat = (v: string | null) => (v ? normalizeCategoryName(v) || null : null);
   const date = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   return {
     vendor: str(parsed?.vendor),
@@ -29,7 +33,16 @@ export function normalizeInvoiceFields(parsed: any): InvoiceFields { // eslint-d
     tax: num(parsed?.tax),
     total: num(parsed?.total),
     category: str(parsed?.category),
-    items: Array.isArray(parsed?.items) ? parsed.items : [],
+    // Categories go on the line items (lib/finance/invoice-screen.ts).
+    items: (Array.isArray(parsed?.items) ? parsed.items : [])
+      .map((it: any) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
+        description: str(it?.description) ?? "",
+        qty: num(it?.qty),
+        unitPrice: num(it?.unitPrice),
+        amount: num(it?.amount),
+        category: cat(str(it?.category) ?? str(parsed?.category)),
+      }))
+      .filter((it: { description: string; amount: number | null }) => it.description || it.amount != null),
   };
 }
 
