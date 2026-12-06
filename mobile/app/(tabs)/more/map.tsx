@@ -6,6 +6,10 @@
 // the route params (?floor ?room), like the web. Drawing rooms, importing
 // and exporting plans stay on the web (the Edit button opens it). Builds
 // without react-native-webview show the room list only.
+// Home Assistant devices show in their room (lib/room-devices.ts: the room's
+// HA area, else its name), with live state straight from HA when the phone
+// has it set up (More → Home devices) and on / off controls
+// (lib/ha-actions.ts); rooms with a light on are drawn warm.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, NativeModules, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TurboModuleRegistry, View, useWindowDimensions } from "react-native";
@@ -15,6 +19,9 @@ import * as WebBrowser from "expo-web-browser";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { fetchAllStates, loadActiveHaConfig, type ActiveHaConfig } from "../../../lib/ha";
+import { runHaAction } from "../../../lib/ha-actions";
+import { deviceActions, deviceName, devicesInRoom, deviceStatus, litRooms, withLive, type DeviceTone, type HaState } from "../../../../lib/room-devices";
 import { callOp } from "../../../lib/ops";
 import { webUrl } from "../../../lib/web-api";
 import { ScreenHeader } from "../../../components/ScreenHeader";
@@ -28,6 +35,7 @@ import type { Schema } from "../../../../amplify/data/resource";
 type Floor = Schema["homeFloor"]["type"];
 type Room = Schema["homeRoom"]["type"];
 type Item = OpResultOf<"list_inventory">["items"][number];
+type Device = Schema["homeDevice"]["type"];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function loadWebView(): any | null {
@@ -40,14 +48,15 @@ function loadWebView(): any | null {
   }
 }
 
-/** The plan, with a tap on a room posted back (and drawn selected here, so the page never reloads). */
-function mapDocument(svg: string, selected: string | null): string {
+/** The plan, with a tap on a room posted back (and drawn selected / lit here, so the page never reloads). */
+function mapDocument(svg: string, selected: string | null, lit: string[]): string {
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=6,user-scalable=yes">
 <style>html,body{margin:0;background:#fff;-webkit-tap-highlight-color:transparent}svg{display:block;width:100%;height:auto}</style></head>
 <body>${svg}<script>
 function sel(id){document.querySelectorAll("g.room.selected").forEach(function(g){g.classList.remove("selected")});if(id){var g=document.querySelector('g.room[data-room-id="'+id+'"]');if(g)g.classList.add("selected")}}
+function lit(ids){document.querySelectorAll("g.room").forEach(function(g){g.classList.toggle("lit",ids.indexOf(g.getAttribute("data-room-id"))>=0)})}
 document.addEventListener("click",function(e){var g=e.target.closest&&e.target.closest("g.room");if(!g)return;var id=g.getAttribute("data-room-id");sel(id);window.ReactNativeWebView.postMessage(id)});
-sel(${JSON.stringify(selected)});
+sel(${JSON.stringify(selected)});lit(${JSON.stringify(lit)});
 </script></body></html>`;
 }
 
@@ -59,17 +68,24 @@ export default function HouseMap() {
   const [floors, setFloors] = useState<Floor[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [devices, setDevices] = useState<Device[]>([]);
+  // Straight from HA when the phone has it set up; else the synced state.
+  const [ha, setHa] = useState<ActiveHaConfig | null>(null);
+  const [live, setLive] = useState<Record<string, HaState>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
     const client = getClient();
     try {
-      const [fl, rm, owned] = await Promise.all([
+      const [fl, rm, owned, dev] = await Promise.all([
         listAllPages<Floor>(client.models.homeFloor),
         listAllPages<Room>(client.models.homeRoom),
         callOp("list_inventory", { status: "OWNED", limit: 1000 }),
+        listAllPages<Device>(client.models.homeDevice).catch(() => [] as Device[]),
       ]);
+      setDevices(dev);
+      void refreshLive();
       setFloors(fl.sort((a, b) => a.level - b.level));
       setRooms(rm);
       const byRoom: Record<string, number> = {};
@@ -85,6 +101,25 @@ export default function HouseMap() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** Every entity's state from HA in one call (no-op when HA isn't set up on this phone). */
+  async function refreshLive() {
+    try {
+      const cfg = await loadActiveHaConfig();
+      setHa(cfg);
+      if (!cfg) return;
+      const next: Record<string, HaState> = {};
+      for (const st of await fetchAllStates(cfg)) next[st.entity_id] = { state: st.state, attributes: st.attributes };
+      setLive(next);
+    } catch {
+      /* keep the synced state */
+    }
+  }
+
+  async function runDevice(d: Device, service: string) {
+    if (!ha || !(await runHaAction(ha, d, service))) return;
+    setTimeout(() => void refreshLive(), 400);
+  }
 
   const floorId = floors.some((f) => f.id === params.floor) ? params.floor! : (floors[0]?.id ?? "");
   const floor = floors.find((f) => f.id === floorId) ?? null;
@@ -102,7 +137,12 @@ export default function HouseMap() {
     return out;
   }, [floorRooms, rooms, counts]);
 
-  // Selection isn't baked into the SVG: the page toggles it, so a tap doesn't reload the plan.
+  const lit = useMemo(() => litRooms(floorRooms, devices, live), [floorRooms, devices, live]);
+  useEffect(() => {
+    web.current?.injectJavaScript(`lit(${JSON.stringify(lit)});true;`);
+  }, [lit]);
+
+  // Selection and lit rooms aren't baked into the SVG: the page toggles them, so a tap or a light doesn't reload the plan.
   const doc = useMemo(
     () =>
       mapDocument(
@@ -111,6 +151,7 @@ export default function HouseMap() {
           { badges, title: floor?.name, lightOnly: true },
         ),
         params.room ?? null,
+        lit,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [floorRooms, badges, floor?.name],
@@ -151,6 +192,7 @@ export default function HouseMap() {
               onRefresh={async () => {
                 setRefreshing(true);
                 await load();
+                await refreshLive();
                 setRefreshing(false);
               }}
             />
@@ -178,10 +220,21 @@ export default function HouseMap() {
               />
             </View>
           )}
-          {WebView && floorRooms.length > 0 && <Text style={fs.muted}>Tap a room to see what's stored there · pinch to zoom</Text>}
+          {WebView && floorRooms.length > 0 && <Text style={fs.muted}>Tap a room to see its devices and what's stored there · lights on in yellow · pinch to zoom</Text>}
           {floorRooms.length === 0 && <Text style={fs.muted}>No rooms on this floor yet.</Text>}
 
-          {selected && <RoomPanel room={selected} rooms={rooms} onSelect={openRoom} onClose={() => selectRoom(null)} />}
+          {selected && (
+            <RoomPanel
+              room={selected}
+              rooms={rooms}
+              devices={devicesInRoom(selected.id, rooms, devices)}
+              live={live}
+              canControl={!!ha}
+              onControl={runDevice}
+              onSelect={openRoom}
+              onClose={() => selectRoom(null)}
+            />
+          )}
 
           <View style={fs.card}>
             <Text style={fs.cardTitle}>Rooms</Text>
@@ -202,8 +255,29 @@ export default function HouseMap() {
   );
 }
 
-function RoomPanel({ room, rooms, onSelect, onClose }: { room: Room; rooms: Room[]; onSelect: (r: Room) => void; onClose: () => void }) {
+const TONE: Record<DeviceTone, string> = { on: "#c98a00", off: "#999", warn: "#c44", ok: "#2e8b57", muted: "#bbb" };
+
+function RoomPanel({
+  room,
+  rooms,
+  devices,
+  live,
+  canControl,
+  onControl,
+  onSelect,
+  onClose,
+}: {
+  room: Room;
+  rooms: Room[];
+  devices: Device[];
+  live: Record<string, HaState>;
+  canControl: boolean;
+  onControl: (d: Device, service: string) => Promise<void>;
+  onSelect: (r: Room) => void;
+  onClose: () => void;
+}) {
   const [items, setItems] = useState<Item[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setItems(null);
@@ -240,6 +314,49 @@ function RoomPanel({ room, rooms, onSelect, onClose }: { room: Room; rooms: Room
           ))}
         </View>
       )}
+      <Text style={fs.label}>Devices · {devices.length}</Text>
+      {devices.length === 0 ? (
+        <Text style={fs.muted}>None in Home Assistant area “{room.haArea?.trim() || room.name}”. Set the room's area on the web map.</Text>
+      ) : (
+        devices.map((d) => {
+          const st = withLive(d, live);
+          const status = deviceStatus(d.domain, st);
+          const action = canControl ? deviceActions(d.domain, st)[0] : undefined;
+          return (
+            <View key={d.id} style={[fs.rowBetween, { paddingVertical: 3 }]}>
+              <Ionicons
+                name={d.domain === "light" ? (status.on ? "bulb" : "bulb-outline") : status.tone === "warn" ? "alert-circle-outline" : "ellipse-outline"}
+                size={18}
+                color={TONE[status.tone]}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={fs.text} numberOfLines={1}>
+                  {deviceName(d)}
+                </Text>
+                <Text style={[fs.muted, { color: TONE[status.tone] }]}>{status.label}</Text>
+              </View>
+              {action && (
+                <Pressable
+                  disabled={busy !== null}
+                  onPress={async () => {
+                    setBusy(d.id);
+                    try {
+                      await onControl(d, action.service);
+                    } finally {
+                      setBusy(null);
+                    }
+                  }}
+                  style={({ pressed }) => [styles.action, status.on && styles.actionOn, (pressed || (busy !== null && busy !== d.id)) && fs.pressed]}
+                >
+                  {busy === d.id ? <ActivityIndicator size="small" /> : <Text style={[styles.actionText, status.on && { color: "#7a5500" }]}>{action.label}</Text>}
+                </Pressable>
+              )}
+            </View>
+          );
+        })
+      )}
+      {devices.length > 0 && !canControl && <Text style={fs.muted}>Set up Home Assistant on More → Home devices to switch them from here.</Text>}
+
       <Text style={fs.label}>Stored here{items ? ` · ${items.length}` : ""}</Text>
       {!items ? (
         <ActivityIndicator />
@@ -268,4 +385,7 @@ function RoomPanel({ room, rooms, onSelect, onClose }: { room: Room; rooms: Room
 const styles = StyleSheet.create({
   map: { borderRadius: 10, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: "#ddd", backgroundColor: "#fff" },
   roomRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 7 },
+  action: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: "#f0eeec", minWidth: 64, alignItems: "center" },
+  actionOn: { backgroundColor: "#fdf0c4" },
+  actionText: { fontSize: 13, fontWeight: "600", color: "#555" },
 });

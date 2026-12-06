@@ -132,6 +132,8 @@ export interface FloorSvgOptions {
   selectedRoomId?: string | null;
   /** Small badge per room, e.g. inventory item counts. */
   badges?: Record<string, number>;
+  /** Rooms with a light on (lib/room-devices.ts litRooms): drawn warm. */
+  lit?: string[];
   /** Draw the size under each room name (default true). */
   showSizes?: boolean;
   title?: string;
@@ -155,6 +157,8 @@ const DARK_STYLE = `
       .room.kind-chase polygon { stroke: #6b7280; }
       .room:hover polygon { fill: #26344a; }
       .room.selected polygon { fill: #1e3a5f; stroke: #60a5fa; }
+      .room.lit polygon { fill: #4a3b12; }
+      .room.lit.selected polygon { fill: #6b5418; stroke: #60a5fa; }
       .label { fill: #f3f4f6; }
       .size, .scale text { fill: #9ca3af; }
       .scale line { stroke: #9ca3af; }
@@ -204,6 +208,7 @@ export function buildFloorSvg(rooms: RoomShape[], opts: FloorSvgOptions = {}): s
     const fs = small ? 0.55 : 0.8;
     const classes = ["room", kindClass];
     if (room.id === opts.selectedRoomId) classes.push("selected");
+    if (opts.lit?.includes(room.id)) classes.push("lit");
     const badge = opts.badges?.[room.id];
     const size = showSizes && !small ? describeSize(room.points) : "";
     shapeEls.push(
@@ -260,6 +265,8 @@ export function buildFloorSvg(rooms: RoomShape[], opts: FloorSvgOptions = {}): s
     .room.kind-chase polygon { fill: url(#hatch); stroke: #9ca3af; }
     .room:hover polygon { fill: #dde7f3; cursor: pointer; }
     .room.selected polygon { fill: #cfe0f7; stroke: #2563eb; stroke-width: 0.2; }
+    .room.lit polygon { fill: #fde9a8; }
+    .room.lit.selected polygon { fill: #fbd872; stroke: #2563eb; }
     .label, .size, .scale text, .badge text { font-family: system-ui, -apple-system, sans-serif; text-anchor: middle; }
     .label { fill: #1f2937; font-weight: 600; pointer-events: none; }
     .size { fill: #6b7280; pointer-events: none; }

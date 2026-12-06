@@ -16,7 +16,7 @@ import { Button } from "@heroui/button";
 import { Input, Textarea } from "@heroui/input";
 import { Select, SelectItem } from "@heroui/select";
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from "@heroui/modal";
-import { FaMap, FaPlus, FaPen, FaFileImport, FaDownload } from "react-icons/fa";
+import { FaMap, FaPlus, FaPen, FaFileImport, FaDownload, FaLightbulb, FaSync } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
 import { FloorMap } from "@/components/floor-map";
@@ -48,12 +48,26 @@ import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
 import { NotesField } from "@/components/notes-field";
 import { NotesText } from "@/components/notes-field";
+import { FreeCombobox } from "@/components/free-combobox";
+import { useDeviceControl } from "@/components/devices/use-device-control";
+import {
+  deviceActions,
+  deviceName,
+  deviceState,
+  deviceStatus,
+  devicesInRoom,
+  knownAreas,
+  litRooms,
+  unmatchedAreas,
+  type DeviceTone,
+} from "@/lib/room-devices";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
 type Floor = Schema["homeFloor"]["type"];
 type Room = Schema["homeRoom"]["type"];
 type Item = Schema["homeInventoryItem"]["type"];
+type Device = Schema["homeDevice"]["type"];
 
 const roomPoints = (r: Room): Point[] => roomOutline(r.points);
 
@@ -76,6 +90,10 @@ export default function MapPage() {
   const [floors, setFloors] = useState<Floor[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  // Home Assistant devices (homeDevice, kept by hass-sync): shown in their room, lit rooms drawn warm.
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [syncingDevices, setSyncingDevices] = useState(false);
+  const { control, controlling } = useDeviceControl();
   // The floor and the selected room live in the URL (?floor ?room): refresh / share.
   const [floorParam, setFloorParam] = useUrlState("floor");
   const floorId = floors.some((f) => f.id === floorParam) ? floorParam : (floors[0]?.id ?? "");
@@ -99,8 +117,40 @@ export default function MapPage() {
         return;
       }
       await loadAll();
+      // The synced state can be a day old: refresh it from HA in the background.
+      void refreshDevices();
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function loadDevices() {
+    try {
+      setDevices(await listAllPages<Device>(client.models.homeDevice));
+    } catch {
+      setDevices([]);
+    }
+  }
+
+  /** Ask hass-sync for HA's current state, then re-read the devices. */
+  async function refreshDevices() {
+    setSyncingDevices(true);
+    try {
+      await client.mutations.syncHomeDevices({});
+    } catch {
+      /* HA unreachable: keep the last synced state */
+    } finally {
+      await loadDevices();
+      setSyncingDevices(false);
+    }
+  }
+
+  async function runDevice(d: Device, service: string) {
+    if (!(await control(d, service))) return;
+    // Show it right away, then read HA's view once it has applied it.
+    const next = { light: { turn_on: "on", turn_off: "off" }, switch: { turn_on: "on", turn_off: "off" }, fan: { turn_on: "on", turn_off: "off" } } as Record<string, Record<string, string>>;
+    const st = next[d.domain ?? ""]?.[service];
+    if (st) setDevices((prev) => prev.map((x) => (x.id === d.id ? { ...x, lastState: JSON.stringify({ ...(deviceState(x) ?? {}), state: st }) } : x)));
+    setTimeout(() => void refreshDevices(), 2500);
+  }
 
   async function loadAll() {
     try {
@@ -108,6 +158,7 @@ export default function MapPage() {
         listAllPages<Floor>(client.models.homeFloor),
         listAllPages<Room>(client.models.homeRoom),
         listAllPages<Item>(client.models.homeInventoryItem),
+        loadDevices(),
       ]);
       const sorted = fl.sort((a, b) => a.level - b.level);
       setFloors(sorted);
@@ -142,6 +193,9 @@ export default function MapPage() {
     return out;
   }, [floorRooms, rooms, liveItems]);
 
+  const lit = useMemo(() => litRooms(floorRooms, devices), [floorRooms, devices]);
+  const strayAreas = useMemo(() => unmatchedAreas(rooms, devices), [rooms, devices]);
+
   const svg = useMemo(
     () =>
       buildFloorSvg(
@@ -153,9 +207,9 @@ export default function MapPage() {
           labelX: r.labelX,
           labelY: r.labelY,
         })),
-        { selectedRoomId, badges, title: floor?.name },
+        { selectedRoomId, badges, lit, title: floor?.name },
       ),
-    [floorRooms, selectedRoomId, badges, floor?.name],
+    [floorRooms, selectedRoomId, badges, lit, floor?.name],
   );
 
   const selected = selectedRoomId ? roomsById.get(selectedRoomId) ?? null : null;
@@ -331,6 +385,12 @@ export default function MapPage() {
                 rooms={rooms}
                 roomsById={roomsById}
                 items={liveItems}
+                devices={devices}
+                strayAreas={strayAreas}
+                syncingDevices={syncingDevices}
+                onRefreshDevices={refreshDevices}
+                controlling={controlling}
+                onControl={runDevice}
                 onEdit={() => {
                   setEditingRoom(selected);
                   setRoomModalOpen(true);
@@ -350,6 +410,7 @@ export default function MapPage() {
           floor={floor}
           floorRooms={floorRooms}
           items={items}
+          areas={knownAreas(devices)}
           onSaved={(id) => {
             if (id !== undefined) setSelectedRoomId(id);
             void loadAll();
@@ -374,11 +435,20 @@ export default function MapPage() {
 
 // ── Selected room panel ──────────────────────────────────────────────────
 
+const TONE_DOT: Record<DeviceTone, string> = { on: "bg-warning-500", off: "bg-default-300", warn: "bg-danger-500", ok: "bg-success-500", muted: "bg-default-200" };
+const TONE_TEXT: Record<DeviceTone, string> = { on: "text-warning-600", off: "text-default-400", warn: "text-danger-500", ok: "text-success-600", muted: "text-default-300" };
+
 function RoomPanel({
   room,
   rooms,
   roomsById,
   items,
+  devices,
+  strayAreas,
+  syncingDevices,
+  onRefreshDevices,
+  controlling,
+  onControl,
   onEdit,
   onSelect,
 }: {
@@ -386,16 +456,28 @@ function RoomPanel({
   rooms: Room[];
   roomsById: Map<string, Room>;
   items: Item[];
+  devices: Device[];
+  strayAreas: { area: string; count: number }[];
+  syncingDevices: boolean;
+  onRefreshDevices: () => void;
+  controlling: string | null;
+  onControl: (d: Device, service: string) => void;
   onEdit: () => void;
   onSelect: (id: string) => void;
 }) {
   if (!room) {
     return (
-      <aside className="border border-default-200 rounded-md p-4 text-sm text-default-400">
-        Click a room to see what&apos;s stored there.
+      <aside className="border border-default-200 rounded-md p-4 text-sm text-default-400 space-y-2">
+        <p>Click a room to see its devices and what&apos;s stored there. Rooms with a light on are drawn yellow.</p>
+        {strayAreas.length > 0 && (
+          <p className="text-xs">
+            Home Assistant areas not on the map: {strayAreas.map((a) => `${a.area} (${a.count})`).join(", ")}. Set a room&apos;s Home Assistant area to show them there.
+          </p>
+        )}
       </aside>
     );
   }
+  const roomDevices = devicesInRoom(room.id, rooms, devices);
   const pts = roomPoints(room);
   const ids = roomAndDescendants(room.id, rooms);
   const here = items.filter((i) => i.roomId && ids.has(i.roomId));
@@ -435,6 +517,55 @@ function RoomPanel({
           ))}
         </div>
       )}
+
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <p className="text-xs font-medium uppercase tracking-wider text-default-400">Devices · {roomDevices.length}</p>
+          <button type="button" className="text-xs text-primary flex items-center gap-1 disabled:opacity-50" disabled={syncingDevices} onClick={onRefreshDevices}>
+            <FaSync size={9} className={syncingDevices ? "animate-spin" : ""} /> {syncingDevices ? "Updating" : "Refresh"}
+          </button>
+        </div>
+        {roomDevices.length === 0 ? (
+          <p className="text-sm text-default-400">
+            None in Home Assistant area &ldquo;{room.haArea?.trim() || room.name}&rdquo;.{" "}
+            <button type="button" className="text-primary" onClick={onEdit}>
+              Set the area
+            </button>
+          </p>
+        ) : (
+          <ul className="space-y-1">
+            {roomDevices.map((d) => {
+              const st = deviceState(d);
+              const status = deviceStatus(d.domain, st);
+              const action = deviceActions(d.domain, st)[0];
+              return (
+                <li key={d.id} className="text-sm flex items-center gap-2">
+                  <span className={`w-5 flex justify-center ${status.on ? "text-warning-500" : "text-default-300"}`}>
+                    {d.domain === "light" ? <FaLightbulb size={12} /> : <span className={`inline-block w-1.5 h-1.5 rounded-full ${TONE_DOT[status.tone]}`} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{deviceName(d)}</span>
+                    <span className={`block text-xs ${TONE_TEXT[status.tone]}`}>{status.label}</span>
+                  </span>
+                  {action && (
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      color={status.on ? "warning" : "default"}
+                      className="h-7 min-w-0 px-2"
+                      isLoading={controlling === d.entityId}
+                      isDisabled={controlling !== null}
+                      onPress={() => onControl(d, action.service)}
+                    >
+                      {action.label}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
       <div>
         <div className="flex items-center justify-between mb-1">
@@ -508,6 +639,7 @@ function RoomModal({
   floor,
   floorRooms,
   items,
+  areas,
   onSaved,
 }: {
   isOpen: boolean;
@@ -516,6 +648,8 @@ function RoomModal({
   floor: Floor;
   floorRooms: Room[];
   items: Item[];
+  /** Home Assistant areas the devices name (knownAreas). */
+  areas: string[];
   onSaved: (selectId?: string | null) => void;
 }) {
   const [name, setName] = useState("");
@@ -675,12 +809,13 @@ function RoomModal({
               <p className="text-xs text-default-500">
                 {preview ? `${describeSize(preview)} · ${Math.round(polygonArea(preview))} sq ft` : "Enter the size to see the area."}
               </p>
-              <Input
+              <FreeCombobox
                 label="Home Assistant area"
-                placeholder="Living Room"
+                placeholder={name.trim() || "Living Room"}
                 value={haArea}
                 onValueChange={setHaArea}
-                description="Optional — lets devices show up in this room later."
+                options={areas}
+                description="The devices in this area show in the room. Empty: the area named like the room."
               />
               <NotesField value={notes} onChange={setNotes} minRows={2} />
             </ModalBody>

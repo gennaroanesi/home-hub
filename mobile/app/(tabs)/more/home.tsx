@@ -32,7 +32,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
 import {
-  callService,
   fetchAllStates,
   fetchState,
   invalidateLocalProbe,
@@ -40,6 +39,7 @@ import {
   loadHaConfig,
   type ActiveHaConfig,
 } from "../../../lib/ha";
+import { runHaAction } from "../../../lib/ha-actions";
 import type { Schema } from "../../../../amplify/data/resource";
 import { listAllPages } from "../../../../lib/list-all";
 
@@ -263,40 +263,10 @@ export default function Home() {
     if (haConfig === "loading" || haConfig === null) return;
     const cfg = haConfig;
 
-    // HIGH-sensitivity gating. When we're on home WiFi (probe says
-    // local) we relax it to a confirm-prompt; when remote we still
-    // refuse. Web/agent paths keep strict Duo as the formal channel.
-    if (d.sensitivity === "HIGH") {
-      if (!cfg.isLocal) {
-        Alert.alert(
-          "HIGH-sensitivity device",
-          "Connect to your home WiFi to control this from mobile, or ask Janet from anywhere — HIGH-sensitivity actions skip Duo only when the app is on the home network."
-        );
-        return;
-      }
-      const confirmed = await new Promise<boolean>((resolve) => {
-        Alert.alert(
-          `${service} ${d.friendlyName ?? d.entityId}?`,
-          "Confirm — this is a HIGH-sensitivity device.",
-          [
-            { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-            {
-              text: service,
-              style: "destructive",
-              onPress: () => resolve(true),
-            },
-          ],
-          { cancelable: true, onDismiss: () => resolve(false) }
-        );
-      });
-      if (!confirmed) return;
-    }
-
+    // HIGH devices: home WiFi + confirm only (lib/ha-actions.ts, shared with the map).
     setBusyId(d.id);
     try {
-      await callService(cfg, d.domain ?? "homeassistant", service, {
-        entity_id: d.entityId,
-      });
+      if (!(await runHaAction(cfg, d, service))) return;
       // Re-read the actual state after a short delay so HA has time
       // to apply the change.
       setTimeout(async () => {
@@ -310,8 +280,6 @@ export default function Home() {
           /* swallow — refresh button is still there */
         }
       }, 300);
-    } catch (err: any) {
-      Alert.alert("Action failed", err?.message ?? String(err));
     } finally {
       setBusyId(null);
     }

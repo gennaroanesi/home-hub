@@ -128,7 +128,7 @@ Importing writes floors and rooms into the database (`homeFloor` / `homeRoom`). 
 3. ~~Trace the second floor~~ Done and imported. **Re-import the re-measured second floor (2026-11-16)** after the `CHASE` kind is deployed (the import validates kinds against the schema). Then measure the first floor the same way.
 4. **Earlier plan for tracing floor plans:** the user sends images of both floors and the garage plus known room dimensions. Trace the outlines in feet, using the given measurements as the scale (they win over the drawing). Render a preview for the user to check, then hand over the JSON to import on `/map`.
 5. **Later:**
-   - Show Home Assistant devices in their room (match `homeRoom.haArea` to `homeDevice.area`).
+   - ~~Show Home Assistant devices in their room~~ Done 2026-12-06: lib/room-devices.ts matches a room's `haArea` (else its name, closets included) to `homeDevice.area`; the web panel and the phone's room card list lights first and pinned devices, with state and an on / off / lock / open control (web: `useDeviceControl`, Duo for HIGH; phone: `runHaAction`, straight to HA, HIGH only on home WiFi); rooms with a light on are drawn warm (`litRooms`, the SVG's `lit` option). The web asks hass-sync for fresh state on open and after a control; the phone reads HA live when it's set up there. The room form's HA area picks from the devices' areas, and the empty panel lists areas no room stands for.
    - Color rooms by what they contain.
    - ~~A mobile map screen~~ Done: More → Map (`mobile/app/(tabs)/more/map.tsx`), view only: the same SVG in a WebView, tap a room for its size, closets and items (`list_inventory` by room). Drawing, import and export stay on the web.
    - A photo per room or storage spot.

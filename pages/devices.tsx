@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
-import { resolveCurrentPerson } from "@/lib/current-person";
 import { generateClient } from "aws-amplify/data";
 import { useRouter } from "next/router";
 import { Button } from "@heroui/button";
@@ -29,6 +28,7 @@ import {
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { useDeviceControl } from "@/components/devices/use-device-control";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -202,9 +202,9 @@ export default function DevicesPage() {
   // saved to the user's profile because the expected flow is "flip it
   // on, pin the things you care about, flip it off".
   const [showUnpinned, setShowUnpinned] = useState(false);
-  const [controlling, setControlling] = useState<string | null>(null); // entityId being controlled
   const [changingSensitivity, setChangingSensitivity] = useState<string | null>(null); // device.id
-  const [myDuoUsername, setMyDuoUsername] = useState<string | null>(null);
+  // Controls and the caller's Duo username (HIGH devices) are shared with the house map.
+  const { control, controlling, duoUsername: myDuoUsername } = useDeviceControl();
 
   useEffect(() => {
     checkAuth();
@@ -214,33 +214,6 @@ export default function DevicesPage() {
     try {
       await getCurrentUser();
       await loadDevices();
-      // Load the CURRENT user's Duo username — filtering by their
-      // homePerson id so a multi-person household doesn't push Duo
-      // to the wrong person. Falls through quietly on any lookup
-      // failure (unlinked person, homePersonAuth missing, etc.).
-      try {
-        const me = await resolveCurrentPerson(client);
-        if (me) {
-          // Two intersecting Amplify quirks here:
-          //   1. listByField (`listHomePersonAuthByPersonId`) silently
-          //      fails on lowercase-named models because the schema
-          //      generates two filter input types with mismatched
-          //      casing — see feedback_amplify_listbyfield_lowercase_…
-          //      memory.
-          //   2. `limit` is the DDB scan-page size, not the result
-          //      count. limit:1 means "evaluate exactly one row,
-          //      apply filter post-scan" — matching rows farther in
-          //      the table get dropped silently.
-          // Default page size (100) reliably covers homePersonAuth.
-          const { data: auths } = await client.models.homePersonAuth.list({
-            filter: { personId: { eq: me.id } },
-          });
-          const auth = auths?.[0];
-          if (auth) setMyDuoUsername(auth.duoUsername ?? null);
-        }
-      } catch {
-        /* homePersonAuth may not exist yet for this user */
-      }
     } catch {
       router.push(loginHref());
     }
@@ -288,36 +261,8 @@ export default function DevicesPage() {
   }
 
   async function controlDevice(device: Device, service: string) {
-    setControlling(device.entityId ?? null);
-    const isHigh = device.sensitivity === "HIGH";
-    if (isHigh) {
-      addToast({ title: "Duo push sent", description: "Approve on your phone…", color: "primary" });
-    }
-    try {
-      const res = await fetch("/api/devices/control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: device.entityId,
-          domain: device.domain,
-          service,
-          sensitivity: device.sensitivity,
-          duoUsername: isHigh ? myDuoUsername : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        addToast({ title: "Control failed", description: data.error ?? "Unknown error", color: "danger" });
-        return;
-      }
-      addToast({ title: `${service} sent`, description: device.friendlyName ?? device.entityId });
-      // Refresh device state after a short delay for HA to update
-      setTimeout(() => handleSync(), 3000);
-    } catch (err) {
-      addToast({ title: "Control failed", description: err instanceof Error ? err.message : String(err), color: "danger" });
-    } finally {
-      setControlling(null);
-    }
+    // Refresh device state after a short delay for HA to update.
+    if (await control(device, service)) setTimeout(() => handleSync(), 3000);
   }
 
   async function changeSensitivity(device: Device, newValue: string) {
