@@ -179,3 +179,77 @@ describe("delete_attachment", () => {
     expect(f.deletedFiles).toEqual(["home/attachments/shared.pdf"]);
   });
 });
+
+describe("delete_wardrobe_item", () => {
+  it("takes it out of looks and trip plans and deletes photos no other piece shows", async () => {
+    const f = fakeCtx({
+      homeWardrobeItem: [
+        { id: "w1", ownerPersonId: "g", name: "Polo", imageKeys: ["home/wardrobe/a.jpg", "home/wardrobe/shared.jpg"] },
+        { id: "w2", ownerPersonId: "g", name: "Copy", imageKeys: ["home/wardrobe/shared.jpg"] },
+      ],
+      homeWardrobeLook: [{ id: "l1", ownerPersonId: "g", itemIds: ["w1", "w2", "w3"] }],
+      homeWardrobeTripPlan: [{ id: "p1", personId: "g", packItemIds: ["w1", "w2"], pickedItemIds: ["w1"], pickedCopies: '{"w1":2}' }],
+    });
+    const out: any = await runOp(f.ctx, "delete_wardrobe_item", { itemId: "w1" });
+    expect(out.result).toMatchObject({ looksChanged: 1, photosDeleted: 1 });
+    expect(f.deletedFiles).toEqual(["home/wardrobe/a.jpg"]);
+    expect(f.tables.homeWardrobeLook.get("l1").itemIds).toEqual(["w2", "w3"]);
+    expect(f.tables.homeWardrobeTripPlan.get("p1")).toMatchObject({ packItemIds: ["w2"], pickedItemIds: [], pickedCopies: "{}" });
+  });
+});
+
+describe("set_album_photos", () => {
+  it("adds once, removes, and clears a removed cover", async () => {
+    const f = fakeCtx({ homeAlbum: [{ id: "al", coverPhotoId: "p1" }], homeAlbumPhoto: [{ id: "j1", albumId: "al", photoId: "p1" }] });
+    const out: any = await runOp(f.ctx, "set_album_photos", { albumId: "al", add: ["p1", "p2"], remove: ["p1"] });
+    expect(out.result).toEqual({ added: 1, removed: 1, coverCleared: true });
+    expect(f.rows("homeAlbumPhoto").map((j) => j.photoId)).toEqual(["p2"]);
+    expect(f.tables.homeAlbum.get("al").coverPhotoId).toBeNull();
+  });
+});
+
+describe("finance deletes", () => {
+  it("a transaction takes its invoice links and the sync's loan payment; a hand-entered one keeps its row", async () => {
+    const f = fakeCtx({
+      homeFinanceTransaction: [{ id: "t1", description: "ROCKET MORTGAGE" }],
+      homeInvoiceLink: [{ id: "il", invoiceId: "i1", transactionId: "t1" }],
+      homeFinanceLoanPayment: [{ id: "lp1", transactionId: "t1", source: "BANK" }, { id: "lp2", transactionId: "t1", source: "MANUAL" }],
+    });
+    const out: any = await runOp(f.ctx, "delete_finance_transaction", { transactionId: "t1" });
+    expect(out.result).toMatchObject({ invoiceLinksRemoved: 1, loanPaymentsRemoved: 1 });
+    expect(f.rows("homeFinanceLoanPayment")).toEqual([{ id: "lp2", transactionId: null, source: "MANUAL" }]);
+  });
+
+  it("a spend group untags transactions (back in the budget), schedules and invoices", async () => {
+    const f = fakeCtx({
+      homeFinanceSpendGroup: [{ id: "g1", name: "Wedding", keepOutOfBudget: true }],
+      homeFinanceTransaction: [{ id: "t1", spendGroupId: "g1", outOfBudget: true }],
+      homeFinanceRecurring: [{ id: "r1", spendGroupId: "g1" }],
+      homeInvoice: [{ id: "i1", spendGroupId: "g1" }],
+    });
+    expect(((await runOp(f.ctx, "delete_finance_spend_group", { spendGroupId: "g1" })) as any).result.untagged).toBe(3);
+    expect(f.tables.homeFinanceTransaction.get("t1")).toMatchObject({ spendGroupId: null, outOfBudget: null });
+    expect(f.tables.homeInvoice.get("i1").spendGroupId).toBeNull();
+  });
+});
+
+describe("add_shopping_item", () => {
+  it("goes at the end of the default list, once", async () => {
+    const f = fakeCtx({
+      homeShoppingList: [{ id: "hd", name: "Home Depot" }, { id: "sm", name: "Supermarket" }],
+      homeShoppingItem: [{ id: "x", listId: "sm", name: "Eggs", isChecked: false, sortOrder: 3 }],
+    });
+    const added: any = await runOp(f.ctx, "add_shopping_item", { name: "Olive oil" });
+    expect(added.result).toMatchObject({ listName: "Supermarket", alreadyOnList: false });
+    expect(f.tables.homeShoppingItem.get(added.result.itemId)).toMatchObject({ sortOrder: 4, addedBy: "ui" });
+    expect(((await runOp(f.ctx, "add_shopping_item", { listId: "sm", name: "eggs" })) as any).result.alreadyOnList).toBe(true);
+  });
+});
+
+describe("delete_conversation", () => {
+  it("takes its messages", async () => {
+    const f = fakeCtx({ homeConversation: [{ id: "c1" }], homeAgentMessage: [{ id: "m1", conversationId: "c1" }, { id: "m2", conversationId: "c2" }] });
+    expect(((await runOp(f.ctx, "delete_conversation", { conversationId: "c1" })) as any).result.messagesDeleted).toBe(1);
+    expect(f.rows("homeAgentMessage").map((m) => m.id)).toEqual(["m2"]);
+  });
+});

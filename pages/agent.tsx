@@ -18,6 +18,7 @@ import { loginHref } from "@/lib/login-redirect";
 import { useUrlState } from "@/components/use-url-state";
 import { awaitingReply, parseJsonField, waitForAgentReply, type AgentReplyRow } from "@/lib/agent-chat";
 import { listAllPages } from "@/lib/list-all";
+import { callOp } from "@/lib/ops-client";
 
 const MAX_IMAGES_PER_TURN = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB — Claude's per-image limit
@@ -261,12 +262,8 @@ export default function HomeAgent() {
 
   async function deleteConversation(id: string) {
     if (!confirm("Delete this conversation?")) return;
-    // Delete messages first
-    const msgs = await listAllPages<{ id: string }>(client.models.homeAgentMessage, {
-      filter: { conversationId: { eq: id } },
-    });
-    await Promise.all(msgs.map((m) => client.models.homeAgentMessage.delete({ id: m.id })));
-    await client.models.homeConversation.delete({ id });
+    const r = await callOp(client, "delete_conversation", { conversationId: id });
+    if ("error" in r) return void alert(`Couldn't delete: ${r.error}`);
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeConvoId === id) {
       setActiveConvoId(null);

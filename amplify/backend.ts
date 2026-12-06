@@ -360,7 +360,7 @@ wardrobeTryOnLambda.addToRolePolicy(new PolicyStatement({
 
 // Shared deletes (lib/ops/deletes.ts) remove a document's, attachment's or
 // photo's own file. Ops run in both the ops and the agent Lambda.
-const DELETABLE_FILES = ["home/documents/*", "home/attachments/*", "home/photos/*"].map((p) => `arn:aws:s3:::${HOME_HUB_BUCKET}/${p}`);
+const DELETABLE_FILES = ["home/documents/*", "home/attachments/*", "home/photos/*", "home/wardrobe/*"].map((p) => `arn:aws:s3:::${HOME_HUB_BUCKET}/${p}`);
 agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:DeleteObject"], resources: DELETABLE_FILES }));
 
 // ── Operations (runOp) ─────────────────────────────────────────────────────

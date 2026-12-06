@@ -31,7 +31,7 @@ import { router, usePathname } from "expo-router";
 
 import { getClient } from "../lib/amplify";
 import { uploadDocumentFile } from "../lib/documents-upload";
-import { uploadPhotoFile } from "../lib/photos-upload";
+import { uploadSharedPhoto } from "../lib/photos-upload";
 import {
   uploadAttachmentFile,
   type AttachmentParentType,
@@ -178,6 +178,8 @@ export function ShareHandler() {
           throw new Error("Title is required");
         }
         const { person } = await resolveCurrentPerson();
+        // A personal document needs its owner, like the Documents forms (web and phone).
+        if (!person) throw new Error("Couldn't tell who you are, so it can't be filed as yours. Add it from Documents instead.");
         const uploaded = await uploadDocumentFile({
           uri: sharedFile.uri,
           contentType: sharedFile.mimeType,
@@ -188,13 +190,13 @@ export function ShareHandler() {
           title: docTitle.trim(),
           type: docType,
           scope: "PERSONAL",
-          ownerPersonId: person?.id,
+          ownerPersonId: person.id,
           s3Key: uploaded.s3Key,
           contentType: uploaded.contentType,
           sizeBytes: uploaded.sizeBytes,
           originalFilename: uploaded.originalFilename,
           documentNumber: docNumber.trim() || undefined,
-          uploadedBy: person?.name ?? undefined,
+          uploadedBy: person.name ?? undefined,
         });
         if (errors?.length) throw new Error(errors[0].message);
       } else if (action === "attachment") {
@@ -219,24 +221,7 @@ export function ShareHandler() {
         });
         if (errors?.length) throw new Error(errors[0].message);
       } else if (action === "photo") {
-        const uploaded = await uploadPhotoFile({
-          uri: sharedFile.uri,
-          contentType: sharedFile.mimeType,
-          filename: sharedFile.fileName,
-        });
-        const { data: photo, errors } = await client.models.homePhoto.create({
-          s3key: uploaded.s3Key,
-          contentType: uploaded.contentType,
-          sizeBytes: uploaded.sizeBytes,
-          originalFilename: uploaded.originalFilename,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        if (photoAlbumId && photo) {
-          await client.models.homeAlbumPhoto.create({
-            albumId: photoAlbumId,
-            photoId: photo.id,
-          });
-        }
+        await uploadSharedPhoto({ uri: sharedFile.uri, mimeType: sharedFile.mimeType, fileName: sharedFile.fileName }, photoAlbumId);
       }
       close();
     } catch (err) {

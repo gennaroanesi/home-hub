@@ -258,6 +258,7 @@ export const saveInvoice = defineOp({
     ownerPersonIds: z.array(z.string()).optional().describe("Whose, by id; [] = household. Replaces the owners."),
     ownerNames: z.array(z.string()).optional().describe("Whose, by name ('both' = the adults, 'household'). Replaces the owners."),
     private: z.boolean().optional().describe("Only its owners see it. Needs an owner."),
+    reviewed: z.boolean().optional().describe("true: a person checked what the reader got (marks it PARSED)"),
   }),
   output: z.object({ invoice: InvoiceOut, newCategories: z.array(z.string()) }),
   async run(ctx, input) {
@@ -292,9 +293,9 @@ export const saveInvoice = defineOp({
     if ((input.private ?? inv.private) && !(owners ?? invoiceOwnerIds(inv)).includes(viewer?.id ?? "")) {
       throw new OpError("You can only keep an invoice private if you're one of its owners.");
     }
-    if (!Object.keys(patch).length) throw new OpError("Nothing to change");
     // A person-checked total is what review was waiting for.
-    if (typeof input.total === "number" && inv.parseStatus !== "PARSED") Object.assign(patch, { parseStatus: "PARSED", parseError: null });
+    if ((input.reviewed || typeof input.total === "number") && inv.parseStatus !== "PARSED") Object.assign(patch, { parseStatus: "PARSED", parseError: null });
+    if (!Object.keys(patch).length) throw new OpError("Nothing to change");
     const r = await ctx.client.models.homeInvoice.update({ id: inv.id, ...patch });
     if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Save failed");
     const newCategories = patch.category ? await rememberCategories(ctx.client, [patch.category as string]) : [];

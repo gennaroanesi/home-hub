@@ -18,7 +18,7 @@ import {
 } from "../../../lib/reminder-parent.js";
 import { cascadeDeleteNotesFor } from "../../../lib/note-parent.js";
 import { ensureTripPrepQuietly } from "../../../lib/trip-prep.js";
-import { copyChecklist } from "../../../lib/checklist.js";
+import { TEMPLATE_ENTITY_ID, copyChecklist } from "../../../lib/checklist.js";
 import {
   DEFAULT_ICAO,
   fetchAirportWeather,
@@ -646,20 +646,6 @@ const legacyTools: Anthropic.Tool[] = [
       properties: {
         name: { type: "string" },
         emoji: { type: "string", description: "Single emoji character for the list" },
-      },
-      required: ["name"],
-    },
-  },
-  {
-    name: "add_shopping_item",
-    description: "Add an item to a shopping list, matched by list name (fuzzy, case-insensitive). If no list name is given, uses the Supermarket list by default.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listName: { type: "string", description: "Name of the list, e.g. 'Supermarket' or 'Home Depot'. Fuzzy matched." },
-        name: { type: "string", description: "Item name, e.g. 'olive oil'" },
-        quantity: { type: "string", description: "Optional quantity, e.g. '2', '1 lb', '500g'" },
-        notes: { type: "string" },
       },
       required: ["name"],
     },
@@ -1692,33 +1678,6 @@ async function executeTool(
       });
       if (errors) return JSON.stringify({ error: errors[0].message });
       return JSON.stringify({ success: true, listId: data?.id, name: input.name });
-    }
-
-    case "add_shopping_item": {
-      const list = await resolveShoppingList(input.listName);
-      if (!list) {
-        return JSON.stringify({
-          error: input.listName
-            ? `No shopping list matching "${input.listName}". Use create_shopping_list first.`
-            : "No shopping lists exist. Use create_shopping_list first.",
-        });
-      }
-      const { data, errors } = await client.models.homeShoppingItem.create({
-        listId: list.id,
-        name: input.name,
-        quantity: input.quantity ?? null,
-        notes: input.notes ?? null,
-        isChecked: false,
-        addedBy: "agent",
-        sortOrder: 0,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({
-        success: true,
-        itemId: data?.id,
-        name: input.name,
-        listName: list.name,
-      });
     }
 
     case "list_shopping_items": {
@@ -3036,23 +2995,12 @@ async function executeTool(
         }
         const { data: source } = await client.models.homeChecklist.get({ id: input.checklistId });
         if (!source) return JSON.stringify({ error: "Source checklist not found" });
-        const eType = input.entityType ?? source.entityType;
-        const eId = input.entityId ?? source.entityId;
-        const { data: newCl } = await client.models.homeChecklist.create({
-          entityType: eType, entityId: eId, name: source.name, sortOrder: 0,
+        // Same copy as the web and phone (lib/checklist.ts): every item, in order, unchecked.
+        const copy = await copyChecklist(client, source, {
+          entityType: input.entityType ?? source.entityType,
+          entityId: input.entityId ?? source.entityId,
         });
-        if (!newCl) return JSON.stringify({ error: "Failed to create duplicate" });
-        const { data: srcItems } = await client.models.homeChecklistItem.list({
-          filter: { checklistId: { eq: source.id } }, limit: 500,
-        });
-        let itemsCopied = 0;
-        for (const item of (srcItems ?? []).sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))) {
-          await client.models.homeChecklistItem.create({
-            checklistId: newCl.id, text: item.text, section: item.section, isDone: false, sortOrder: item.sortOrder ?? 0,
-          });
-          itemsCopied++;
-        }
-        return JSON.stringify({ success: true, checklistId: newCl.id, name: source.name, itemsCopied });
+        return JSON.stringify({ success: true, checklistId: copy.id, name: copy.name, itemsCopied: copy.itemsCopied });
       }
 
       // Save a checklist as a reusable template
@@ -3062,21 +3010,8 @@ async function executeTool(
         }
         const { data: source } = await client.models.homeChecklist.get({ id: input.checklistId });
         if (!source) return JSON.stringify({ error: "Source checklist not found" });
-        const { data: tmpl } = await client.models.homeChecklist.create({
-          entityType: "TEMPLATE" as any, entityId: "templates", name: source.name, sortOrder: 0,
-        });
-        if (!tmpl) return JSON.stringify({ error: "Failed to create template" });
-        const { data: srcItems } = await client.models.homeChecklistItem.list({
-          filter: { checklistId: { eq: source.id } }, limit: 500,
-        });
-        let itemsCopied = 0;
-        for (const item of (srcItems ?? []).sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))) {
-          await client.models.homeChecklistItem.create({
-            checklistId: tmpl.id, text: item.text, section: item.section, isDone: false, sortOrder: item.sortOrder ?? 0,
-          });
-          itemsCopied++;
-        }
-        return JSON.stringify({ success: true, templateId: tmpl.id, name: source.name, itemsCopied });
+        const tmpl = await copyChecklist(client, source, { entityType: "TEMPLATE", entityId: TEMPLATE_ENTITY_ID });
+        return JSON.stringify({ success: true, templateId: tmpl.id, name: tmpl.name, itemsCopied: tmpl.itemsCopied });
       }
 
       // Create a checklist from an existing template

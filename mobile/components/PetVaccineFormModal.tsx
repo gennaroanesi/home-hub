@@ -16,6 +16,7 @@ import {
 } from "react-native";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import { type PetVaccine } from "../lib/pets";
 
 interface Props {
@@ -118,11 +119,8 @@ export function PetVaccineFormModal({
         onPress: async () => {
           setBusy(true);
           try {
-            const client = getClient();
-            const { errors } = await client.models.homePetVaccine.delete({
-              id: vaccine.id,
-            });
-            if (errors?.length) throw new Error(errors[0].message);
+            const r = await callOp("delete_pet_vaccine", { vaccineId: vaccine.id });
+            if ("error" in r) throw new Error(r.error);
             onSaved();
             onClose();
           } catch (err: any) {

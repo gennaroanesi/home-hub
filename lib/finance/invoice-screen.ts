@@ -168,6 +168,12 @@ export function invoiceUpdate(form: InvoiceForm): Record<string, unknown> {
   };
 }
 
+/** The form as save_invoice input (web and phone save through the op). `reviewed` marks a NEEDS_REVIEW invoice checked. */
+export function invoiceSaveInput(invoiceId: string, form: InvoiceForm, reviewed = false): Record<string, unknown> {
+  const u = invoiceUpdate(form);
+  return { invoiceId, ...u, items: parseInvoiceItems(u.items as string | null), ...(reviewed ? { reviewed: true } : {}) };
+}
+
 /** The date a payment search centers on: issue date, else due date. */
 export const invoiceAnchor = (form: Pick<InvoiceForm, "issueDate" | "dueDate">): string | null => form.issueDate || form.dueDate || null;
 

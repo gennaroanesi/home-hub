@@ -25,6 +25,7 @@ import {
 import { Image } from "expo-image";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import { resizedImageUrl } from "../../lib/image";
 import { formStyles } from "../person-form-styles";
 import { sameIdSet } from "../../../lib/wardrobe";
@@ -104,9 +105,8 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
     }
     setSaving(true);
     try {
-      const client = getClient();
       const body = {
-        ownerPersonId,
+        personId: ownerPersonId,
         title: f.title.trim(),
         palette: f.palette.trim() || null,
         occasion: f.occasion.trim() || null,
@@ -118,11 +118,10 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
         stylingInstructions: instructions.trim() || null,
         generationBrief: src?.generationBrief ?? null,
       };
-      const r = editing
-        ? await client.models.homeWardrobeLook.update({ id: editing.id, ...body })
-        : await client.models.homeWardrobeLook.create({ ...body, source: draft?.source ?? "MANUAL", sortOrder: nextSortOrder });
-      if (r.errors?.length) throw new Error(r.errors[0].message);
-      onSaved(r.data ?? undefined);
+      const r = await callOp("save_wardrobe_look", editing ? { ...body, lookId: editing.id } : { ...body, source: draft?.source === "SUGGESTED" ? "SUGGESTED" : "MANUAL" });
+      if ("error" in r) throw new Error(r.error);
+      const { data: saved } = await getClient().models.homeWardrobeLook.get({ id: r.result.look.id });
+      onSaved(saved ?? undefined);
       onClose();
     } catch (err: any) {
       Alert.alert("Save failed", err?.message ?? String(err));
@@ -139,9 +138,9 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const { errors } = await getClient().models.homeWardrobeLook.delete({ id: editing.id });
-          if (errors?.length) {
-            Alert.alert("Delete failed", errors[0].message);
+          const r = await callOp("delete_wardrobe_look", { lookId: editing.id });
+          if ("error" in r) {
+            Alert.alert("Delete failed", r.error);
             return;
           }
           onSaved();

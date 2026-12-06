@@ -9,12 +9,15 @@
 // The presign endpoint is auth-gated; authedFetch attaches the Cognito
 // access token. The S3 PUT uses plain fetch (presigned URL is its own auth).
 
-import { Alert } from "react-native";
+import { Alert, Image } from "react-native";
+import ExifReader from "exifreader";
+import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 
 import { authedFetch } from "./authed-fetch";
 import { getClient } from "./amplify";
 import { parseExifDate } from "../../lib/photos";
+import { photoMetaFromExif, type PhotoMeta } from "../../lib/photo-meta";
 
 const WEB_BASE_URL =
   process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "https://home.cristinegennaro.com";
@@ -103,6 +106,47 @@ export function photoFieldsFromExif(exif: Record<string, any> | null | undefined
 }
 
 /**
+ * A shared file (the share sheet) uploaded as a photo: its date, place and
+ * size read from the file's own EXIF (lib/photo-meta.ts, as the web
+ * uploader does), then registered like a picked one.
+ */
+export async function uploadSharedPhoto(file: { uri: string; mimeType: string; fileName?: string }, albumId?: string | null): Promise<string> {
+  let meta: PhotoMeta | null = null;
+  try {
+    meta = photoMetaFromExif(ExifReader.load((await new File(file.uri).bytes()).buffer as ArrayBuffer));
+  } catch {
+    // HEIC without readable EXIF, or not an image ExifReader knows: keep going without it.
+  }
+  if (!meta?.width || !meta?.height) {
+    const size = await new Promise<{ width: number; height: number } | null>((resolve) =>
+      Image.getSize(file.uri, (width, height) => resolve({ width, height }), () => resolve(null)),
+    );
+    if (size) meta = { ...(meta ?? photoMetaFromExif({})), width: size.width, height: size.height };
+  }
+  const uploaded = await uploadPhotoFile({ uri: file.uri, contentType: file.mimeType, filename: file.fileName });
+  return registerPhoto(uploaded, meta ?? {}, albumId);
+}
+
+/** The homePhoto row for an uploaded file (+ the album join), from any way a photo comes in. */
+async function registerPhoto(
+  uploaded: { s3Key: string; originalFilename?: string | null; contentType: string; sizeBytes?: number | null },
+  fields: Partial<PhotoMeta> & { width?: number | null; height?: number | null; sizeBytes?: number | null },
+  albumId?: string | null,
+): Promise<string> {
+  const client = getClient();
+  const { data, errors } = await client.models.homePhoto.create({
+    s3key: uploaded.s3Key,
+    originalFilename: uploaded.originalFilename,
+    contentType: uploaded.contentType,
+    ...fields,
+    sizeBytes: fields.sizeBytes ?? uploaded.sizeBytes,
+  });
+  if (errors?.length || !data) throw new Error(errors?.[0]?.message ?? "Couldn't register the photo");
+  if (albumId) await client.models.homeAlbumPhoto.create({ albumId, photoId: data.id, sortOrder: 0 });
+  return data.id;
+}
+
+/**
  * Pick photos (camera or library), upload each and create its homePhoto
  * row (plus the album join when `albumId` is given), like the web's
  * PhotoUploader. Returns how many were added; failures are reported once.
@@ -122,7 +166,6 @@ export async function pickAndUploadPhotos(source: "camera" | "library", opts: { 
   const res = source === "camera" ? await ImagePicker.launchCameraAsync(pickerOpts) : await ImagePicker.launchImageLibraryAsync(pickerOpts);
   if (res.canceled || !res.assets?.length) return 0;
 
-  const client = getClient();
   let added = 0;
   const errors: string[] = [];
   opts.onProgress?.(0, res.assets.length);
@@ -131,17 +174,7 @@ export async function pickAndUploadPhotos(source: "camera" | "library", opts: { 
       const contentType = asset.mimeType ?? "image/jpeg";
       const uploaded = await uploadPhotoFile({ uri: asset.uri, contentType, filename: asset.fileName ?? undefined });
       const fromExif = photoFieldsFromExif(asset.exif as Record<string, unknown> | null);
-      const { data, errors: errs } = await client.models.homePhoto.create({
-        s3key: uploaded.s3Key,
-        originalFilename: uploaded.originalFilename,
-        contentType: uploaded.contentType,
-        sizeBytes: asset.fileSize ?? uploaded.sizeBytes,
-        width: asset.width || null,
-        height: asset.height || null,
-        ...fromExif,
-      });
-      if (errs?.length || !data) throw new Error(errs?.[0]?.message ?? "Couldn't register the photo");
-      if (opts.albumId) await client.models.homeAlbumPhoto.create({ albumId: opts.albumId, photoId: data.id, sortOrder: 0 });
+      await registerPhoto(uploaded, { sizeBytes: asset.fileSize, width: asset.width || null, height: asset.height || null, ...fromExif }, opts.albumId);
       added++;
     } catch (e) {
       errors.push(e instanceof Error ? e.message : String(e));

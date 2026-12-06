@@ -9,7 +9,7 @@ import { Alert } from "react-native";
 import { getClient } from "../../lib/amplify";
 import { callOp } from "../../lib/ops";
 import { listAllPages } from "../../../lib/list-all";
-import { albumsByPhoto, photosByPerson, photosToAdd, sortPhotosNewest } from "../../../lib/photos";
+import { albumsByPhoto, photosByPerson, sortPhotosNewest } from "../../../lib/photos";
 import type { Schema } from "../../../amplify/data/resource";
 
 export type Photo = Schema["homePhoto"]["type"];
@@ -87,15 +87,14 @@ export function usePhotoLibrary() {
   }
 
   async function addToAlbum(albumId: string, ids: Iterable<string>) {
-    const client = getClient();
-    for (const photoId of photosToAdd(albumId, ids, joins)) await client.models.homeAlbumPhoto.create({ albumId, photoId, sortOrder: 0 });
+    const res = await callOp("set_album_photos", { albumId, add: [...ids] });
+    if ("error" in res) throw new Error(res.error);
     await load();
   }
 
   async function removeFromAlbum(albumId: string, ids: Iterable<string>) {
-    const set = new Set(ids);
-    const client = getClient();
-    for (const j of joins.filter((x) => x.albumId === albumId && set.has(x.photoId))) await client.models.homeAlbumPhoto.delete({ id: j.id });
+    const res = await callOp("set_album_photos", { albumId, remove: [...ids] });
+    if ("error" in res) throw new Error(res.error);
     await load();
   }
 

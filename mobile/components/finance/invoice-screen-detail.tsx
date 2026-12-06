@@ -19,7 +19,7 @@ import {
   invoiceAnchor,
   invoiceForm,
   invoiceNum,
-  invoiceUpdate,
+  invoiceSaveInput,
   paymentCandidates,
   paymentSearchRange,
   type InvoiceForm,
@@ -92,15 +92,15 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
   const set = <K extends keyof InvoiceForm>(k: K, v: InvoiceForm[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
   const setItem = (i: number, patch: Partial<InvoiceItemDraft>) => setForm((f) => (f ? { ...f, items: f.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) } : f));
 
-  async function save(extra: Record<string, unknown> = {}) {
+  async function save(reviewed = false) {
     if (!form || !invoice) return;
     const ownerErr = invoiceOwnerError(form.ownerPersonIds, form.private);
     if (ownerErr) return Alert.alert(ownerErr);
     if (form.private && !form.ownerPersonIds.includes(viewerId ?? "")) return Alert.alert("Only an owner can keep it private", "Add yourself as an owner, or turn Private off.");
     setSaving(true);
     try {
-      const r = await getClient().models.homeInvoice.update({ id: invoice.id, ...invoiceUpdate(form), ...extra } as any);
-      if (r.errors?.length) throw new Error(r.errors[0].message);
+      const r = await callOp("save_invoice", invoiceSaveInput(invoice.id, form, reviewed) as any);
+      if ("error" in r) throw new Error(r.error);
       onChanged();
       onClose();
     } catch (e) {
@@ -128,10 +128,9 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
 
   async function link(tx: any) {
     if (!invoice || !form) return;
-    const client = getClient();
-    const r = await client.models.homeInvoiceLink.create({ invoiceId: invoice.id, transactionId: tx.id, amount: invoiceNum(form.total) } as any);
-    if (r.errors?.length) return Alert.alert("Couldn't link", r.errors[0].message);
-    await client.models.homeInvoice.update({ id: invoice.id, paid: true } as any);
+    const total = invoiceNum(form.total);
+    const r = await callOp("link_invoice_payment", { invoiceId: invoice.id, transactionId: tx.id, ...(total ? { amount: total } : {}) });
+    if ("error" in r) return Alert.alert("Couldn't link", r.error);
     set("paid", true);
     setCandidates((c) => (c ? { exact: c.exact.filter((t) => t.id !== tx.id), loose: c.loose.filter((t) => t.id !== tx.id) } : c));
     await loadLinks(invoice.id).catch(() => undefined);
@@ -145,8 +144,8 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
         text: "Unlink",
         style: "destructive",
         onPress: async () => {
-          const r = await getClient().models.homeInvoiceLink.delete({ id: l.link.id });
-          if (r.errors?.length) return Alert.alert("Couldn't unlink", r.errors[0].message);
+          const r = await callOp("link_invoice_payment", { invoiceId: invoice.id, transactionId: l.link.transactionId, unlink: true });
+          if ("error" in r) return Alert.alert("Couldn't unlink", r.error);
           await loadLinks(invoice.id).catch(() => undefined);
           onChanged();
         },
@@ -213,7 +212,7 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
           </View>
           {invoice.parseError ? <Text style={[fs.text, { color: WARN }]}>{invoice.parseError}</Text> : null}
           {invoice.parseStatus !== "PARSED" && (
-            <Pressable onPress={() => void save({ parseStatus: "PARSED", parseError: null })} disabled={saving} style={ff.smallBtn}>
+            <Pressable onPress={() => void save(true)} disabled={saving} style={ff.smallBtn}>
               <Ionicons name="checkmark" size={16} color={ACCENT} />
               <Text style={ff.smallBtnText}>Save & mark reviewed</Text>
             </Pressable>

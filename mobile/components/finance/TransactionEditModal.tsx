@@ -112,11 +112,9 @@ export function TransactionEditModal({ tx, onClose, onSaved }: { tx: FinanceTx |
         style: "destructive",
         onPress: async () => {
           setBusy(true);
-          const r = await getClient()
-            .models.homeFinanceTransaction.delete({ id: tx.id })
-            .catch((e: unknown) => ({ errors: [{ message: e instanceof Error ? e.message : String(e) }] }));
+          const r = await callOp("delete_finance_transaction", { transactionId: tx.id });
           setBusy(false);
-          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          if ("error" in r) return Alert.alert("Couldn't delete", r.error);
           onSaved();
         },
       },

@@ -110,15 +110,8 @@ export default function GroupsPage() {
   async function remove(g: any) {
     const tagged = txsByGroup.get(g.id) ?? [];
     if (!window.confirm(`Delete "${g.name}"?${tagged.length ? ` Its ${tagged.length} transaction(s) will be untagged.` : ""}`)) return;
-    for (const t of tagged) {
-      const r = await callOp(financeClient, "update_finance_transaction", { transactionId: t.id, spendGroupId: null });
-      if ("error" in r) {
-        addToast({ title: "Couldn't untag a transaction", description: r.error, color: "danger" });
-        return;
-      }
-    }
-    const r = await financeClient.models.homeFinanceSpendGroup.delete({ id: g.id });
-    if (r.errors?.length) addToast({ title: "Couldn't delete", description: r.errors[0].message, color: "danger" });
+    const r = await callOp(financeClient, "delete_finance_spend_group", { spendGroupId: g.id });
+    if ("error" in r) addToast({ title: "Couldn't delete", description: r.error, color: "danger" });
     setDetailId(null);
     load();
   }

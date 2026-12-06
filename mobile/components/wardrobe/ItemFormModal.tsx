@@ -136,8 +136,8 @@ export function ItemFormModal({ visible, editing, ownerPersonId, categories, def
         onPress: async () => {
           setSaving(true);
           try {
-            const { errors } = await getClient().models.homeWardrobeItem.delete({ id: editing.id });
-            if (errors?.length) throw new Error(errors[0].message);
+            const r = await callOp("delete_wardrobe_item", { itemId: editing.id });
+            if ("error" in r) throw new Error(r.error);
             onSaved("Deleted");
             onClose();
           } catch (err: any) {

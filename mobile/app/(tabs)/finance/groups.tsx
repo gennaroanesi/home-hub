@@ -258,17 +258,10 @@ function GroupDetail({ id }: { id: string }) {
         style: "destructive",
         onPress: async () => {
           setBusy(true);
-          const failed = await untag(tagged.map((t) => t.id));
-          if (failed) {
+          const r = await callOp("delete_finance_spend_group", { spendGroupId: group.id });
+          if ("error" in r) {
             setBusy(false);
-            return Alert.alert(`${failed} transaction${failed === 1 ? "" : "s"} couldn't be untagged`, "The group wasn't deleted.");
-          }
-          try {
-            const r: any = await getClient().models.homeFinanceSpendGroup.delete({ id: group.id });
-            if (r.errors?.length) throw new Error(r.errors[0].message);
-          } catch (e) {
-            setBusy(false);
-            return Alert.alert("Couldn't delete", errMsg(e));
+            return Alert.alert("Couldn't delete", r.error);
           }
           setBusy(false);
           router.back();

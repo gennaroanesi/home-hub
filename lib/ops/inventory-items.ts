@@ -17,6 +17,7 @@ import { babyProfileFor, ymdInTimezone } from "../pregnancy";
 import { listAllPages } from "../list-all";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { addToShoppingList, matchShoppingList, shoppingLists } from "./shopping";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -63,21 +64,6 @@ function requireViewer(v: { username: string | null }, ctx: OpContext, what = "F
 const rooms = (ctx: OpContext) => listAllPages<any>(ctx.client.models.homeRoom);
 const pets = async (ctx: OpContext) => (ctx.client.models.homePet ? listAllPages<any>(ctx.client.models.homePet) : []);
 const pregnancies = async (ctx: OpContext) => (ctx.client.models.homePregnancy ? listAllPages<any>(ctx.client.models.homePregnancy) : []);
-
-async function shoppingLists(ctx: OpContext): Promise<any[]> {
-  return (await listAllPages<any>(ctx.client.models.homeShoppingList)).filter((l) => !l.isArchived);
-}
-
-function matchShoppingList(lists: any[], name?: string | null): any | null {
-  if (lists.length === 0) return null;
-  if (!name) {
-    return (
-      lists.find((l) => /supermarket|grocer/i.test(l.name)) ?? [...lists].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0]
-    );
-  }
-  const q = name.toLowerCase().trim();
-  return lists.find((l) => l.name.toLowerCase() === q) ?? lists.find((l) => l.name.toLowerCase().includes(q)) ?? lists.find((l) => q.includes(l.name.toLowerCase())) ?? null;
-}
 
 function matchItem(items: StoreItem[], itemId?: string | null, query?: string | null): StoreItem | null {
   if (itemId) return items.find((i) => i.id === itemId) ?? null;
@@ -197,14 +183,12 @@ async function restockIfLow(ctx: OpContext, item: any, detail: Record<string, an
   const all = lists ?? (await shoppingLists(ctx));
   const list = (detail.shoppingListId && all.find((l) => l.id === detail.shoppingListId)) || matchShoppingList(all, null);
   if (!list) return { ...none, lowStock: true };
-  const open = await listAllPages<any>(ctx.client.models.homeShoppingItem, { filter: { listId: { eq: list.id }, isChecked: { eq: false } } });
-  if (open.some((i) => i.name.toLowerCase() === item.name.toLowerCase())) return { lowStock: true, addedToList: null, alreadyOnList: true };
-  await ctx.client.models.homeShoppingItem.create({
-    listId: list.id,
+  const { alreadyOnList } = await addToShoppingList(ctx, list, {
     name: item.name,
     notes: `Low stock (${item.quantity ?? 0}${detail.unit ? ` ${detail.unit}` : ""} left)`,
-    isChecked: false,
+    addedBy: "inventory",
   });
+  if (alreadyOnList) return { lowStock: true, addedToList: null, alreadyOnList: true };
   return { lowStock: true, addedToList: list.name as string, alreadyOnList: false };
 }
 const RestockOut = z.object({ lowStock: z.boolean(), addedToList: z.string().nullable(), alreadyOnList: z.boolean() }).nullable();

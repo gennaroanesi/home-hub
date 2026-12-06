@@ -144,16 +144,11 @@ export default function Shopping() {
     if (!trimmed || !selectedListId || adding) return;
     setAdding(true);
     try {
-      const client = getClient();
-      const { errors, data } = await client.models.homeShoppingItem.create({
-        listId: selectedListId,
-        name: trimmed,
-        isChecked: false,
-        addedBy: "mobile",
-      });
-      if (errors?.length) throw new Error(errors[0].message);
-      if (data) setItems((prev) => [...prev, data]);
+      const r = await callOp("add_shopping_item", { listId: selectedListId, name: trimmed });
+      if ("error" in r) throw new Error(r.error);
       setNewItem("");
+      if (r.result.alreadyOnList) Alert.alert(`"${r.result.name}" is already on the list`);
+      else void loadItems(selectedListId);
     } catch (err: any) {
       Alert.alert("Add failed", err?.message ?? String(err));
     } finally {

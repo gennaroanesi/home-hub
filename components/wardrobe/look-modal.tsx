@@ -15,6 +15,7 @@ import { wardrobeTryOnAvailable } from "@/lib/wardrobe-capabilities";
 import type { Schema } from "@/amplify/data/resource";
 import { SHEET_MODAL_CLASSES, Swatch, type WardrobeItem, type WardrobeLook } from "./shared";
 import { TryOnPreview } from "./try-on-preview";
+import { callOp } from "@/lib/ops-client";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -111,7 +112,7 @@ export function LookModal({
       // Keep the image only while it still shows exactly these pieces.
       const keep = preview && sameSet(preview.itemIds, picked) ? preview : null;
       const body = {
-        ownerPersonId,
+        personId: ownerPersonId,
         title: f.title.trim(),
         palette: f.palette.trim() || null,
         occasion: f.occasion.trim() || null,
@@ -126,12 +127,11 @@ export function LookModal({
         generationBrief: src?.generationBrief ?? null,
         } : {}),
       };
-      const r = editing
-        ? await client.models.homeWardrobeLook.update({ id: editing.id, ...body })
-        : await client.models.homeWardrobeLook.create({ ...body, source: draft?.source ?? "MANUAL", sortOrder: nextSortOrder });
-      if (r.errors?.length) throw new Error(r.errors[0].message);
+      const r = await callOp(client, "save_wardrobe_look", editing ? { ...body, lookId: editing.id } : { ...body, source: draft?.source === "SUGGESTED" ? "SUGGESTED" : "MANUAL" });
+      if ("error" in r) throw new Error(r.error);
+      const { data: saved } = await client.models.homeWardrobeLook.get({ id: r.result.look.id });
       addToast({ title: "Look saved", color: "success" });
-      onSaved(r.data ?? undefined);
+      onSaved(saved ?? undefined);
       onClose();
     } catch (err: any) {
       addToast({ title: "Save failed", description: err?.message ?? String(err), color: "danger" });
@@ -142,9 +142,9 @@ export function LookModal({
 
   async function remove() {
     if (!editing || !confirm(`Delete the look "${editing.title}"?`)) return;
-    const { errors } = await client.models.homeWardrobeLook.delete({ id: editing.id });
-    if (errors?.length) {
-      addToast({ title: "Delete failed", description: errors[0].message, color: "danger" });
+    const r = await callOp(client, "delete_wardrobe_look", { lookId: editing.id });
+    if ("error" in r) {
+      addToast({ title: "Delete failed", description: r.error, color: "danger" });
       return;
     }
     onSaved();

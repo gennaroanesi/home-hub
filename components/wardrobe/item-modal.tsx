@@ -137,8 +137,8 @@ export function ItemModal({
     if (!editing || !confirm(`Delete "${editing.name}"? Looks that use it keep the others.`)) return;
     setSaving(true);
     try {
-      const { errors } = await client.models.homeWardrobeItem.delete({ id: editing.id });
-      if (errors?.length) throw new Error(errors[0].message);
+      const r = await callOp(client, "delete_wardrobe_item", { itemId: editing.id });
+      if ("error" in r) throw new Error(r.error);
       onSaved();
       onClose();
     } catch (err: any) {

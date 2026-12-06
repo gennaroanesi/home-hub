@@ -19,6 +19,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import { listAllPages } from "../../lib/list-all";
 import type { Schema } from "../../amplify/data/resource";
 
@@ -75,20 +76,8 @@ export function ConversationsModal({ visible, activeId, onClose, onSelect, onRen
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              // Cascade through messages — schema has no cascade.
-              const msgs = await listAllPages<{ id: string }>(client.models.homeAgentMessage, {
-                filter: { conversationId: { eq: c.id } },
-              });
-              await Promise.all(
-                msgs.map((m) =>
-                  client.models.homeAgentMessage.delete({ id: m.id })
-                )
-              );
-              const { errors } = await client.models.homeConversation.delete({
-                id: c.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const r = await callOp("delete_conversation", { conversationId: c.id });
+              if ("error" in r) throw new Error(r.error);
               setItems((prev) => prev.filter((x) => x.id !== c.id));
               onDeleted?.(c.id);
             } catch (err: any) {

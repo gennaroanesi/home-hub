@@ -162,10 +162,8 @@ export default function AlbumDetailPage() {
   }
 
   async function removeFromAlbum(photoIds: string[]) {
-    const toRemove = albumPhotos.filter((ap) => photoIds.includes(ap.photoId));
-    for (const ap of toRemove) {
-      await client.models.homeAlbumPhoto.delete({ id: ap.id });
-    }
+    const res = await callOp(client, "set_album_photos", { albumId: String(id), remove: photoIds });
+    if ("error" in res) alert(`Couldn't remove: ${res.error}`);
   }
 
   async function toggleFavorite(photo: Photo, next: boolean) {

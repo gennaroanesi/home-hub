@@ -142,8 +142,9 @@ export default function WeekPage() {
     await load();
   };
   const addShoppingItem = async (listId: string, name: string) => {
-    const { errors } = await client.models.homeShoppingItem.create({ listId, name, isChecked: false, addedBy: me ?? undefined });
-    if (errors?.length) addToast({ title: "Couldn't add it", description: errors[0].message, color: "danger" });
+    const r = await callOp(client, "add_shopping_item", { listId, name });
+    if ("error" in r) addToast({ title: "Couldn't add it", description: r.error, color: "danger" });
+    else if (r.result.alreadyOnList) addToast({ title: `Already on ${r.result.listName}` });
     await load();
   };
 

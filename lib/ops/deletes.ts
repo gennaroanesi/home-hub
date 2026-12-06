@@ -23,7 +23,7 @@ import { OpError, defineOp } from "./define";
 type Row = { id: string; [field: string]: any };
 
 /** Where a record's own files may live; a key elsewhere is never deleted by these ops. */
-const FILE_PREFIXES = ["home/documents/", "home/attachments/", "home/photos/"];
+const FILE_PREFIXES = ["home/documents/", "home/attachments/", "home/photos/", "home/wardrobe/"];
 
 async function rows(ctx: OpContext, model: string, filter: Record<string, unknown>): Promise<Row[]> {
   return listAllPages<Row>(ctx.client.models[model], { filter });
@@ -345,7 +345,160 @@ export const deleteAttachment = defineOp({
   },
 });
 
+export const deleteWardrobeItem = defineOp({
+  name: "delete_wardrobe_item",
+  domain: "wardrobe",
+  access: "write",
+  description:
+    "Delete a piece from someone's wardrobe by its ID, with its photos. Looks and trip plans that use it keep their other pieces; past wears and try-ons stay as history.",
+  input: z.object({ itemId: z.string() }),
+  output: Done.extend({ looksChanged: z.number(), photosDeleted: z.number() }),
+  async run(ctx, { itemId }) {
+    const item = await mustGet(ctx, "homeWardrobeItem", itemId, "wardrobe item");
+    const without = (ids: (string | null)[] | null | undefined) => (ids ?? []).filter((id) => id && id !== itemId);
+    const looks = await rows(ctx, "homeWardrobeLook", { itemIds: { contains: itemId } });
+    for (const l of looks) await ctx.client.models.homeWardrobeLook.update({ id: l.id, itemIds: without(l.itemIds) });
+    const plans = await rows(ctx, "homeWardrobeTripPlan", { personId: { eq: item.ownerPersonId } });
+    for (const p of plans) {
+      const lists = ["packItemIds", "packedItemIds", "pickedItemIds"] as const;
+      if (!lists.some((k) => (p[k] ?? []).includes(itemId))) continue;
+      const patch: Record<string, unknown> = Object.fromEntries(lists.map((k) => [k, without(p[k])]));
+      const copies = typeof p.pickedCopies === "string" ? JSON.parse(p.pickedCopies) : p.pickedCopies;
+      if (copies && typeof copies === "object" && itemId in copies) {
+        delete copies[itemId];
+        patch.pickedCopies = JSON.stringify(copies);
+      }
+      await ctx.client.models.homeWardrobeTripPlan.update({ id: p.id, ...patch });
+    }
+    await deleteRow(ctx, "homeWardrobeItem", itemId);
+    let photosDeleted = 0;
+    for (const key of (item.imageKeys ?? []).filter(Boolean)) {
+      // A photo another piece still shows (a duplicated item) stays.
+      if ((await rows(ctx, "homeWardrobeItem", { imageKeys: { contains: key } })).length) continue;
+      if (await deleteFile(ctx, key)) photosDeleted++;
+    }
+    return { deleted: { id: itemId, name: item.name ?? null }, looksChanged: looks.length, photosDeleted };
+  },
+});
+
+export const deleteWardrobeLook = defineOp({
+  name: "delete_wardrobe_look",
+  domain: "wardrobe",
+  access: "write",
+  description: "Delete a saved look by its ID. Its pieces stay in the wardrobe.",
+  input: z.object({ lookId: z.string() }),
+  output: Done,
+  async run(ctx, { lookId }) {
+    const look = await mustGet(ctx, "homeWardrobeLook", lookId, "look");
+    await deleteHangingOff(ctx, lookId);
+    await deleteRow(ctx, "homeWardrobeLook", lookId);
+    return { deleted: { id: lookId, name: look.title ?? null } };
+  },
+});
+
+export const deleteFinanceTransaction = defineOp({
+  name: "delete_finance_transaction",
+  domain: "finance",
+  access: "write",
+  description:
+    "Delete a stored transaction by its ID (one added by hand or imported; the bank sync brings back one SimpleFIN still reports). " +
+    "Its invoice links go, a loan payment recorded from it by the sync goes, a payment entered by hand just loses the link.",
+  input: z.object({ transactionId: z.string() }),
+  output: Done.extend({ invoiceLinksRemoved: z.number(), loanPaymentsRemoved: z.number() }),
+  async run(ctx, { transactionId }) {
+    const tx = await mustGet(ctx, "homeFinanceTransaction", transactionId, "transaction");
+    const invoiceLinksRemoved = await deleteAll(ctx, "homeInvoiceLink", { transactionId: { eq: transactionId } });
+    let loanPaymentsRemoved = 0;
+    for (const p of await rows(ctx, "homeFinanceLoanPayment", { transactionId: { eq: transactionId } })) {
+      if (p.source === "BANK") {
+        await deleteRow(ctx, "homeFinanceLoanPayment", p.id);
+        loanPaymentsRemoved++;
+      } else await ctx.client.models.homeFinanceLoanPayment.update({ id: p.id, transactionId: null });
+    }
+    for (const r of await rows(ctx, "homeFinancePositionReview", { transactionId: { eq: transactionId } }))
+      await ctx.client.models.homeFinancePositionReview.update({ id: r.id, transactionId: null });
+    await deleteHangingOff(ctx, transactionId);
+    await deleteRow(ctx, "homeFinanceTransaction", transactionId);
+    return { deleted: { id: transactionId, name: tx.description ?? null }, invoiceLinksRemoved, loanPaymentsRemoved };
+  },
+});
+
+export const deleteFinanceSpendGroup = defineOp({
+  name: "delete_finance_spend_group",
+  domain: "finance",
+  access: "write",
+  description: "Delete a spend group by its ID. Its transactions, scheduled transactions and invoices are untagged (transactions count in the budget again), not deleted.",
+  input: z.object({ spendGroupId: z.string() }),
+  output: Done.extend({ untagged: z.number() }),
+  async run(ctx, { spendGroupId }) {
+    const g = await mustGet(ctx, "homeFinanceSpendGroup", spendGroupId, "spend group");
+    let untagged = 0;
+    for (const model of ["homeFinanceTransaction", "homeFinanceRecurring", "homeInvoice"]) {
+      for (const r of await rows(ctx, model, { spendGroupId: { eq: spendGroupId } })) {
+        const patch: Record<string, unknown> = { id: r.id, spendGroupId: null };
+        if (model === "homeFinanceTransaction") patch.outOfBudget = null; // only a group keeps a row out of the budget
+        const u = await ctx.client.models[model].update(patch);
+        if (u.errors?.length) throw new Error(`${model} ${r.id}: ${u.errors[0].message}`);
+        untagged++;
+      }
+    }
+    await deleteHangingOff(ctx, spendGroupId);
+    await deleteRow(ctx, "homeFinanceSpendGroup", spendGroupId);
+    return { deleted: { id: spendGroupId, name: g.name ?? null }, untagged };
+  },
+});
+
+/** A pet's medication or vaccine, with its reminders (one per drug), notes and attachments. */
+async function deletePetRecord(ctx: OpContext, model: string, id: string, what: string) {
+  const row = await mustGet(ctx, model, id, what);
+  await deleteHangingOff(ctx, id);
+  await deleteRow(ctx, model, id);
+  return { deleted: { id, name: row.name ?? null } };
+}
+
+export const deletePetMedication = defineOp({
+  name: "delete_pet_medication",
+  domain: "pets",
+  access: "write",
+  description: "Delete a pet's medication by its ID, with its reminders, notes and attachments.",
+  input: z.object({ medicationId: z.string() }),
+  output: Done,
+  run: (ctx, { medicationId }) => deletePetRecord(ctx, "homePetMedication", medicationId, "medication"),
+});
+
+export const deletePetVaccine = defineOp({
+  name: "delete_pet_vaccine",
+  domain: "pets",
+  access: "write",
+  description: "Delete a pet's vaccine record by its ID, with its reminders, notes and attachments.",
+  input: z.object({ vaccineId: z.string() }),
+  output: Done,
+  run: (ctx, { vaccineId }) => deletePetRecord(ctx, "homePetVaccine", vaccineId, "vaccine"),
+});
+
+export const deleteConversation = defineOp({
+  name: "delete_conversation",
+  domain: "agent",
+  access: "write",
+  description: "Delete a chat with Janet by its conversation ID, with its messages.",
+  input: z.object({ conversationId: z.string() }),
+  output: Done.extend({ messagesDeleted: z.number() }),
+  async run(ctx, { conversationId }) {
+    const c = await mustGet(ctx, "homeConversation", conversationId, "conversation");
+    const messagesDeleted = await deleteAll(ctx, "homeAgentMessage", { conversationId: { eq: conversationId } });
+    await deleteRow(ctx, "homeConversation", conversationId);
+    return { deleted: { id: conversationId, name: c.title ?? null }, messagesDeleted };
+  },
+});
+
 export const deleteOps = [
+  deletePetMedication,
+  deletePetVaccine,
+  deleteConversation,
+  deleteFinanceTransaction,
+  deleteFinanceSpendGroup,
+  deleteWardrobeItem,
+  deleteWardrobeLook,
   deleteAttachment,
   deleteTrip,
   deleteDocument,

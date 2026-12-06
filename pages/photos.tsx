@@ -27,7 +27,7 @@ import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { callOp } from "@/lib/ops-client";
 import { setUrlQuery } from "@/components/use-url-state";
-import { ALL_PHOTOS, UNFILED, albumsByPhoto, filterPhotos, photoFilterActive, photosByPerson, photosToAdd, sortPhotosNewest } from "@/lib/photos";
+import { ALL_PHOTOS, UNFILED, albumsByPhoto, filterPhotos, photoFilterActive, photosByPerson, sortPhotosNewest } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -223,13 +223,8 @@ export default function PhotosPage() {
   async function bulkAddToAlbum(onClose: () => void) {
     if (!bulkTargetAlbumId || selectedIds.size === 0) return;
     // Skip photos that already belong to this album
-    for (const photoId of photosToAdd(bulkTargetAlbumId, selectedIds, albumPhotos)) {
-      await client.models.homeAlbumPhoto.create({
-        albumId: bulkTargetAlbumId,
-        photoId,
-        sortOrder: 0,
-      });
-    }
+    const res = await callOp(client, "set_album_photos", { albumId: bulkTargetAlbumId, add: [...selectedIds] });
+    if ("error" in res) return void alert(`Couldn't add: ${res.error}`);
     onClose();
     setSelectedIds(new Set());
     await loadAll();
@@ -239,12 +234,8 @@ export default function PhotosPage() {
     if (filterAlbumId === ALL || filterAlbumId === UNFILED) return;
     if (selectedIds.size === 0) return;
     if (!confirm(`Remove ${selectedIds.size} photo(s) from this album?`)) return;
-    const toRemove = albumPhotos.filter(
-      (ap) => ap.albumId === filterAlbumId && selectedIds.has(ap.photoId)
-    );
-    for (const ap of toRemove) {
-      await client.models.homeAlbumPhoto.delete({ id: ap.id });
-    }
+    const res = await callOp(client, "set_album_photos", { albumId: filterAlbumId, remove: [...selectedIds] });
+    if ("error" in res) return void alert(`Couldn't remove: ${res.error}`);
     setSelectedIds(new Set());
     await loadAll();
   }

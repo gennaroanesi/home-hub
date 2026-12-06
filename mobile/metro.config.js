@@ -16,12 +16,13 @@ const workspaceRoot = path.resolve(projectRoot, "..");
 
 const config = getDefaultConfig(projectRoot);
 config.watchFolders = [workspaceRoot];
-// Shared root lib/ files that import packages (lib/dashboard.ts → rrule, lib/timezone.ts → tz-lookup)
+// Shared root lib/ files that import packages (lib/dashboard.ts → rrule, lib/timezone.ts → tz-lookup, lib/photo-meta via the share sheet → exifreader)
 // resolve them from the root node_modules locally, but an EAS build only
 // installs mobile/'s. Fall back to mobile's copy.
 config.resolver.extraNodeModules = {
   rrule: path.resolve(projectRoot, "node_modules/rrule"),
   "tz-lookup": path.resolve(projectRoot, "node_modules/tz-lookup"),
+  exifreader: path.resolve(projectRoot, "node_modules/exifreader"),
 };
 
 module.exports = config;

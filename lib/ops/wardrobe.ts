@@ -529,6 +529,8 @@ export const listWardrobeLooks = defineOp({
   },
 });
 
+const APP_LOOK_FIELDS = ["previewImageKey", "tryOnJobId", "stylingInstructions", "generationBrief"] as const;
+
 export const saveWardrobeLook = defineOp({
   name: "save_wardrobe_look",
   domain: "wardrobe",
@@ -544,6 +546,11 @@ export const saveWardrobeLook = defineOp({
     palette: z.string().nullable().optional().describe("'Navy + grey'"),
     note: z.string().nullable().optional().describe("Why it works"),
     source: z.enum(["MANUAL", "SUGGESTED"]).optional().describe("Default MANUAL on create"),
+    // App screens: the try-on image kept with the look (it shows exactly these pieces).
+    previewImageKey: z.string().nullable().optional(),
+    tryOnJobId: z.string().nullable().optional(),
+    stylingInstructions: z.string().nullable().optional(),
+    generationBrief: z.string().nullable().optional(),
   }),
   output: z.object({ action: z.enum(["created", "updated"]), look: LookOut }),
   async run(ctx, input) {
@@ -568,7 +575,7 @@ export const saveWardrobeLook = defineOp({
       const patch: Record<string, unknown> = {};
       if (title !== undefined) patch.title = title;
       if (itemIds !== undefined) patch.itemIds = itemIds;
-      for (const k of ["occasion", "palette", "note"] as const) if (input[k] !== undefined) patch[k] = text(input[k]);
+      for (const k of ["occasion", "palette", "note", ...APP_LOOK_FIELDS] as const) if (input[k] !== undefined) patch[k] = text(input[k]);
       if (input.source !== undefined) patch.source = input.source;
       if (!Object.keys(patch).length) throw new OpError("Nothing to change");
       const r = await ctx.client.models.homeWardrobeLook.update({ id: existing.id, ...patch });
@@ -587,6 +594,7 @@ export const saveWardrobeLook = defineOp({
       palette: text(input.palette) ?? null,
       note: text(input.note) ?? null,
       source: input.source ?? "MANUAL",
+      ...Object.fromEntries(APP_LOOK_FIELDS.filter((k) => input[k] !== undefined).map((k) => [k, text(input[k])])),
       // At the end of the Looks tab.
       sortOrder: Math.max(0, ...existing.map((l) => l.sortOrder ?? 0)) + 1,
     });

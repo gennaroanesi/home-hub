@@ -771,9 +771,9 @@ function EditModal({
   async function remove() {
     if (!confirm("Delete this transaction?")) return;
     setSaving(true);
-    const r = await financeClient.models.homeFinanceTransaction.delete({ id: tx.id });
+    const r = await callOp(financeClient, "delete_finance_transaction", { transactionId: tx.id });
     setSaving(false);
-    if (r.errors?.length) return addToast({ title: "Couldn't delete", description: r.errors[0].message, color: "danger" });
+    if ("error" in r) return addToast({ title: "Couldn't delete", description: r.error, color: "danger" });
     onSaved({ deleted: true });
   }
 

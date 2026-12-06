@@ -124,13 +124,9 @@ export default function ShoppingPage() {
     const name = (newItemByList[listId] ?? "").trim();
     if (!name) return;
     setNewItemByList((prev) => ({ ...prev, [listId]: "" }));
-    await client.models.homeShoppingItem.create({
-      listId,
-      name,
-      isChecked: false,
-      addedBy: "ui",
-      sortOrder: (itemsByList[listId] ?? []).length,
-    });
+    const r = await callOp(client, "add_shopping_item", { listId, name });
+    if ("error" in r) alert(`Couldn't add it: ${r.error}`);
+    else if (r.result.alreadyOnList) alert(`"${r.result.name}" is already on the list`);
     await loadAll();
   }
 

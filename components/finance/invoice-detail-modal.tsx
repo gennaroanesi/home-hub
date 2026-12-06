@@ -29,7 +29,7 @@ import {
   invoiceAnchor,
   invoiceForm,
   invoiceNum,
-  invoiceUpdate,
+  invoiceSaveInput,
   paymentCandidates,
   paymentSearchRange,
   type InvoiceForm,
@@ -111,7 +111,7 @@ export function InvoiceDetailModal({
   const total = invoiceNum(form.total);
   const anchor = invoiceAnchor(form);
 
-  async function save(extra: Record<string, unknown> = {}) {
+  async function save(reviewed = false) {
     if (!form) return;
     const ownerErr = invoiceOwnerError(form.ownerPersonIds, form.private);
     if (ownerErr || (form.private && !form.ownerPersonIds.includes(viewerId ?? ""))) {
@@ -120,8 +120,8 @@ export function InvoiceDetailModal({
     }
     setSaving(true);
     try {
-      const r = await financeClient.models.homeInvoice.update({ id: invoice.id, ...invoiceUpdate(form), ...extra } as any);
-      if (r.errors?.length) throw new Error(r.errors[0].message);
+      const r = await callOp(financeClient, "save_invoice", invoiceSaveInput(invoice.id, form, reviewed) as any);
+      if ("error" in r) throw new Error(r.error);
       addToast({ title: "Invoice saved", color: "success" });
       onChanged();
       return true;
@@ -150,9 +150,8 @@ export function InvoiceDetailModal({
   }
 
   async function link(tx: any) {
-    const r = await financeClient.models.homeInvoiceLink.create({ invoiceId: invoice.id, transactionId: tx.id, amount: total });
-    if (r.errors?.length) return addToast({ title: "Couldn't link", description: r.errors[0].message, color: "danger" });
-    await financeClient.models.homeInvoice.update({ id: invoice.id, paid: true });
+    const r = await callOp(financeClient, "link_invoice_payment", { invoiceId: invoice.id, transactionId: tx.id, ...(total ? { amount: total } : {}) });
+    if ("error" in r) return addToast({ title: "Couldn't link", description: r.error, color: "danger" });
     set("paid", true);
     setCandidates((c) => (c ? { exact: c.exact.filter((t) => t.id !== tx.id), loose: c.loose.filter((t) => t.id !== tx.id) } : c));
     await loadLinks(invoice.id);
@@ -160,8 +159,8 @@ export function InvoiceDetailModal({
   }
 
   async function unlink(l: Linked) {
-    const r = await financeClient.models.homeInvoiceLink.delete({ id: l.link.id });
-    if (r.errors?.length) return addToast({ title: "Couldn't unlink", description: r.errors[0].message, color: "danger" });
+    const r = await callOp(financeClient, "link_invoice_payment", { invoiceId: invoice.id, transactionId: l.link.transactionId, unlink: true });
+    if ("error" in r) return addToast({ title: "Couldn't unlink", description: r.error, color: "danger" });
     await loadLinks(invoice.id);
     onChanged();
   }
@@ -367,7 +366,7 @@ export function InvoiceDetailModal({
           </Button>
           <div className="flex gap-2">
             {invoice.parseStatus !== "PARSED" && (
-              <Button variant="flat" isDisabled={saving} onPress={() => save({ parseStatus: "PARSED", parseError: null })}>
+              <Button variant="flat" isDisabled={saving} onPress={() => save(true)}>
                 Save &amp; mark reviewed
               </Button>
             )}
