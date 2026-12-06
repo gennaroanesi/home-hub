@@ -343,7 +343,7 @@ export function ItemFormModal({
       <OptionSheet
         visible={picker === "receipt"}
         title="Receipt"
-        options={receiptOptions(invoices ?? [], f.vendor).map((o) => ({ value: o.key, label: o.detail ? `${o.label} · ${o.detail}` : o.label }))}
+        options={receiptOptions(invoices ?? [], f.vendor).map((o) => ({ value: o.key, label: o.detail ? `${o.label} · ${o.detail}` : o.label, description: o.description, keywords: o.keywords }))}
         selected={f.invoiceId}
         onPick={set("invoiceId")}
         onClose={() => setPicker(null)}

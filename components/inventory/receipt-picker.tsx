@@ -11,7 +11,7 @@ import { financeClient as client } from "@/components/finance/client";
 import { SearchSelect } from "@/components/search-select";
 import { fileUrl } from "@/components/finance/invoice-detail-modal";
 import { invoiceVisibleTo } from "@/lib/finance/invoice-owner";
-import { receiptLabel, receiptOptions } from "@/lib/inventory-receipts";
+import { receiptItemsText, receiptLabel, receiptOptions } from "@/lib/inventory-receipts";
 import { listAllPages } from "@/lib/list-all";
 
 // Invoices are home-users only: read them signed in (the finance client), not with the default IAM auth.
@@ -49,7 +49,7 @@ export function ReceiptPicker({ value, onChange, vendor }: { value: string; onCh
     <div className="flex flex-col gap-1">
       <SearchSelect
         label="Receipt"
-        placeholder="Search invoices by store, number or date"
+        placeholder="Search invoices by store, item, number or date"
         isLoading={invoices === null}
         value={value}
         onChange={onChange}
@@ -64,6 +64,7 @@ export function ReceiptPicker({ value, onChange, vendor }: { value: string; onCh
           <a href={`/invoices?invoice=${picked.id}`} className="text-primary">
             {receiptLabel(picked)}
           </a>
+          {receiptItemsText(picked) && <span className="text-default-400 truncate">{receiptItemsText(picked)}</span>}
         </div>
       )}
     </div>

@@ -12,4 +12,16 @@ describe("receipt options", () => {
     expect(receiptOptions(invoices).map((o) => o.key)).toEqual(["c", "a", "b"]);
     expect(receiptLabel(invoices[1])).toBe("Best Buy Co. · 2026-01-01 · $999.00");
   });
+
+  it("lists an invoice's items and searches them", () => {
+    const items = JSON.stringify([
+      { description: "Canon EOS R6 body", amount: 2499, category: "Hobbies: Photography" },
+      { description: "Battery", amount: 79 },
+    ]);
+    const [o] = receiptOptions([{ id: "bh", vendor: "B&H Photo", issueDate: "2022-04-06", total: 2578, items }]);
+    expect(o.description).toBe("Canon EOS R6 body, Battery");
+    expect(o.keywords).toContain("Photography");
+    const [bare] = receiptOptions([{ id: "x", vendor: "Shop" }]);
+    expect(bare.description).toBeUndefined();
+  });
 });

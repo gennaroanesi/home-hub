@@ -158,7 +158,8 @@ export function OptionSheet({
 }: {
   visible: boolean;
   title: string;
-  options: { value: string; label: string }[];
+  /** `description` is a second line; `keywords` are searched, not shown. */
+  options: { value: string; label: string; description?: string; keywords?: string }[];
   selected?: string | null;
   onPick: (value: string) => void;
   onClose: () => void;
@@ -166,7 +167,10 @@ export function OptionSheet({
   const [query, setQuery] = useState("");
   const searchable = options.length > SEARCH_AFTER;
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length ? options.filter((o) => words.every((w) => o.label.toLowerCase().includes(w))) : options;
+  const shown = words.length ? options.filter((o) => {
+        const hay = `${o.label} ${o.description ?? ""} ${o.keywords ?? ""}`.toLowerCase();
+        return words.every((w) => hay.includes(w));
+      }) : options;
   const close = () => {
     setQuery("");
     onClose();
@@ -200,7 +204,14 @@ export function OptionSheet({
                   }}
                   style={({ pressed }) => [styles.sheetRow, pressed && { backgroundColor: "#f3f3f3" }]}
                 >
-                  <Text style={[styles.sheetRowText, on && { color: ACCENT, fontWeight: "600" }]}>{o.label}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.sheetRowText, on && { color: ACCENT, fontWeight: "600" }]}>{o.label}</Text>
+                    {o.description ? (
+                      <Text style={{ fontSize: 12, color: "#888", marginTop: 1 }} numberOfLines={2}>
+                        {o.description}
+                      </Text>
+                    ) : null}
+                  </View>
                   {on && <Ionicons name="checkmark" size={18} color={ACCENT} />}
                 </Pressable>
               );

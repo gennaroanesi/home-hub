@@ -18,6 +18,8 @@ export type SearchOption = {
   detail?: string;
   /** Second line under the label. */
   description?: string;
+  /** Searched as well, never shown (an invoice's items). */
+  keywords?: string;
 };
 
 type Common = {
@@ -46,7 +48,14 @@ function item(o: SearchOption) {
 }
 
 /** One choice. `value` "" = nothing picked; clearing the box calls onChange(""). */
+/** The filter: label and detail, plus the option's description and keywords when it has them. */
+function useMatcher(options: SearchOption[]) {
+  const extra = useMemo(() => new Map(options.filter((o) => o.keywords || o.description).map((o) => [textOf(o), `${o.description ?? ""} ${o.keywords ?? ""}`])), [options]);
+  return (text: string, input: string) => categoryMatches(text, input) || (extra.has(text) && categoryMatches(`${text} ${extra.get(text)}`, input));
+}
+
 export function SearchSelect({ value, onChange, options, emptyContent = "Nothing matches", ...p }: Common & { value: string; onChange: (key: string) => void }) {
+  const matches = useMatcher(options);
   return (
     <Autocomplete
       label={p.label}
@@ -60,7 +69,7 @@ export function SearchSelect({ value, onChange, options, emptyContent = "Nothing
       isRequired={p.isRequired}
       selectedKey={value || null}
       onSelectionChange={(k) => onChange(k == null ? "" : String(k))}
-      defaultFilter={(text, input) => categoryMatches(text, input)}
+      defaultFilter={matches}
       listboxProps={{ emptyContent }}
     >
       {options.map(item)}
@@ -73,6 +82,7 @@ export function SearchMultiSelect({ value, onChange, options, emptyContent = "No
   const [text, setText] = useState("");
   const byKey = useMemo(() => new Map(options.map((o) => [o.key, o])), [options]);
   const left = options.filter((o) => !value.includes(o.key));
+  const matches = useMatcher(options);
   return (
     <div className={`flex flex-col gap-1.5 ${p.className ?? ""}`}>
       <Autocomplete
@@ -91,7 +101,7 @@ export function SearchMultiSelect({ value, onChange, options, emptyContent = "No
           if (k != null && !value.includes(String(k))) onChange([...value, String(k)]);
           setText("");
         }}
-        defaultFilter={(t, input) => categoryMatches(t, input)}
+        defaultFilter={matches}
         listboxProps={{ emptyContent: left.length ? emptyContent : "All picked" }}
       >
         {left.map(item)}
