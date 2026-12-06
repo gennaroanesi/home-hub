@@ -22,6 +22,7 @@ import {
   FaFolder,
   FaSmile,
   FaLightbulb,
+  FaVideo,
   FaFileAlt,
   FaUsers,
   FaAddressBook,
@@ -89,6 +90,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { name: "Map", href: "/map", icon: FaMap },
       { name: "Devices", href: "/devices", icon: FaLightbulb },
+      { name: "Cameras", href: "/cameras", icon: FaVideo },
       { name: "Inventory", href: "/inventory", icon: FaBoxOpen },
       { name: "Invoices", href: "/invoices", icon: FaFileInvoiceDollar },
       { name: "Wardrobe", href: "/wardrobe", icon: FaTshirt },

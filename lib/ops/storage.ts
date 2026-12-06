@@ -69,6 +69,12 @@ export function createS3ImageStorage(s3: S3Client, bucket: string | undefined, f
       await s3.send(new PutObjectCommand({ Bucket: b, Key: key, Body: img.data, ContentType: img.contentType }));
       return key;
     },
+    async copyObject(src, prefix) {
+      const b = need();
+      const key = `${prefix}${randomUUID()}${src.includes(".") ? src.slice(src.lastIndexOf(".")) : ""}`;
+      await s3.send(new CopyObjectCommand({ Bucket: b, Key: key, CopySource: `${b}/${src}` }));
+      return key;
+    },
     async copyUpload(uploadKey, prefix) {
       const b = need();
       const src = await verifyUploadedImage(s3, b, uploadKey);

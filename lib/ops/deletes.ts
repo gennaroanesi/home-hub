@@ -23,7 +23,7 @@ import { OpError, defineOp } from "./define";
 type Row = { id: string; [field: string]: any };
 
 /** Where a record's own files may live; a key elsewhere is never deleted by these ops. */
-const FILE_PREFIXES = ["home/documents/", "home/attachments/", "home/photos/", "home/wardrobe/"];
+const FILE_PREFIXES = ["home/documents/", "home/attachments/", "home/photos/", "home/wardrobe/", "home/cameras/"];
 
 async function rows(ctx: OpContext, model: string, filter: Record<string, unknown>): Promise<Row[]> {
   return listAllPages<Row>(ctx.client.models[model], { filter });
@@ -512,7 +512,61 @@ export const deleteBusiness = defineOp({
   },
 });
 
+/** A camera event and its snapshot. */
+export async function removeCameraEvent(ctx: OpContext, e: Row): Promise<void> {
+  await deleteRow(ctx, "homeCameraEvent", e.id);
+  await deleteFile(ctx, e.snapshotKey);
+}
+
+/**
+ * A camera visitor: their faces in the visitors collection, their kept
+ * photo, and the row; their events stay, no longer pointing at them.
+ */
+export async function removeCameraVisitor(ctx: OpContext, v: Row): Promise<void> {
+  const faceIds = ((v.faceIds ?? []) as (string | null)[]).filter((f): f is string => !!f);
+  if (faceIds.length) {
+    if (!ctx.cameras) throw new OpError("Forgetting a visitor's face isn't available here");
+    await ctx.cameras.deleteVisitorFaces(faceIds);
+  }
+  for (const e of await rows(ctx, "homeCameraEvent", { visitorId: { eq: v.id } })) {
+    await ctx.client.models.homeCameraEvent.update({ id: e.id, visitorId: null });
+  }
+  await deleteFile(ctx, v.photoKey);
+  await deleteRow(ctx, "homeCameraVisitor", v.id);
+}
+
+export const deleteCameraEvent = defineOp({
+  name: "delete_camera_event",
+  domain: "cameras",
+  access: "write",
+  description: "Delete a doorbell / camera event by its ID, with its snapshot.",
+  input: z.object({ eventId: z.string() }),
+  output: Done,
+  async run(ctx, { eventId }) {
+    const e = await mustGet(ctx, "homeCameraEvent", eventId, "camera event");
+    await removeCameraEvent(ctx, e);
+    return { deleted: { id: eventId, name: e.summary ?? null } };
+  },
+});
+
+export const deleteCameraVisitor = defineOp({
+  name: "delete_camera_visitor",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Forget a camera visitor (a face the doorbell keeps seeing): deletes their face data and photo. Their past events stay, as an unknown person. If they come back they start over as someone new.",
+  input: z.object({ visitorId: z.string() }),
+  output: Done,
+  async run(ctx, { visitorId }) {
+    const v = await mustGet(ctx, "homeCameraVisitor", visitorId, "camera visitor");
+    await removeCameraVisitor(ctx, v);
+    return { deleted: { id: visitorId, name: v.name ?? null } };
+  },
+});
+
 export const deleteOps = [
+  deleteCameraEvent,
+  deleteCameraVisitor,
   deleteBusiness,
   deletePetMedication,
   deletePetVaccine,

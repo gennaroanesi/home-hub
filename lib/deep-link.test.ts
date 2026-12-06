@@ -24,6 +24,7 @@ describe("web links → app screens", () => {
     expect(appRouteForWebPath("/invoices?invoice=v1")).toBe("/more/invoices?invoice=v1");
     // The old address (before Invoices moved to Home) still opens it.
     expect(appRouteForWebPath("/finance/invoices?invoice=v1")).toBe("/more/invoices?invoice=v1");
+    expect(appRouteForWebPath("/cameras?event=e1")).toBe("/more/cameras?event=e1");
     expect(appRouteForWebPath("/finance/scheduled?schedule=s1")).toBe("/finance/scheduled?schedule=s1");
     expect(appRouteForWebPath("/finance/scheduled?ledger=household&cat=Travel%2CBaby&type=EXPENSE")).toBe("/finance/scheduled?ledger=household&cat=Travel%2CBaby&type=EXPENSE");
     expect(appRouteForWebPath("/notes?note=n1")).toBe("/more/notes/n1");

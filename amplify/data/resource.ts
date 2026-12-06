@@ -2008,6 +2008,54 @@ const schema = a
         allow.authenticated("identityPool"),
       ]),
 
+    // ── Camera events (doorbell / Unifi Protect through Home Assistant) ──
+    // One row per ring / person / package / vehicle Home Assistant reports
+    // (record_camera_event, lib/ops/cameras.ts): a snapshot under
+    // home/cameras/events/, who it was (an enrolled household face, a
+    // visitor, or nobody recognizable). Partitioned by month for the index
+    // (newest first). Rows and their snapshots are deleted after 90 days by
+    // the op itself (purgeOldCameraData), so the file goes with the row.
+    homeCameraEvent: a
+      .model({
+        camera: a.string().required(), // HA camera entity, e.g. camera.front_door_high
+        cameraName: a.string(),
+        area: a.string(), // HA area of the camera (map room)
+        kind: a.enum(["RING", "PERSON", "PACKAGE", "VEHICLE", "ANIMAL", "MOTION"]),
+        occurredAt: a.datetime().required(),
+        month: a.string().required(), // "2026-12" (UTC), the index partition
+        snapshotKey: a.string(),
+        // Who: an enrolled face (homePerson), else a visitor row.
+        personId: a.id(),
+        visitorId: a.id(),
+        similarity: a.float(),
+        faceCount: a.integer(),
+        summary: a.string(), // "Cristine at Front door", "Package at Front door"
+        notified: a.boolean(),
+      })
+      .secondaryIndexes((index) => [index("month").sortKeys(["occurredAt"]), index("visitorId")])
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
+    // A face that isn't anyone enrolled, from the cameras only (its own
+    // Rekognition collection, never the photos one). Kept 30 days unless it
+    // comes back on 3 different days within 30 days: then it's FREQUENT and
+    // kept until someone names it (NAMED: a contact or business, "UPS
+    // driver") or dismisses it (deleted with its faces). lib/cameras.ts.
+    homeCameraVisitor: a
+      .model({
+        status: a.enum(["UNKNOWN", "FREQUENT", "NAMED"]),
+        name: a.string(),
+        contactId: a.id(), // homePerson (contact book)
+        businessId: a.id(), // homeBusiness (UPS)
+        faceIds: a.string().array(), // Rekognition FaceIds in the visitors collection
+        sightingDays: a.string().array(), // distinct local days seen, YYYY-MM-DD
+        firstSeenAt: a.datetime(),
+        lastSeenAt: a.datetime(),
+        lastEventId: a.id(),
+        photoKey: a.string(), // home/cameras/visitors/<id>.jpg, kept while the visitor is
+        notifyOnArrival: a.boolean(), // a named visitor: still send a notification
+      })
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
     // ── Home Assistant Device ───────────────────────────────────────────
     // Cached catalog of Home Assistant entities we care about. Populated
     // by the hass-sync Lambda (daily + on-demand). The /devices page and

@@ -62,6 +62,7 @@ const FEATURE_SECTIONS: { label: string; rows: FeatureRow[] }[] = [
     rows: [
       { label: "Map", icon: "map-outline", route: "/more/map" },
       { label: "Home devices", icon: "home-outline", route: "/more/home" },
+      { label: "Cameras", icon: "videocam-outline", route: "/more/cameras" },
       { label: "Inventory", icon: "cube-outline", route: "/more/inventory" },
       { label: "Invoices", icon: "receipt-outline", route: "/more/invoices" },
       {

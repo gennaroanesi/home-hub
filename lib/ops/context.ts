@@ -13,11 +13,36 @@ export interface OpImageStorage {
   copyUpload(uploadKey: string, prefix: string): Promise<string>;
   /** Stores image bytes already in hand (a small base64 image from the API). */
   storeBytes?(img: { data: Buffer; contentType: string }, prefix: string): Promise<string>;
+  /** Copies a stored file under another prefix (a camera visitor's kept photo). */
+  copyObject?(key: string, prefix: string): Promise<string>;
   /** Deletes a stored file (lib/ops/deletes.ts, only its own prefixes). */
   deleteObject?(key: string): Promise<void>;
 }
 
+/** A face search on a camera snapshot: whether it has a face, and the faces its largest one matched (best first). */
+export type FaceSearch = { faceFound: boolean; matches: { faceId: string; similarity: number }[] };
+
+/**
+ * Cameras (lib/ops/cameras.ts, lib/camera-services.ts): snapshots from Home
+ * Assistant and faces in Rekognition. The agent Lambda (Home Assistant's
+ * API calls) has all of it; the ops Lambda only what forgetting needs.
+ */
+export interface OpCameras {
+  /** The camera's current frame from Home Assistant. */
+  snapshot?(camera: string): Promise<{ data: Buffer; contentType: string }>;
+  /** The household's enrolled faces (the photos collection). */
+  searchEnrolled?(image: Buffer): Promise<FaceSearch>;
+  /** Visitors' faces (their own collection). */
+  searchVisitors?(image: Buffer): Promise<FaceSearch>;
+  /** Adds the image's largest face to the visitors collection; its FaceId. */
+  indexVisitor?(image: Buffer): Promise<string | null>;
+  deleteVisitorFaces(faceIds: string[]): Promise<void>;
+  /** Expo push (lib/expo-push.ts). */
+  push?(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]): Promise<void>;
+}
+
 export interface OpContext {
+  cameras?: OpCameras;
   // Amplify data client. Typed loosely for the reason given in lib/list-all.ts.
   client: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   storage: OpImageStorage;

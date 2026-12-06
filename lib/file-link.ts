@@ -60,11 +60,12 @@ export function isLinkableKey(s3Key: string): boolean {
  * Prefixes /api/files/link will sign for any home-users session: where
  * homeAttachment rows point (allow.group("home-users"), so the whole
  * group can already read them): app uploads under home/attachments/,
- * and WhatsApp files Janet attached (home/messages/, home/agent-uploads/).
+ * WhatsApp files Janet attached (home/messages/, home/agent-uploads/), and
+ * doorbell snapshots (home/cameras/, homeCameraEvent / homeCameraVisitor).
  * Vault documents (home/documents/) are deliberately not here: those go
  * through the Duo-gated document routes.
  */
-export const APP_LINK_PREFIXES = ["home/attachments/", "home/messages/", "home/agent-uploads/"] as const;
+export const APP_LINK_PREFIXES = ["home/attachments/", "home/messages/", "home/agent-uploads/", "home/cameras/"] as const;
 
 export function isAppLinkableKey(s3Key: string): boolean {
   return isLinkableKey(s3Key) && APP_LINK_PREFIXES.some((p) => s3Key.startsWith(p));

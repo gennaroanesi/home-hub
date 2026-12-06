@@ -1,0 +1,481 @@
+// Doorbell / camera events from Unifi Protect, reported by Home Assistant
+// (docs/cameras.md has the automation): Home Assistant calls
+// record_camera_event through the external API; the op takes the camera's
+// current frame, looks for a face (the household's enrolled faces, else
+// the visitors collection), saves the event and pushes a notification when
+// it's worth one. Rules are lib/cameras.ts; the Rekognition / Home Assistant
+// side is ctx.cameras (lib/camera-services.ts).
+//
+// Kept: events and snapshots 90 days; an unknown visitor's face 30 days
+// unless they come back on 3 different days (then FREQUENT, kept until
+// named or forgotten). Both are purged as events come in.
+
+import { z } from "zod/v4";
+import { getHouseholdTimezone } from "../household-settings";
+import { isHouseholdMember } from "../household";
+import { listAllPages } from "../list-all";
+import {
+  CAMERA_KINDS,
+  cameraKind,
+  cameraLabel,
+  eventCutoff,
+  eventSummary,
+  FREQUENT_DAYS,
+  keepFaces,
+  localDay,
+  looksForFaces,
+  monthOf,
+  monthsFromTo,
+  recordSighting,
+  sameVisit,
+  shouldNotify,
+  visitorExpired,
+  VISITOR_KEEP_DAYS,
+  type CameraKind,
+  type VisitorStatus,
+  type Who,
+} from "../cameras";
+import type { OpContext } from "./context";
+import { OpError, defineOp } from "./define";
+import { removeCameraEvent, removeCameraVisitor } from "./deletes";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+const EVENT_FIELDS = "id camera cameraName area kind occurredAt month snapshotKey personId visitorId similarity faceCount summary notified";
+const EVENTS_PREFIX = "home/cameras/events/";
+const VISITORS_PREFIX = "home/cameras/visitors/";
+const DAY_MS = 86_400_000;
+
+/** Events with occurredAt in [fromIso, toIso], newest first (one month-partition query at a time). */
+export async function loadCameraEvents(ctx: OpContext, fromIso: string, toIso: string): Promise<any[]> {
+  const client = ctx.client;
+  let out: any[];
+  if (typeof client.graphql !== "function") {
+    // A fake client in tests has no graphql: list the model and filter.
+    out = (await listAllPages<any>(client.models.homeCameraEvent)).filter((r) => r.occurredAt >= fromIso && r.occurredAt <= toIso);
+  } else {
+    const query = `query Q($month: String!, $occurredAt: ModelStringKeyConditionInput, $limit: Int, $nextToken: String) {
+      listHomeCameraEventByMonthAndOccurredAt(month: $month, occurredAt: $occurredAt, limit: $limit, nextToken: $nextToken, sortDirection: DESC) { items { ${EVENT_FIELDS} } nextToken }
+    }`;
+    const perMonth = await Promise.all(
+      monthsFromTo(fromIso, toIso).map(async (month) => {
+        const rows: any[] = [];
+        let nextToken: string | null = null;
+        do {
+          let res: any;
+          try {
+            res = await client.graphql({ query, variables: { month, occurredAt: { between: [fromIso, toIso] }, limit: 1000, nextToken } });
+          } catch (e: any) {
+            throw new OpError(`Couldn't read camera events: ${e?.errors?.[0]?.message ?? e?.message ?? String(e)}`);
+          }
+          const conn = res?.data?.listHomeCameraEventByMonthAndOccurredAt;
+          rows.push(...(conn?.items ?? []));
+          nextToken = conn?.nextToken ?? null;
+        } while (nextToken);
+        return rows;
+      }),
+    );
+    out = perMonth.flat();
+  }
+  return out.sort((a, b) => (a.occurredAt < b.occurredAt ? 1 : a.occurredAt > b.occurredAt ? -1 : 0));
+}
+
+type Person = { id: string; name: string; groups?: (string | null)[] | null; active?: boolean | null; cognitoUsername?: string | null; notifyPush?: boolean | null; mutedPushKinds?: (string | null)[] | null };
+
+const people = (ctx: OpContext) => listAllPages<Person>(ctx.client.models.homePerson);
+const visitorsOf = (ctx: OpContext) => listAllPages<any>(ctx.client.models.homeCameraVisitor);
+
+function whoFor(e: { personId?: string | null; visitorId?: string | null }, folks: Map<string, Person>, visitors: Map<string, any>): Who {
+  const p = e.personId ? folks.get(e.personId) : null;
+  if (p) return { type: isHouseholdMember(p) ? "household" : "person", name: p.name };
+  const v = e.visitorId ? visitors.get(e.visitorId) : null;
+  if (v) return { type: "visitor", name: v.name ?? null, status: (v.status ?? "UNKNOWN") as VisitorStatus, notifyOnArrival: !!v.notifyOnArrival };
+  return { type: "nobody" };
+}
+
+/** Deletes events past 90 days (with their snapshots) and unknown visitors not seen for 30. Best effort. */
+export async function purgeOldCameraData(ctx: OpContext, now = new Date()): Promise<{ events: number; visitors: number }> {
+  const cutoff = eventCutoff(now);
+  const from = new Date(Date.parse(cutoff) - 92 * DAY_MS).toISOString();
+  let events = 0;
+  let visitors = 0;
+  try {
+    for (const e of await loadCameraEvents(ctx, from, cutoff)) {
+      if (e.occurredAt < cutoff) {
+        await removeCameraEvent(ctx, e);
+        events++;
+      }
+    }
+    for (const v of await visitorsOf(ctx)) {
+      if (visitorExpired(v, now)) {
+        await removeCameraVisitor(ctx, v);
+        visitors++;
+      }
+    }
+  } catch (err) {
+    console.warn("[cameras] purge:", err);
+  }
+  return { events, visitors };
+}
+
+async function cameraDevice(ctx: OpContext, camera: string): Promise<{ friendlyName?: string | null; area?: string | null } | null> {
+  try {
+    const rows = await listAllPages<any>(ctx.client.models.homeDevice, { filter: { entityId: { eq: camera } } });
+    return rows[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whose face it is: an enrolled one (photos) → the person; else a visitor, new or known. */
+async function identify(
+  ctx: OpContext,
+  image: Buffer,
+  day: string,
+  at: string,
+): Promise<{ personId: string | null; visitor: any | null; similarity: number | null; faceFound: boolean; newlyFrequent: boolean }> {
+  const cams = ctx.cameras!;
+  const none = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
+  if (!cams.searchEnrolled || !cams.searchVisitors || !cams.indexVisitor) return none;
+  const enrolled = await cams.searchEnrolled(image);
+  if (!enrolled.faceFound) return none;
+  // The photos collection also holds faces from photos nobody named: the
+  // first match that is someone's enrolled face counts.
+  if (enrolled.matches.length) {
+    const ids = new Set(enrolled.matches.map((m) => m.faceId));
+    const faces = (await listAllPages<any>(ctx.client.models.homePersonFace)).filter((f) => ids.has(f.rekognitionFaceId) && f.personId);
+    const best = enrolled.matches.find((m) => faces.some((f) => f.rekognitionFaceId === m.faceId));
+    const face = best && faces.find((f) => f.rekognitionFaceId === best.faceId);
+    if (face) return { personId: face.personId, visitor: null, similarity: best.similarity, faceFound: true, newlyFrequent: false };
+  }
+  const hit = await cams.searchVisitors(image);
+  const all = await visitorsOf(ctx);
+  const visitorHit = hit.matches.map((m) => ({ m, v: all.find((v) => (v.faceIds ?? []).includes(m.faceId)) })).find((x) => x.v);
+  const visitor = visitorHit?.v ?? null;
+  if (!visitor) {
+    const faceId = await cams.indexVisitor(image);
+    if (!faceId) return { ...none, faceFound: true };
+    const { data, errors } = await ctx.client.models.homeCameraVisitor.create({
+      status: "UNKNOWN",
+      faceIds: [faceId],
+      sightingDays: [day],
+      firstSeenAt: at,
+      lastSeenAt: at,
+    });
+    if (errors?.length) throw new Error(`homeCameraVisitor: ${errors[0].message}`);
+    return { personId: null, visitor: data, similarity: null, faceFound: true, newlyFrequent: false };
+  }
+  const seen = recordSighting(visitor, day);
+  const patch: Record<string, unknown> = { id: visitor.id, sightingDays: seen.sightingDays, status: seen.status, lastSeenAt: at };
+  // Someone we keep: another angle of their face helps the next match.
+  if (seen.status !== "UNKNOWN" && (visitorHit?.m.similarity ?? 100) < 99) {
+    const added = await cams.indexVisitor(image).catch(() => null);
+    const { keep, drop } = keepFaces(visitor.faceIds, added);
+    if (drop.length) await cams.deleteVisitorFaces(drop).catch(() => undefined);
+    patch.faceIds = keep;
+  }
+  if (seen.becameFrequent && !visitor.photoKey && ctx.storage.storeBytes) {
+    patch.photoKey = await ctx.storage.storeBytes({ data: image, contentType: "image/jpeg" }, VISITORS_PREFIX).catch(() => null);
+  }
+  const { data } = await ctx.client.models.homeCameraVisitor.update(patch);
+  return { personId: null, visitor: data ?? { ...visitor, ...patch }, similarity: visitorHit?.m.similarity ?? null, faceFound: true, newlyFrequent: seen.becameFrequent };
+}
+
+async function notifyHousehold(ctx: OpContext, folks: Person[], title: string, body: string, eventId: string): Promise<boolean> {
+  if (!ctx.cameras?.push) return false;
+  const to = folks.filter((p) => isHouseholdMember(p) && p.cognitoUsername && p.notifyPush !== false && !(p.mutedPushKinds ?? []).includes("camera"));
+  const tokens = new Set<string>();
+  for (const p of to) {
+    for (const s of await listAllPages<any>(ctx.client.models.homePushSubscription, { filter: { personId: { eq: p.id } } })) if (s.expoPushToken) tokens.add(s.expoPushToken);
+  }
+  if (!tokens.size) return false;
+  await ctx.cameras.push([...tokens].map((t) => ({ to: t, title, body, data: { kind: "camera", eventId, url: `/cameras?event=${eventId}` } })));
+  return true;
+}
+
+const EventOut = z.object({
+  id: z.string(),
+  camera: z.string(),
+  cameraName: z.string(),
+  area: z.string().nullable(),
+  kind: z.enum(CAMERA_KINDS),
+  occurredAt: z.string(),
+  summary: z.string(),
+  personId: z.string().nullable(),
+  personName: z.string().nullable(),
+  visitorId: z.string().nullable(),
+  visitorName: z.string().nullable(),
+  visitorStatus: z.string().nullable(),
+  who: z.enum(["household", "person", "visitor", "nobody"]),
+  notified: z.boolean(),
+  snapshotKey: z.string().nullable(),
+  snapshotLink: z.string().nullable().describe("Signed link to the snapshot, valid 15 minutes; null where it can't be signed"),
+});
+
+async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, visitors: Map<string, any>): Promise<z.input<typeof EventOut>> {
+  const who = whoFor(e, folks, visitors);
+  const v = e.visitorId ? visitors.get(e.visitorId) : null;
+  return {
+    id: e.id,
+    camera: e.camera,
+    cameraName: e.cameraName ?? cameraLabel(e.camera),
+    area: e.area ?? null,
+    kind: (CAMERA_KINDS as readonly string[]).includes(e.kind) ? e.kind : "MOTION",
+    occurredAt: e.occurredAt,
+    // Recomputed so a visitor named later shows by name.
+    summary: eventSummary((e.kind ?? "MOTION") as CameraKind, who, e.cameraName ?? cameraLabel(e.camera)),
+    personId: e.personId ?? null,
+    personName: who.type === "household" || who.type === "person" ? who.name : null,
+    visitorId: v ? e.visitorId : null,
+    visitorName: v?.name ?? null,
+    visitorStatus: v?.status ?? null,
+    who: who.type,
+    notified: !!e.notified,
+    snapshotKey: e.snapshotKey ?? null,
+    snapshotLink: e.snapshotKey && ctx.fileLink ? await ctx.fileLink(e.snapshotKey).catch(() => null) : null,
+  };
+}
+
+export const recordCameraEvent = defineOp({
+  name: "record_camera_event",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Record a doorbell / camera event: Home Assistant calls this when Unifi Protect reports a ring, a person, a package or a vehicle (docs/cameras.md). Takes the camera's current frame, recognizes the household's enrolled faces or a returning visitor, saves it with its snapshot, and pushes a notification for rings, packages and people who aren't from the household. Not for people to call by hand.",
+  input: z.object({
+    camera: z.string().regex(/^camera\.[a-z0-9_]+$/, "a Home Assistant camera entity, e.g. camera.front_door_high").describe("The camera to take the snapshot from"),
+    kind: z.string().optional().describe('What happened, in Home Assistant\'s words: "ring", "person", "package", "vehicle", "animal", "motion". Default person.'),
+    name: z.string().optional().describe("The camera's name, e.g. Front door (default: the synced device's name)"),
+    occurredAt: z.string().optional().describe("ISO time it happened (default now)"),
+  }),
+  output: z.object({ event: EventOut, duplicate: z.boolean(), newFrequentVisitor: z.boolean() }),
+  async run(ctx, input) {
+    const cams = ctx.cameras;
+    if (!cams?.snapshot) throw new OpError("Camera events can only be recorded through the Home Hub API (Home Assistant).");
+    const kind = cameraKind(input.kind ?? "person");
+    const parsed = input.occurredAt ? Date.parse(input.occurredAt) : NaN;
+    const at = new Date(Number.isFinite(parsed) ? parsed : Date.now()).toISOString();
+    const [folkList, tz, device] = await Promise.all([people(ctx), getHouseholdTimezone(ctx.client), cameraDevice(ctx, input.camera)]);
+    const folks = new Map(folkList.map((p) => [p.id, p]));
+    const cameraName = cameraLabel(input.camera, input.name ?? device?.friendlyName);
+
+    const recent = (await loadCameraEvents(ctx, new Date(Date.parse(at) - 10 * 60_000).toISOString(), at)).filter((e) => e.camera === input.camera);
+    const dup = sameVisit({ kind, occurredAt: at }, recent);
+    if (dup) {
+      const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
+      return { event: await eventView(ctx, dup, folks, visitors), duplicate: true, newFrequentVisitor: false };
+    }
+
+    let image: { data: Buffer; contentType: string } | null = null;
+    try {
+      image = await cams.snapshot(input.camera);
+    } catch (err) {
+      console.warn(`[cameras] snapshot of ${input.camera}:`, err);
+    }
+    const snapshotKey =
+      image && ctx.storage.storeBytes ? await ctx.storage.storeBytes(image, `${EVENTS_PREFIX}${localDay(at, tz)}/`).catch(() => null) : null;
+
+    let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
+    if (image && looksForFaces(kind)) {
+      try {
+        found = await identify(ctx, image.data, localDay(at, tz), at);
+      } catch (err) {
+        console.warn("[cameras] face search:", err);
+      }
+    }
+    const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
+    if (found.visitor) visitors.set(found.visitor.id, found.visitor);
+    const row = { personId: found.personId, visitorId: found.visitor?.id ?? null };
+    const who = whoFor(row, folks, visitors);
+    const summary = eventSummary(kind, who, cameraName);
+    const notify = shouldNotify({ kind, occurredAt: at, ...row }, who, recent);
+
+    const { data: saved, errors } = await ctx.client.models.homeCameraEvent.create({
+      camera: input.camera,
+      cameraName,
+      area: device?.area ?? null,
+      kind,
+      occurredAt: at,
+      month: monthOf(at),
+      snapshotKey,
+      ...row,
+      similarity: found.similarity,
+      faceCount: found.faceFound ? 1 : 0,
+      summary,
+      notified: false,
+    });
+    if (errors?.length || !saved) throw new Error(`homeCameraEvent: ${errors?.[0]?.message ?? "not saved"}`);
+    if (found.visitor) await ctx.client.models.homeCameraVisitor.update({ id: found.visitor.id, lastEventId: saved.id });
+
+    let notified = false;
+    if (notify) {
+      try {
+        const body = found.newlyFrequent ? `${summary}\nThey've been here on ${FREQUENT_DAYS} different days. Name them on Cameras?` : summary;
+        notified = await notifyHousehold(ctx, folkList, cameraName, body, saved.id);
+      } catch (err) {
+        console.warn("[cameras] push:", err);
+      }
+      if (notified) await ctx.client.models.homeCameraEvent.update({ id: saved.id, notified: true });
+    }
+    await purgeOldCameraData(ctx);
+    return { event: await eventView(ctx, { ...saved, notified }, folks, visitors), duplicate: false, newFrequentVisitor: found.newlyFrequent };
+  },
+});
+
+export const listCameraEvents = defineOp({
+  name: "list_camera_events",
+  domain: "cameras",
+  access: "read",
+  description:
+    "Doorbell / camera events (Unifi Protect through Home Assistant), newest first: rings, people, packages, vehicles, with who it was (someone from the household, a named visitor like the UPS driver, or someone unknown) and a snapshot link. Answers 'who came by today?', 'did the package arrive?', 'when did the UPS guy come?'. Kept 90 days.",
+  input: z.object({
+    days: z.number().int().min(1).max(90).optional().describe("The last N days (default 7). Ignored when from is given."),
+    from: z.string().optional().describe("From this ISO date / time"),
+    to: z.string().optional().describe("Up to this ISO date / time (default now)"),
+    camera: z.string().optional().describe("Only this camera entity"),
+    kinds: z.array(z.enum(CAMERA_KINDS)).optional().describe("Only these kinds"),
+    visitorId: z.string().optional().describe("Only this visitor"),
+    personId: z.string().optional().describe("Only this person"),
+    limit: z.number().int().min(1).max(500).optional().describe("At most this many (default 200)"),
+  }),
+  output: z.object({ events: z.array(EventOut), cameras: z.array(z.object({ camera: z.string(), name: z.string() })), total: z.number() }),
+  async run(ctx, input) {
+    const toIso = input.to ? new Date(Date.parse(input.to.length === 10 ? `${input.to}T23:59:59` : input.to)).toISOString() : new Date().toISOString();
+    const fromIso = input.from
+      ? new Date(Date.parse(input.from.length === 10 ? `${input.from}T00:00:00` : input.from)).toISOString()
+      : new Date(Date.parse(toIso) - (input.days ?? 7) * DAY_MS).toISOString();
+    if (!Number.isFinite(Date.parse(fromIso)) || !Number.isFinite(Date.parse(toIso))) throw new OpError("from / to must be ISO dates");
+    const [rows, folkList, visitorList] = await Promise.all([loadCameraEvents(ctx, fromIso, toIso), people(ctx), visitorsOf(ctx)]);
+    const folks = new Map(folkList.map((p) => [p.id, p]));
+    const visitors = new Map(visitorList.map((v) => [v.id, v]));
+    const cameras = new Map<string, string>();
+    for (const e of rows) if (!cameras.has(e.camera)) cameras.set(e.camera, e.cameraName ?? cameraLabel(e.camera));
+    const match = rows.filter(
+      (e) =>
+        (!input.camera || e.camera === input.camera) &&
+        (!input.kinds?.length || input.kinds.includes(e.kind)) &&
+        (!input.visitorId || e.visitorId === input.visitorId) &&
+        (!input.personId || e.personId === input.personId),
+    );
+    const page = match.slice(0, input.limit ?? 200);
+    return {
+      events: await Promise.all(page.map((e) => eventView(ctx, e, folks, visitors))),
+      cameras: [...cameras].map(([camera, name]) => ({ camera, name })),
+      total: match.length,
+    };
+  },
+});
+
+const VisitorOut = z.object({
+  id: z.string(),
+  status: z.enum(["UNKNOWN", "FREQUENT", "NAMED"]),
+  name: z.string().nullable(),
+  contactId: z.string().nullable(),
+  businessId: z.string().nullable(),
+  linkedName: z.string().nullable().describe("The contact's or business's name"),
+  daysSeen: z.number(),
+  sightingDays: z.array(z.string()),
+  firstSeenAt: z.string().nullable(),
+  lastSeenAt: z.string().nullable(),
+  lastEventId: z.string().nullable(),
+  notifyOnArrival: z.boolean(),
+  forgetOn: z.string().nullable().describe("An unknown visitor's face is deleted on this day unless they come back"),
+  photoKey: z.string().nullable().describe("Their kept photo, else the latest event's snapshot"),
+  photoLink: z.string().nullable(),
+});
+
+export const listCameraVisitors = defineOp({
+  name: "list_camera_visitors",
+  domain: "cameras",
+  access: "read",
+  description:
+    "People the doorbell cameras see who aren't from the household: FREQUENT ones (seen on 3+ different days within 30 days, waiting to be named, e.g. the UPS driver), NAMED ones, and UNKNOWN ones (forgotten after 30 days unless they come back). Name one with update_camera_visitor; forget one with delete_camera_visitor.",
+  input: z.object({ status: z.enum(["UNKNOWN", "FREQUENT", "NAMED"]).optional().describe("Only these (default: all)") }),
+  output: z.object({ visitors: z.array(VisitorOut), counts: z.object({ unknown: z.number(), frequent: z.number(), named: z.number() }) }),
+  async run(ctx, input) {
+    const [all, folkList, businesses] = await Promise.all([visitorsOf(ctx), people(ctx), listAllPages<any>(ctx.client.models.homeBusiness)]);
+    const names = new Map<string, string>([...folkList.map((p) => [p.id, p.name] as const), ...businesses.map((b) => [b.id, b.name] as const)]);
+    const lastSnap = new Map<string, string>();
+    const needSnap = all.filter((v) => !v.photoKey && v.lastEventId);
+    await Promise.all(
+      needSnap.map(async (v) => {
+        const { data } = await ctx.client.models.homeCameraEvent.get({ id: v.lastEventId });
+        if (data?.snapshotKey) lastSnap.set(v.id, data.snapshotKey);
+      }),
+    );
+    const rank = { FREQUENT: 0, NAMED: 1, UNKNOWN: 2 } as const;
+    const list = all
+      .filter((v) => !input.status || (v.status ?? "UNKNOWN") === input.status)
+      .sort((a, b) => rank[(a.status ?? "UNKNOWN") as VisitorStatus] - rank[(b.status ?? "UNKNOWN") as VisitorStatus] || String(b.lastSeenAt ?? "").localeCompare(String(a.lastSeenAt ?? "")));
+    const visitors = await Promise.all(
+      list.map(async (v) => {
+        const status = (v.status ?? "UNKNOWN") as VisitorStatus;
+        const photoKey = v.photoKey ?? lastSnap.get(v.id) ?? null;
+        const days = (v.sightingDays ?? []).filter(Boolean) as string[];
+        return {
+          id: v.id,
+          status,
+          name: v.name ?? null,
+          contactId: v.contactId ?? null,
+          businessId: v.businessId ?? null,
+          linkedName: names.get(v.contactId ?? v.businessId ?? "") ?? null,
+          daysSeen: days.length,
+          sightingDays: days,
+          firstSeenAt: v.firstSeenAt ?? null,
+          lastSeenAt: v.lastSeenAt ?? null,
+          lastEventId: v.lastEventId ?? null,
+          notifyOnArrival: !!v.notifyOnArrival,
+          forgetOn: status === "UNKNOWN" && v.lastSeenAt ? new Date(Date.parse(v.lastSeenAt) + VISITOR_KEEP_DAYS * DAY_MS).toISOString().slice(0, 10) : null,
+          photoKey,
+          photoLink: photoKey && ctx.fileLink ? await ctx.fileLink(photoKey).catch(() => null) : null,
+        };
+      }),
+    );
+    const count = (s: VisitorStatus) => all.filter((v) => (v.status ?? "UNKNOWN") === s).length;
+    return { visitors, counts: { unknown: count("UNKNOWN"), frequent: count("FREQUENT"), named: count("NAMED") } };
+  },
+});
+
+export const updateCameraVisitor = defineOp({
+  name: "update_camera_visitor",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Name a camera visitor (\"UPS driver\"), optionally linking them to a contact or business, so the doorbell says who it is and keeps their face. notifyOnArrival: still send a notification when they show up (packages and rings always notify). Naming an unknown visitor keeps them too.",
+  input: z.object({
+    visitorId: z.string(),
+    name: z.string().nullable().optional().describe("What to call them; default the contact's / business's name"),
+    contactId: z.string().nullable().optional().describe("A contact (homePerson) they are"),
+    businessId: z.string().nullable().optional().describe("A business they come for (homeBusiness), e.g. UPS"),
+    notifyOnArrival: z.boolean().optional(),
+  }),
+  output: z.object({ visitor: z.object({ id: z.string(), status: z.string(), name: z.string().nullable() }) }),
+  async run(ctx, input) {
+    const { data: v } = await ctx.client.models.homeCameraVisitor.get({ id: input.visitorId });
+    if (!v) throw new OpError(`No camera visitor with id ${input.visitorId}`);
+    const patch: Record<string, unknown> = { id: v.id };
+    if (input.contactId !== undefined) patch.contactId = input.contactId;
+    if (input.businessId !== undefined) patch.businessId = input.businessId;
+    if (input.notifyOnArrival !== undefined) patch.notifyOnArrival = input.notifyOnArrival;
+    let name = input.name === undefined ? v.name : input.name?.trim() || null;
+    if (!name && (input.contactId || input.businessId)) {
+      const linked = input.contactId
+        ? (await ctx.client.models.homePerson.get({ id: input.contactId })).data
+        : (await ctx.client.models.homeBusiness.get({ id: input.businessId })).data;
+      if (!linked) throw new OpError(`No ${input.contactId ? "contact" : "business"} with that id`);
+      name = linked.name;
+    }
+    patch.name = name;
+    patch.status = name ? "NAMED" : v.status === "NAMED" ? "FREQUENT" : (v.status ?? "UNKNOWN");
+    // Kept from now on: give them a photo of their own (event snapshots go after 90 days).
+    if (name && !v.photoKey && v.lastEventId && ctx.storage.copyObject) {
+      const { data: last } = await ctx.client.models.homeCameraEvent.get({ id: v.lastEventId });
+      if (last?.snapshotKey) patch.photoKey = await ctx.storage.copyObject(last.snapshotKey, VISITORS_PREFIX).catch(() => null);
+    }
+    const { data, errors } = await ctx.client.models.homeCameraVisitor.update(patch);
+    if (errors?.length) throw new Error(errors[0].message);
+    return { visitor: { id: v.id, status: String(data?.status ?? patch.status), name: (data?.name ?? name) || null } };
+  },
+});
+
+export const cameraOps = [recordCameraEvent, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;

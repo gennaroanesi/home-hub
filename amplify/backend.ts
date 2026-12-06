@@ -360,7 +360,7 @@ wardrobeTryOnLambda.addToRolePolicy(new PolicyStatement({
 
 // Shared deletes (lib/ops/deletes.ts) remove a document's, attachment's or
 // photo's own file. Ops run in both the ops and the agent Lambda.
-const DELETABLE_FILES = ["home/documents/*", "home/attachments/*", "home/photos/*", "home/wardrobe/*"].map((p) => `arn:aws:s3:::${HOME_HUB_BUCKET}/${p}`);
+const DELETABLE_FILES = ["home/documents/*", "home/attachments/*", "home/photos/*", "home/wardrobe/*", "home/cameras/*"].map((p) => `arn:aws:s3:::${HOME_HUB_BUCKET}/${p}`);
 agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:DeleteObject"], resources: DELETABLE_FILES }));
 
 // ── Operations (runOp) ─────────────────────────────────────────────────────
@@ -773,6 +773,46 @@ retroFaceLambda.addToRolePolicy(
   })
 );
 retroFaceLambda.addEnvironment("REKOGNITION_COLLECTION_ID", REKOGNITION_COLLECTION_ID);
+
+// ── Doorbell / camera events (lib/ops/cameras.ts, docs/cameras.md) ─────────
+// Home Assistant calls record_camera_event through the external API, which
+// runs in the agent Lambda: it fetches the camera's frame from Home
+// Assistant, stores it under home/cameras/, searches the household's
+// enrolled faces (read-only on the photos collection) and keeps visitors'
+// faces in a collection of their own, so strangers never mix with photos.
+// The ops Lambda (web / phone) only forgets visitors and deletes events.
+// String ARNs: both Lambdas are in the data stack (see the cycle note).
+const VISITOR_COLLECTION_ID = "home-hub-visitors";
+new AwsCustomResource(faceDetectorStack, "homeHubVisitorCollection", {
+  onCreate: {
+    service: "Rekognition",
+    action: "createCollection",
+    parameters: { CollectionId: VISITOR_COLLECTION_ID },
+    physicalResourceId: PhysicalResourceId.of(VISITOR_COLLECTION_ID),
+    ignoreErrorCodesMatching: "ResourceAlreadyExistsException",
+  },
+  onDelete: {
+    service: "Rekognition",
+    action: "deleteCollection",
+    parameters: { CollectionId: VISITOR_COLLECTION_ID },
+    ignoreErrorCodesMatching: "ResourceNotFoundException",
+  },
+  policy: AwsCustomResourcePolicy.fromStatements([
+    new PolicyStatement({ effect: Effect.ALLOW, actions: ["rekognition:CreateCollection", "rekognition:DeleteCollection"], resources: ["*"] }),
+  ]),
+});
+const cameraStack = Stack.of(agentLambda);
+const collectionArn = (id: string) => `arn:aws:rekognition:${cameraStack.region}:${cameraStack.account}:collection/${id}`;
+agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:SearchFacesByImage"], resources: [collectionArn(REKOGNITION_COLLECTION_ID)] }));
+agentLambda.addToRolePolicy(
+  new PolicyStatement({
+    actions: ["rekognition:SearchFacesByImage", "rekognition:IndexFaces", "rekognition:DeleteFaces"],
+    resources: [collectionArn(VISITOR_COLLECTION_ID)],
+  }),
+);
+agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:PutObject", "s3:GetObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/cameras/*`] }));
+opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:DeleteFaces"], resources: [collectionArn(VISITOR_COLLECTION_ID)] }));
+opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:PutObject", "s3:GetObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/cameras/*`] }));
 
 // ── WhatsApp bot — ECS Fargate + Baileys ────────────────────────────────────
 

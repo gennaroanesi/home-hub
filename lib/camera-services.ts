@@ -1,0 +1,87 @@
+// The Lambda side of cameras (ctx.cameras, lib/ops/context.ts): a camera's
+// current frame from Home Assistant (/api/camera_proxy over Nabu Casa) and
+// face searches in Rekognition. Enrolled household faces live in the photos
+// collection (home-hub-faces); visitors in their own (home-hub-visitors),
+// so a stranger's face never shows up among photos.
+
+import {
+  DeleteFacesCommand,
+  IndexFacesCommand,
+  RekognitionClient,
+  SearchFacesByImageCommand,
+} from "@aws-sdk/client-rekognition";
+import { sendExpoPush } from "./expo-push";
+import { FACE_MATCH } from "./cameras";
+import type { FaceSearch, OpCameras } from "./ops/context";
+
+export const VISITOR_COLLECTION_ID = "home-hub-visitors";
+export const ENROLLED_COLLECTION_ID = "home-hub-faces";
+
+const NO_FACE: FaceSearch = { faceFound: false, matches: [] };
+
+/** Rekognition answers "no face in the image" with an InvalidParameterException. */
+const noFaceError = (e: unknown) => (e as { name?: string })?.name === "InvalidParameterException";
+
+export function createCameraServices(opts: {
+  hassBaseUrl?: string;
+  hassToken?: string;
+  enrolledCollection?: string;
+  visitorCollection?: string;
+  rekognition?: RekognitionClient;
+  withPush?: boolean;
+}): OpCameras {
+  const rek = opts.rekognition ?? new RekognitionClient({});
+  const enrolled = opts.enrolledCollection ?? ENROLLED_COLLECTION_ID;
+  const visitors = opts.visitorCollection ?? VISITOR_COLLECTION_ID;
+
+  async function search(collection: string, image: Buffer): Promise<FaceSearch> {
+    try {
+      const out = await rek.send(
+        new SearchFacesByImageCommand({ CollectionId: collection, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 10, FaceMatchThreshold: FACE_MATCH, QualityFilter: "AUTO" }),
+      );
+      const matches = (out.FaceMatches ?? [])
+        .filter((m) => m.Face?.FaceId)
+        .map((m) => ({ faceId: m.Face!.FaceId!, similarity: m.Similarity ?? 0 }))
+        .sort((a, b) => b.similarity - a.similarity);
+      return { faceFound: !!out.SearchedFaceBoundingBox, matches };
+    } catch (e) {
+      if (noFaceError(e)) return NO_FACE;
+      throw e;
+    }
+  }
+
+  const services: OpCameras = {
+    searchEnrolled: (image) => search(enrolled, image),
+    searchVisitors: (image) => search(visitors, image),
+    async indexVisitor(image) {
+      const out = await rek.send(
+        new IndexFacesCommand({ CollectionId: visitors, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 1, QualityFilter: "AUTO", DetectionAttributes: [] }),
+      );
+      return out.FaceRecords?.[0]?.Face?.FaceId ?? null;
+    },
+    async deleteVisitorFaces(faceIds) {
+      const ids = faceIds.filter(Boolean);
+      if (ids.length) await rek.send(new DeleteFacesCommand({ CollectionId: visitors, FaceIds: ids }));
+    },
+  };
+
+  if (opts.hassBaseUrl && opts.hassToken) {
+    const base = opts.hassBaseUrl.replace(/\/+$/, "");
+    const token = opts.hassToken;
+    services.snapshot = async (camera) => {
+      if (!/^camera\.[a-z0-9_]+$/.test(camera)) throw new Error(`"${camera}" isn't a camera entity`);
+      const res = await fetch(`${base}/api/camera_proxy/${camera}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw new Error(`Home Assistant snapshot of ${camera}: HTTP ${res.status}`);
+      const contentType = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim();
+      return { data: Buffer.from(await res.arrayBuffer()), contentType };
+    };
+  }
+  if (opts.withPush) {
+    services.push = async (messages) => {
+      const tickets = await sendExpoPush(messages);
+      const bad = tickets.filter((t) => t.status === "error").length;
+      if (bad) console.warn(`cameras: ${bad}/${tickets.length} push tickets failed`);
+    };
+  }
+  return services;
+}

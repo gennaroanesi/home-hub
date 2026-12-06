@@ -60,6 +60,7 @@ import { extractLabReport } from "../../../lib/lab-report-extract.js";
 import { hasFeature } from "../../../lib/person-features.js";
 import { OPS, findOp, opJsonSchemas, runOp, toolDefinition } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
+import { createCameraServices } from "../../../lib/camera-services.js";
 import type { OpDef } from "../../../lib/ops/define.js";
 
 const anthropic = new Anthropic();
@@ -121,6 +122,10 @@ async function documentDmLink(s3Key: string): Promise<string> {
   if (!fileLinkKeyCache) fileLinkKeyCache = deriveFileLinkKey(await fileLinkRootSecret());
   return signedFileLink(s3Key, fileLinkKeyCache, { ttlMs: FILE_LINK_DM_TTL_MS });
 }
+
+// Doorbell / camera events (lib/ops/cameras.ts): snapshots from Home
+// Assistant, faces in Rekognition, pushes to the household's phones.
+const cameraServices = createCameraServices({ hassBaseUrl: process.env.HASS_BASE_URL, hassToken: process.env.HASS_TOKEN, withPush: true });
 
 // Trip-looks planner (plan_trip_looks): the wardrobe-suggest Lambda takes
 // about a minute, so it's invoked asynchronously with the planTripOutfits
@@ -1269,6 +1274,7 @@ async function executeTool(
         fileLink: documentDmLink,
         startTripPlan,
         testReminder,
+        cameras: cameraServices,
         actor: { via: ctx.chatContext.channel === "API" || ctx.chatContext.channel === "REMINDER" ? "api" : "whatsapp", personName: ctx.sender, groupChat: ctx.chatContext.channel === "WA_GROUP" },
         messageImageKeys: ctx.currentImageKeys,
       },
@@ -3479,6 +3485,7 @@ async function handleApiTool(payload: {
         fileLink: documentDmLink,
         startTripPlan,
         testReminder,
+        cameras: cameraServices,
         actor: { via: "api", personName: toolCtx.sender },
       },
       name,

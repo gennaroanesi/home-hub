@@ -1,0 +1,195 @@
+// Doorbell / camera events (Unifi Protect through Home Assistant): what kind
+// of event HA reported, who it was, whether to tell anyone, and how long
+// things are kept. Pure; the op is lib/ops/cameras.ts.
+//
+// Who: a face is first looked for among the household's enrolled faces
+// (the photos collection, /admin/faces). Anyone else becomes a visitor in a
+// separate collection that never mixes with photos. A visitor is kept 30
+// days, unless they come back on 3 different days within 30 days: then
+// they're FREQUENT (the UPS driver) and kept until someone names or
+// forgets them. Events and their snapshots are kept 90 days.
+
+export const CAMERA_KINDS = ["RING", "PERSON", "PACKAGE", "VEHICLE", "ANIMAL", "MOTION"] as const;
+export type CameraKind = (typeof CAMERA_KINDS)[number];
+
+export const EVENT_KEEP_DAYS = 90;
+export const VISITOR_KEEP_DAYS = 30;
+/** Distinct days within VISITOR_KEEP_DAYS that make a visitor FREQUENT. */
+export const FREQUENT_DAYS = 3;
+/** Rekognition similarity (0-100) that counts as the same face. */
+export const FACE_MATCH = 90;
+/** A second event of the same kind on the same camera within this is the same visit. */
+export const SAME_VISIT_MS = 45_000;
+/** No second notification for the same camera and person within this. */
+export const NOTIFY_QUIET_MS = 3 * 60_000;
+/** Faces kept per visitor (more angles match better). */
+export const MAX_VISITOR_FACES = 5;
+
+const DAY_MS = 86_400_000;
+
+/** HA's words ("ring", "doorbell", "person_detected", "package") → a kind. */
+export function cameraKind(raw: string | null | undefined): CameraKind {
+  const s = (raw ?? "").toLowerCase();
+  if (/ring|doorbell|press/.test(s)) return "RING";
+  if (/package|parcel/.test(s)) return "PACKAGE";
+  if (/vehicle|car\b/.test(s)) return "VEHICLE";
+  if (/animal|pet|dog|cat/.test(s)) return "ANIMAL";
+  if (/person|people|face|human/.test(s)) return "PERSON";
+  return "MOTION";
+}
+
+/** Kinds worth looking for a face on. */
+export const looksForFaces = (k: CameraKind) => k === "RING" || k === "PERSON" || k === "PACKAGE";
+
+/** "camera.front_door_high_resolution_channel" → "Front door" when HA gives no name. */
+export function cameraLabel(entityId: string, friendlyName?: string | null): string {
+  const name = friendlyName?.trim();
+  if (name) return name.replace(/\s+(high|medium|low)(\s+resolution)?(\s+channel)?$/i, "").trim() || name;
+  const base = entityId.replace(/^camera\./, "").replace(/_(high|medium|low)(_resolution)?(_channel)?$/, "");
+  const words = base.replace(/_/g, " ").trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : entityId;
+}
+
+/** "2026-12" (UTC): the event index partition. */
+export const monthOf = (iso: string) => iso.slice(0, 7);
+
+/** Every "YYYY-MM" from one instant's month to the other's, inclusive. */
+export function monthsFromTo(fromIso: string, toIso: string): string[] {
+  const out: string[] = [];
+  let [y, m] = monthOf(fromIso).split("-").map(Number);
+  const [ty, tm] = monthOf(toIso).split("-").map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    if (++m > 12) (m = 1), y++;
+  }
+  return out;
+}
+
+/** The local day (YYYY-MM-DD) of an instant in a timezone. */
+export function localDay(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+export type VisitorStatus = "UNKNOWN" | "FREQUENT" | "NAMED";
+
+export type VisitorLike = {
+  id: string;
+  status?: VisitorStatus | null;
+  name?: string | null;
+  faceIds?: (string | null)[] | null;
+  sightingDays?: (string | null)[] | null;
+  firstSeenAt?: string | null;
+  lastSeenAt?: string | null;
+  notifyOnArrival?: boolean | null;
+};
+
+/**
+ * A visitor seen again on `day`: the days they've been seen (only the last
+ * VISITOR_KEEP_DAYS count for becoming frequent; a known one keeps them
+ * all, capped) and their status after it.
+ */
+export function recordSighting(v: VisitorLike, day: string): { sightingDays: string[]; status: VisitorStatus; becameFrequent: boolean } {
+  const days = [...new Set([...(v.sightingDays ?? []).filter((d): d is string => !!d), day])].sort();
+  const status = (v.status ?? "UNKNOWN") as VisitorStatus;
+  if (status !== "UNKNOWN") return { sightingDays: days.slice(-60), status, becameFrequent: false };
+  const since = new Date(Date.parse(`${day}T00:00:00Z`) - (VISITOR_KEEP_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+  const recent = days.filter((d) => d >= since);
+  const frequent = recent.length >= FREQUENT_DAYS;
+  return { sightingDays: recent, status: frequent ? "FREQUENT" : "UNKNOWN", becameFrequent: frequent };
+}
+
+/** An unknown visitor not seen for VISITOR_KEEP_DAYS: their faces and row go. */
+export function visitorExpired(v: VisitorLike, now: Date): boolean {
+  if ((v.status ?? "UNKNOWN") !== "UNKNOWN") return false;
+  const last = Date.parse(v.lastSeenAt ?? v.firstSeenAt ?? "");
+  return !Number.isFinite(last) || now.getTime() - last > VISITOR_KEEP_DAYS * DAY_MS;
+}
+
+/** Events older than this instant are deleted with their snapshot. */
+export const eventCutoff = (now: Date) => new Date(now.getTime() - EVENT_KEEP_DAYS * DAY_MS).toISOString();
+
+export type Who =
+  | { type: "household"; name: string }
+  | { type: "person"; name: string } // enrolled, not in the household (grandma)
+  | { type: "visitor"; name: string | null; status: VisitorStatus; notifyOnArrival: boolean }
+  | { type: "nobody" }; // no face seen
+
+const KIND_ICON: Record<CameraKind, string> = { RING: "🔔", PERSON: "🚶", PACKAGE: "📦", VEHICLE: "🚗", ANIMAL: "🐾", MOTION: "👀" };
+
+function whoName(who: Who): string | null {
+  if (who.type === "household" || who.type === "person") return who.name;
+  if (who.type === "visitor") return who.name ?? (who.status === "FREQUENT" ? "A frequent visitor" : "Someone new");
+  return null;
+}
+
+/** One line for lists and notifications: "📦 Package at Front door · UPS driver". */
+export function eventSummary(kind: CameraKind, who: Who, camera: string): string {
+  const name = whoName(who);
+  switch (kind) {
+    case "RING":
+      return `${KIND_ICON.RING} ${name ?? "Someone"} rang at ${camera}`;
+    case "PACKAGE":
+      return `${KIND_ICON.PACKAGE} Package at ${camera}${name ? ` · ${name}` : ""}`;
+    case "PERSON":
+      return `${KIND_ICON.PERSON} ${name ?? "Someone"} at ${camera}`;
+    case "VEHICLE":
+      return `${KIND_ICON.VEHICLE} Vehicle at ${camera}`;
+    case "ANIMAL":
+      return `${KIND_ICON.ANIMAL} Animal at ${camera}`;
+    default:
+      return `${KIND_ICON.MOTION} Motion at ${camera}`;
+  }
+}
+
+export type RecentEvent = { kind?: string | null; occurredAt: string; notified?: boolean | null; personId?: string | null; visitorId?: string | null };
+
+/**
+ * Whether to push this one: a ring or a package always (unless one just
+ * went out for the same), a person unless it's someone from the household
+ * or a named visitor who doesn't need announcing; never vehicles, animals
+ * or motion. Quiet for NOTIFY_QUIET_MS after a notification for the same
+ * camera and person, except a ring after a "person" one.
+ */
+export function shouldNotify(
+  e: { kind: CameraKind; occurredAt: string; personId?: string | null; visitorId?: string | null },
+  who: Who,
+  recent: RecentEvent[],
+): boolean {
+  if (who.type === "household") return false;
+  let wants: boolean;
+  switch (e.kind) {
+    case "RING":
+    case "PACKAGE":
+      wants = true;
+      break;
+    case "PERSON":
+      wants = who.type !== "visitor" || who.status !== "NAMED" || who.notifyOnArrival;
+      break;
+    default:
+      wants = false;
+  }
+  if (!wants) return false;
+  const at = Date.parse(e.occurredAt);
+  const samePerson = (r: RecentEvent) => (r.personId ?? null) === (e.personId ?? null) && (r.visitorId ?? null) === (e.visitorId ?? null);
+  return !recent.some((r) => {
+    if (!r.notified) return false;
+    const gap = at - Date.parse(r.occurredAt);
+    if (gap < 0 || gap > NOTIFY_QUIET_MS) return false;
+    if (e.kind === "RING") return r.kind === "RING"; // the ring after a "person" still goes out
+    if (e.kind === "PACKAGE") return r.kind === "PACKAGE";
+    return samePerson(r);
+  });
+}
+
+/** The same kind on the same camera moments ago: HA fired twice for one visit. */
+export function sameVisit(e: { kind: CameraKind; occurredAt: string }, recent: RecentEvent[]): RecentEvent | null {
+  const at = Date.parse(e.occurredAt);
+  return recent.find((r) => r.kind === e.kind && Math.abs(at - Date.parse(r.occurredAt)) <= SAME_VISIT_MS) ?? null;
+}
+
+/** Faces to keep for a visitor after a new one is added (oldest dropped). */
+export function keepFaces(faceIds: (string | null)[] | null | undefined, added: string | null): { keep: string[]; drop: string[] } {
+  const all = [...(faceIds ?? []).filter((f): f is string => !!f), ...(added ? [added] : [])];
+  const keep = all.slice(-MAX_VISITOR_FACES);
+  return { keep, drop: all.slice(0, all.length - keep.length) };
+}

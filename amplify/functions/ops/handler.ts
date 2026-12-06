@@ -11,6 +11,7 @@ import { env } from "$amplify/env/ops";
 import type { Schema } from "../../data/resource";
 import { parseOpInput, runOp } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
+import { createCameraServices } from "../../../lib/camera-services.js";
 import type { OpVia } from "../../../lib/ops/context.js";
 import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
 
@@ -20,6 +21,8 @@ const client = generateClient<Schema>();
 const storage = createS3ImageStorage(new S3Client({}), process.env.HOME_HUB_BUCKET);
 
 const lambda = new LambdaClient({});
+// Forgetting a camera visitor deletes their faces (no Home Assistant here).
+const cameras = createCameraServices({});
 
 // send_test_reminder: the reminder sweep writes and delivers it in the
 // background (Janet writing a summary can take longer than AppSync's 30s).
@@ -44,5 +47,5 @@ export const handler = async (event: { arguments: RunOpArgs; identity?: { userna
   if ("error" in parsed) return parsed;
   // Return the object: AppSync encodes a.json() itself, so a string here
   // would reach the client encoded twice.
-  return runOp({ client, storage, testReminder, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
+  return runOp({ client, storage, testReminder, cameras, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
 };
