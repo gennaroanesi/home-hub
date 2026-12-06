@@ -16,8 +16,7 @@ import { RRule } from "rrule";
 
 import DefaultLayout from "@/layouts/default";
 import { TaskModal } from "@/components/task-modal";
-import { cascadeDeleteRemindersFor } from "@/lib/reminder-parent";
-import { cascadeDeleteNotesFor } from "@/lib/note-parent";
+import { callOp } from "@/lib/ops-client";
 import { toggleTaskCompleted } from "@/lib/task-actions";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
@@ -132,9 +131,11 @@ export default function TasksPage() {
 
   async function deleteTask(id: string) {
     if (!confirm("Delete this task?")) return;
-    await cascadeDeleteRemindersFor(client, id);
-    await cascadeDeleteNotesFor(client, id);
-    await client.models.homeTask.delete({ id });
+    const res = await callOp(client, "delete_task", { taskId: id });
+    if ("error" in res) {
+      addToast({ title: "Delete failed", description: res.error, color: "danger" });
+      return;
+    }
     setTasks((prev) => prev.filter((t) => t.id !== id));
   }
 

@@ -50,21 +50,22 @@ export function LoanTermsSheet({
   onSaved,
 }: {
   visible: boolean;
-  loan: any;
+  /** null: add terms to `account` (a LOAN account with none yet). */
+  loan: any | null;
   account: any | null;
   accounts: any[];
   assets: any[];
   schedules: any[];
   onClose: () => void;
-  /** removed: the loan's terms were deleted. */
-  onSaved: (removed: boolean) => void;
+  /** removed: the loan's terms were deleted; loanId: the saved loan. */
+  onSaved: (removed: boolean, loanId?: string) => void;
 }) {
   const [f, setF] = useState<LoanTermsForm | null>(null);
   const [busy, setBusy] = useState(false);
   const synced = !!account?.simplefinAccountId;
 
   useEffect(() => {
-    if (visible && loan) setF(loanTermsFormFrom(loan, account, accounts));
+    if (visible) setF(loanTermsFormFrom(loan, account, accounts));
     // Only when the sheet opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -81,10 +82,11 @@ export function LoanTermsSheet({
     const r = loanTermsSaveInput(f, loan, account);
     if ("error" in r) return Alert.alert(r.error);
     setBusy(true);
-    const out = await callOp("save_finance_loan", r.input as any);
+    const input = loan ? r.input : { ...r.input, accountId: account?.id };
+    const out = await callOp("save_finance_loan", input as any);
     setBusy(false);
     if ("error" in out) return Alert.alert("Couldn't save", out.error);
-    onSaved(false);
+    onSaved(false, out.result.loan?.id);
   }
 
   function remove() {
@@ -105,7 +107,7 @@ export function LoanTermsSheet({
   }
 
   return (
-    <FormSheet visible={visible} title={`Edit ${account?.name ?? "loan"}`} onClose={onClose} onSave={save} busy={busy}>
+    <FormSheet visible={visible} title={`${loan ? "Edit" : "Loan terms for"} ${account?.name ?? "loan"}`} onClose={onClose} onSave={save} busy={busy}>
       <Text style={fs.muted}>
         Balance from {account?.name ?? "its account"} · {synced ? "synced from the bank" : "manual: moves with recorded payments"}
       </Text>
@@ -203,9 +205,11 @@ export function LoanTermsSheet({
         </View>
       )}
       <NotesField value={f.notes} onChange={set("notes")} />
-      <Pressable onPress={remove} disabled={busy} style={ff.dangerBtn}>
-        <Text style={ff.dangerText}>Remove loan</Text>
-      </Pressable>
+      {loan && (
+        <Pressable onPress={remove} disabled={busy} style={ff.dangerBtn}>
+          <Text style={ff.dangerText}>Remove loan</Text>
+        </Pressable>
+      )}
     </FormSheet>
   );
 }

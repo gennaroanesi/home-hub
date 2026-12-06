@@ -49,8 +49,6 @@ import { AttachmentSection } from "./AttachmentSection";
 import { RemindersSection } from "./RemindersSection";
 import { LinkedNotesSection } from "./LinkedNotesSection";
 import { buildReminderDefaultsForEvent } from "../../lib/reminder-defaults";
-import { cascadeDeleteRemindersFor } from "../../lib/reminder-parent";
-import { cascadeDeleteNotesFor } from "../../lib/note-parent";
 
 type Event = Schema["homeCalendarEvent"]["type"];
 type Feed = Schema["homeCalendarFeed"]["type"];
@@ -290,13 +288,8 @@ export function EventFormModal({
         onPress: async () => {
           setBusy(true);
           try {
-            const client = getClient();
-            await cascadeDeleteRemindersFor(client, event.id);
-            await cascadeDeleteNotesFor(client, event.id);
-            const { errors } = await client.models.homeCalendarEvent.delete({
-              id: event.id,
-            });
-            if (errors?.length) throw new Error(errors[0].message);
+            const res = await callOp("delete_event", { eventId: event.id });
+            if ("error" in res) throw new Error(res.error);
             onSaved();
             onClose();
           } catch (err: any) {

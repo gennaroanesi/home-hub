@@ -108,7 +108,7 @@ export default function Agent() {
     setLoading(true);
     try {
       const client = getClient();
-      const { data } = await client.models.homeConversation.list();
+      const data = await listAllPages<Schema["homeConversation"]["type"]>(client.models.homeConversation);
       const latest = (data ?? []).sort((a, b) =>
         b.createdAt.localeCompare(a.createdAt)
       )[0];

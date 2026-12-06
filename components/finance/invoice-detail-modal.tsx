@@ -15,6 +15,7 @@ import { Spinner, addToast } from "@heroui/react";
 import { FaExternalLinkAlt, FaLink, FaPlus, FaSearch, FaTrash, FaUnlink } from "react-icons/fa";
 
 import { financeClient } from "@/components/finance/client";
+import { callOp } from "@/lib/ops-client";
 import { Money } from "@/components/finance/ui";
 import { FreeCombobox } from "@/components/free-combobox";
 import { PeoplePicker } from "@/components/people-picker";
@@ -167,9 +168,8 @@ export function InvoiceDetailModal({
 
   async function remove() {
     if (!confirm(`Delete the invoice from ${invoice.vendor ?? "this vendor"}${links.length ? ` and its ${links.length} payment link(s)` : ""}?\n\nThe PDF stays stored in S3.`)) return;
-    for (const l of links) await financeClient.models.homeInvoiceLink.delete({ id: l.link.id });
-    const r = await financeClient.models.homeInvoice.delete({ id: invoice.id });
-    if (r.errors?.length) return addToast({ title: "Couldn't delete", description: r.errors[0].message, color: "danger" });
+    const r = await callOp(financeClient, "delete_invoice", { invoiceId: invoice.id });
+    if ("error" in r) return addToast({ title: "Couldn't delete", description: r.error, color: "danger" });
     addToast({ title: "Invoice deleted", color: "success" });
     onChanged();
     onClose();

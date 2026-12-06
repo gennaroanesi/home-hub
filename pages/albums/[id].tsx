@@ -24,6 +24,7 @@ import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect, SearchMultiSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
+import { callOp } from "@/lib/ops-client";
 import { ALL_PHOTOS, filterPhotos, photosByPerson, sortPhotosNewest } from "@/lib/photos";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -142,24 +143,21 @@ export default function AlbumDetailPage() {
   async function deleteAlbum() {
     if (!album) return;
     if (!confirm(`Delete album "${album.name}"? Photos will not be deleted; they'll just become unfiled.`)) return;
-    // Delete all join rows first
-    for (const ap of albumPhotos) {
-      await client.models.homeAlbumPhoto.delete({ id: ap.id });
+    const res = await callOp(client, "delete_album", { albumId: album.id });
+    if ("error" in res) {
+      alert(`Couldn't delete the album: ${res.error}`);
+      return;
     }
-    await client.models.homeAlbum.delete({ id: album.id });
     router.push("/albums");
   }
 
   async function deletePhotoFromEverywhere(photo: Photo) {
-    // Delete all join rows for this photo, then the photo itself
-    const joins = await client.models.homeAlbumPhoto.list({
-      filter: { photoId: { eq: photo.id } },
-      limit: 100,
-    });
-    for (const j of joins.data ?? []) {
-      await client.models.homeAlbumPhoto.delete({ id: j.id });
+    // From every album, its face tags and the stored image.
+    const res = await callOp(client, "delete_photos", { photoIds: [photo.id] });
+    if ("error" in res) {
+      alert(`Couldn't delete the photo: ${res.error}`);
+      return;
     }
-    await client.models.homePhoto.delete({ id: photo.id });
     await loadAll();
   }
 
@@ -198,11 +196,13 @@ export default function AlbumDetailPage() {
   async function bulkDelete() {
     if (selectedIds.size === 0) return;
     if (!confirm(`Permanently delete ${selectedIds.size} photo(s)? This cannot be undone.`)) return;
-    for (const id of Array.from(selectedIds)) {
-      const p = photos.find((p) => p.id === id);
-      if (p) await deletePhotoFromEverywhere(p);
+    const res = await callOp(client, "delete_photos", { photoIds: Array.from(selectedIds) });
+    if ("error" in res) {
+      alert(`Couldn't delete the photos: ${res.error}`);
+      return;
     }
     setSelectedIds(new Set());
+    await loadAll();
   }
 
   if (loading) {

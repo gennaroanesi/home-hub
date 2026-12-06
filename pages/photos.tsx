@@ -25,6 +25,7 @@ import { listAllPages } from "@/lib/list-all";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
+import { callOp } from "@/lib/ops-client";
 import { setUrlQuery } from "@/components/use-url-state";
 import { ALL_PHOTOS, UNFILED, albumsByPhoto, filterPhotos, photoFilterActive, photosByPerson, photosToAdd, sortPhotosNewest } from "@/lib/photos";
 
@@ -190,24 +191,27 @@ export default function PhotosPage() {
     setSelectedIds(new Set(filtered.map((p) => p.id)));
   }
 
-  async function deletePhoto(photo: Photo) {
-    // Also delete any album-photo join rows for this photo
-    const joins = albumPhotos.filter((ap) => ap.photoId === photo.id);
-    for (const j of joins) {
-      await client.models.homeAlbumPhoto.delete({ id: j.id });
+  /** One delete_photos call: from every album, their face tags and the stored images. */
+  async function deletePhotos(ids: string[]): Promise<boolean> {
+    const res = await callOp(client, "delete_photos", { photoIds: ids });
+    if ("error" in res) {
+      alert(`Couldn't delete: ${res.error}`);
+      return false;
     }
-    await client.models.homePhoto.delete({ id: photo.id });
-    setPhotos((prev) => prev.filter((p) => p.id !== photo.id));
-    setAlbumPhotos((prev) => prev.filter((ap) => ap.photoId !== photo.id));
+    const gone = new Set(res.result.deleted);
+    setPhotos((prev) => prev.filter((p) => !gone.has(p.id)));
+    setAlbumPhotos((prev) => prev.filter((ap) => !gone.has(ap.photoId)));
+    return true;
+  }
+
+  async function deletePhoto(photo: Photo) {
+    await deletePhotos([photo.id]);
   }
 
   async function bulkDelete() {
     if (selectedIds.size === 0) return;
     if (!confirm(`Delete ${selectedIds.size} photo${selectedIds.size === 1 ? "" : "s"}?`)) return;
-    for (const id of Array.from(selectedIds)) {
-      const photo = photos.find((p) => p.id === id);
-      if (photo) await deletePhoto(photo);
-    }
+    if (!(await deletePhotos(Array.from(selectedIds)))) return;
     setSelectedIds(new Set());
   }
 

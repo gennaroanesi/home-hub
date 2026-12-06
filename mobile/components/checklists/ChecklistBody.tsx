@@ -20,6 +20,7 @@ import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Tex
 import { Ionicons } from "@expo/vector-icons";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import {
   AUTO_ATTACH_HINT,
   AUTO_ATTACH_LABEL,
@@ -71,12 +72,8 @@ function deleteChecklist(checklist: Checklist, itemCount: number, h: ChecklistMe
       text: "Delete",
       style: "destructive",
       onPress: async () => {
-        const client = getClient();
-        // No cascade on hasMany: items first (best effort), then the list.
-        const { data: items } = await client.models.homeChecklistItem.list({ filter: { checklistId: { eq: checklist.id } }, limit: 1000 });
-        await Promise.all((items ?? []).map((i) => client.models.homeChecklistItem.delete({ id: i.id }).catch(() => null)));
-        const { errors } = await client.models.homeChecklist.delete({ id: checklist.id });
-        if (errors?.length) Alert.alert("Delete failed", errors[0].message);
+        const res = await callOp("delete_checklist", { checklistId: checklist.id });
+        if ("error" in res) Alert.alert("Delete failed", res.error);
         else h.onDeleted();
       },
     },

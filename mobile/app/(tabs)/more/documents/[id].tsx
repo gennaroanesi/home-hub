@@ -23,6 +23,7 @@ import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { callOp } from "../../../../lib/ops";
 import {
   DOCUMENT_TYPE_EMOJI,
   DOCUMENT_TYPE_LABEL,
@@ -138,7 +139,7 @@ export default function DocumentDetail() {
     if (!doc) return;
     Alert.alert(
       `Delete "${doc.title}"?`,
-      "This removes the metadata row. The S3 file is left in place — clean it up from the web if needed.",
+      "This deletes the document and its stored file.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -146,11 +147,8 @@ export default function DocumentDetail() {
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              const { errors } = await client.models.homeDocument.delete({
-                id: doc.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_document", { documentId: doc.id });
+              if ("error" in res) throw new Error(res.error);
               goBack();
             } catch (err: any) {
               Alert.alert("Delete failed", err?.message ?? String(err));

@@ -230,7 +230,7 @@ export default function ChecklistsList() {
       const cfg = ENTITY_LOOKUP[type as Exclude<EntityType, "TEMPLATE" | "OTHER">];
       if (!cfg) return;
       const client = getClient();
-      const { data } = await (client.models as any)[cfg.model].list({ limit: 500 });
+      const data = await listAllPages<any>((client.models as any)[cfg.model]);
       const opts: EntityOption[] = (data ?? [])
         .map((d: any) => ({ id: d.id, label: (d[cfg.field] ?? d.id) as string }))
         .sort((a: EntityOption, b: EntityOption) => a.label.localeCompare(b.label));

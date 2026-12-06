@@ -47,6 +47,7 @@ import {
   type EventOccurrence,
 } from "../../../lib/dashboard";
 import type { Schema } from "../../../amplify/data/resource";
+import { listAllPages } from "../../../lib/list-all";
 
 type Task = Schema["homeTask"]["type"];
 type Event = Schema["homeCalendarEvent"]["type"];
@@ -86,9 +87,9 @@ export default function Today() {
   const load = useCallback(async () => {
     const client = getClient();
     const [tasksRes, events] = await Promise.all([
-      client.models.homeTask.list({
+      listAllPages<Schema["homeTask"]["type"]>(client.models.homeTask, {
         filter: { isCompleted: { eq: false } },
-      }),
+      }).then((data) => ({ data })),
       loadCalendarEvents("CALENDAR"),
     ]);
 

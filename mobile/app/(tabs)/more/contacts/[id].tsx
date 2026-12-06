@@ -23,6 +23,7 @@ import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { callOp } from "../../../../lib/ops";
 import { resizedImageUrl } from "../../../../lib/image";
 import { ContactFormModal } from "../../../../components/ContactFormModal";
 import { RelationshipsSection } from "../../../../components/RelationshipsSection";
@@ -87,14 +88,8 @@ export default function ContactDetail() {
           onPress: async () => {
             setDeleting(true);
             try {
-              const client = getClient();
-              await Promise.all(
-                rels
-                  .filter((r) => r.personId === person.id || r.relatedPersonId === person.id)
-                  .map((r) => client.models.homePersonRelationship.delete({ id: r.id }))
-              );
-              const { errors } = await client.models.homePerson.delete({ id: person.id });
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_contact", { personId: person.id });
+              if ("error" in res) throw new Error(res.error);
               leave();
             } catch (err: any) {
               Alert.alert("Couldn't delete", err?.message ?? String(err));

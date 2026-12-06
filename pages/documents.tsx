@@ -35,6 +35,7 @@ import { Markdown } from "@/components/markdown";
 import { PeoplePicker } from "@/components/people-picker";
 import { ChecklistPanel } from "@/components/checklist-panel";
 import { listAllPages } from "@/lib/list-all";
+import { callOp } from "@/lib/ops-client";
 import { documentIsSensitive } from "@/lib/documents";
 import { fetchDocumentContent, readDocumentResponse } from "@/lib/document-content";
 import { resolveCurrentPerson } from "@/lib/current-person";
@@ -448,19 +449,6 @@ export default function DocumentsPage() {
           return;
         }
 
-        // Clean up any previous file before replacing it during an edit.
-        if (editingDoc?.s3Key) {
-          try {
-            await fetch("/api/documents/upload-url", {
-              method: "DELETE",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ s3key: editingDoc.s3Key }),
-            });
-          } catch (err) {
-            console.warn("Failed to delete previous document file", err);
-          }
-        }
-
         const urlRes = await fetch("/api/documents/upload-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -507,6 +495,11 @@ export default function DocumentsPage() {
           ...payload,
         });
         if (errors?.length) throw new Error(errors[0].message);
+        // The row points at the new file now; drop the one it replaced.
+        if (editingDoc.s3Key && editingDoc.s3Key !== s3key) {
+          const res = await callOp(client, "delete_document_file", { documentId: editingDoc.id, s3Key: editingDoc.s3Key });
+          if ("error" in res) console.warn("Failed to delete previous document file", res.error);
+        }
         addToast({ title: "Document updated", color: "success" });
       } else {
         const { errors } = await client.models.homeDocument.create({
@@ -541,22 +534,9 @@ export default function DocumentsPage() {
     }
     setDeleting(true);
     try {
-      // Hard-delete S3 file first (if any), then the row. If the S3
-      // delete fails we still try the row delete — a stranded row is
-      // worse than a stranded file because the user sees it.
-      if (detailDoc.s3Key) {
-        try {
-          await fetch("/api/documents/upload-url", {
-            method: "DELETE",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ s3key: detailDoc.s3Key }),
-          });
-        } catch (err) {
-          console.warn("S3 delete failed", err);
-        }
-      }
-      const { errors } = await client.models.homeDocument.delete({ id: detailDoc.id });
-      if (errors?.length) throw new Error(errors[0].message);
+      // The op deletes the stored file, the document's checklists and the row.
+      const res = await callOp(client, "delete_document", { documentId: detailDoc.id });
+      if ("error" in res) throw new Error(res.error);
       addToast({ title: "Document deleted", color: "success" });
       setDeleteConfirm("");
       onClose();

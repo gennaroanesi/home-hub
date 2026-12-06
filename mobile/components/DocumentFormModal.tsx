@@ -34,6 +34,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as WebBrowser from "expo-web-browser";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import {
   DOCUMENT_TYPES,
   DOCUMENT_TYPE_LABEL,
@@ -254,6 +255,10 @@ export function DocumentFormModal({
           ...payload,
         });
         if (errors?.length) throw new Error(errors[0].message);
+        // The old file is replaced: delete it (best effort, the save stands).
+        if (uploaded && doc.s3Key && doc.s3Key !== uploaded.s3Key) {
+          await callOp("delete_document_file", { documentId: doc.id, s3Key: doc.s3Key }).catch(() => undefined);
+        }
       } else {
         const { errors } = await client.models.homeDocument.create({
           ...payload,

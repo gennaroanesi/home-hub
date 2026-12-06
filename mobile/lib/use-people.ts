@@ -33,7 +33,7 @@ Hub.listen("auth", (data) => {
 
 async function fetchPeople(): Promise<Person[]> {
   const client = getClient();
-  const { data } = await client.models.homePerson.list({ limit: 500 });
+  const data = await listAllPages<Schema["homePerson"]["type"]>(client.models.homePerson);
   // Household members only (home-users group) — guests and face-tag-only
   // people shouldn't show up as assignee / filter options for chores.
   return householdMembers(data ?? []);

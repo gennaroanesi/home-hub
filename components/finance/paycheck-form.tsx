@@ -16,6 +16,7 @@ import { addToast } from "@heroui/react";
 import { FaExternalLinkAlt, FaPlus, FaTrash } from "react-icons/fa";
 
 import { financeClient } from "@/components/finance/client";
+import { callOp } from "@/lib/ops-client";
 import type { PersonLite } from "@/components/finance/ui";
 import { fmtCurrency } from "@/lib/finance/dates";
 import {
@@ -82,8 +83,8 @@ export function PaycheckForm({ init, people, onClose, onSaved }: { init: Paychec
 
   async function remove() {
     if (!init.id || !confirm("Delete this paycheck?")) return;
-    const r = await financeClient.models.homePaycheck.delete({ id: init.id });
-    if (r.errors?.length) return addToast({ title: "Couldn't delete", description: r.errors[0].message, color: "danger" });
+    const r = await callOp(financeClient, "delete_paycheck", { paycheckId: init.id });
+    if ("error" in r) return addToast({ title: "Couldn't delete", description: r.error, color: "danger" });
     onSaved();
   }
 

@@ -535,17 +535,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "delete_event",
-    description: "Hard-delete a calendar event by its ID. Use when the user says 'cancel'/'delete'/'remove' an event. There is no soft-delete, so this is irreversible.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        eventId: { type: "string" },
-      },
-      required: ["eventId"],
-    },
-  },
-  {
     name: "create_trip",
     description: "Create a trip. Use for multi-day travel (leisure, work, flying, family). Destination is an optional structured location.",
     input_schema: {
@@ -610,17 +599,6 @@ const legacyTools: Anthropic.Tool[] = [
           items: { type: "string" },
           description: "Array of person names. Use ['both'] or empty for household.",
         },
-      },
-      required: ["tripId"],
-    },
-  },
-  {
-    name: "delete_trip",
-    description: "Hard-delete a trip by its ID. Cascade-deletes all transportation legs and reservations attached to the trip first (they are keyed by tripId). Irreversible.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
       },
       required: ["tripId"],
     },
@@ -964,17 +942,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "delete_task",
-    description: "Hard-delete a task by its ID. Use ONLY when the user explicitly wants to remove a task entirely (e.g. 'delete that task', 'never mind, drop it'). For normal completion use complete_task instead — that sets isCompleted=true and handles recurrence.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        taskId: { type: "string" },
-      },
-      required: ["taskId"],
-    },
-  },
-  {
     name: "update_shopping_list",
     description: "Update fields on an existing shopping list by its ID. For archive/unarchive use archive_shopping_list / unarchive_shopping_list.",
     input_schema: {
@@ -984,17 +951,6 @@ const legacyTools: Anthropic.Tool[] = [
         name: { type: "string" },
         emoji: { type: "string" },
         sortOrder: { type: "integer" },
-      },
-      required: ["listId"],
-    },
-  },
-  {
-    name: "delete_shopping_list",
-    description: "Hard-delete a shopping list by its ID. Cascade-deletes all items on the list first. Irreversible — prefer archive_shopping_list unless the user explicitly says 'delete'.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listId: { type: "string" },
       },
       required: ["listId"],
     },
@@ -2111,16 +2067,6 @@ async function executeTool(
       return JSON.stringify({ trips: tripsWithLegs });
     }
 
-    case "delete_event": {
-      const locked = await readOnlyFeedName(input.eventId);
-      if (locked) return JSON.stringify({ error: `This event comes from the read-only calendar "${locked}"; delete it there.` });
-      await cascadeDeleteRemindersFor(client, input.eventId);
-      await cascadeDeleteNotesFor(client, input.eventId);
-      const { errors } = await client.models.homeCalendarEvent.delete({ id: input.eventId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, eventId: input.eventId });
-    }
-
     case "create_trip": {
       const participantIds = await resolvePersonIds(input.participants);
       const { data, errors } = await client.models.homeTrip.create({
@@ -2153,37 +2099,6 @@ async function executeTool(
       if (errors) return JSON.stringify({ error: errors[0].message });
       if (data?.id) await ensureTripPrepQuietly(client, data.id);
       return JSON.stringify({ success: true, tripId: data?.id, name: data?.name });
-    }
-
-    case "delete_trip": {
-      // Cascade-delete the trip's legs and reservations first (they are
-      // keyed by tripId).
-      const { data: legs } = await client.models.homeTripLeg.list({
-        filter: { tripId: { eq: input.tripId } },
-      });
-      let legsDeleted = 0;
-      for (const leg of legs ?? []) {
-        await client.models.homeTripLeg.delete({ id: leg.id });
-        legsDeleted++;
-      }
-      const { data: reservations } = await client.models.homeTripReservation.list({
-        filter: { tripId: { eq: input.tripId } },
-      });
-      let reservationsDeleted = 0;
-      for (const r of reservations ?? []) {
-        await client.models.homeTripReservation.delete({ id: r.id });
-        reservationsDeleted++;
-      }
-      await cascadeDeleteRemindersFor(client, input.tripId);
-      await cascadeDeleteNotesFor(client, input.tripId);
-      const { errors } = await client.models.homeTrip.delete({ id: input.tripId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({
-        success: true,
-        tripId: input.tripId,
-        legsDeleted,
-        reservationsDeleted,
-      });
     }
 
     case "create_trip_leg": {
@@ -2384,14 +2299,6 @@ async function executeTool(
       return JSON.stringify({ days: filtered });
     }
 
-    case "delete_task": {
-      await cascadeDeleteRemindersFor(client, input.taskId);
-      await cascadeDeleteNotesFor(client, input.taskId);
-      const { errors } = await client.models.homeTask.delete({ id: input.taskId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, taskId: input.taskId });
-    }
-
     case "list_shopping_lists": {
       const { data: lists } = await client.models.homeShoppingList.list();
       const filtered = (lists ?? []).filter((l) => input.includeArchived || !l.isArchived);
@@ -2513,21 +2420,6 @@ async function executeTool(
       const { data, errors } = await client.models.homeShoppingList.update(updates);
       if (errors) return JSON.stringify({ error: errors[0].message });
       return JSON.stringify({ success: true, listId: data?.id, name: data?.name });
-    }
-
-    case "delete_shopping_list": {
-      // Cascade-delete items first (they are keyed by listId).
-      const { data: items } = await client.models.homeShoppingItem.list({
-        filter: { listId: { eq: input.listId } },
-      });
-      let itemsDeleted = 0;
-      for (const item of items ?? []) {
-        await client.models.homeShoppingItem.delete({ id: item.id });
-        itemsDeleted++;
-      }
-      const { errors } = await client.models.homeShoppingList.delete({ id: input.listId });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      return JSON.stringify({ success: true, listId: input.listId, itemsDeleted });
     }
 
     case "update_shopping_item": {
@@ -3790,18 +3682,7 @@ async function executeTool(
         if (!input.checklistId) {
           return JSON.stringify({ error: "checklistId is required for delete" });
         }
-        // Cascade-delete items first
-        const { data: items } = await client.models.homeChecklistItem.list({
-          filter: { checklistId: { eq: input.checklistId } }, limit: 500,
-        });
-        let itemsDeleted = 0;
-        for (const item of items ?? []) {
-          await client.models.homeChecklistItem.delete({ id: item.id });
-          itemsDeleted++;
-        }
-        const { errors } = await client.models.homeChecklist.delete({ id: input.checklistId });
-        if (errors) return JSON.stringify({ error: errors[0].message });
-        return JSON.stringify({ success: true, checklistId: input.checklistId, itemsDeleted });
+        return executeTool("delete_checklist", { checklistId: input.checklistId }, ctx);
       }
 
       // Duplicate a checklist (all items copied with isDone=false) to a

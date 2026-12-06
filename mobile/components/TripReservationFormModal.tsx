@@ -22,6 +22,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
+import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
 import {
   RESERVATION_EMOJI,
   formatLegDateShort,
@@ -91,6 +92,7 @@ export function TripReservationFormModal({
   const [showEndPicker, setShowEndPicker] = useState(false);
   const [city, setCity] = useState("");
   const [country, setCountry] = useState("");
+  const [geo, setGeo] = useState<Geo>(NO_GEO);
   const [confirmationCode, setConfirmationCode] = useState("");
   const [url, setUrl] = useState("");
   const [cost, setCost] = useState("");
@@ -108,6 +110,7 @@ export function TripReservationFormModal({
       const loc = (reservation.location ?? {}) as Record<string, unknown>;
       setCity((loc.city as string) ?? "");
       setCountry((loc.country as string) ?? "");
+      setGeo(geoOf(loc));
       setConfirmationCode(reservation.confirmationCode ?? "");
       setUrl(reservation.url ?? "");
       setCost(reservation.cost != null ? String(reservation.cost) : "");
@@ -120,6 +123,7 @@ export function TripReservationFormModal({
       setEndAt("");
       setCity("");
       setCountry("");
+      setGeo(NO_GEO);
       setConfirmationCode("");
       setUrl("");
       setCost("");
@@ -139,9 +143,7 @@ export function TripReservationFormModal({
       city: cityV,
       country: countryV,
       airportCode: (existing.airportCode as string | null | undefined) ?? null,
-      latitude: (existing.latitude as number | null | undefined) ?? null,
-      longitude: (existing.longitude as number | null | undefined) ?? null,
-      timezone: (existing.timezone as string | null | undefined) ?? null,
+      ...(cityV ? geo : NO_GEO),
     };
   }
 
@@ -360,12 +362,18 @@ export function TripReservationFormModal({
           )}
 
           <Text style={styles.label}>City</Text>
-          <TextInput
+          <CityField
             style={styles.input}
             value={city}
-            onChangeText={setCity}
+            onChangeText={(v) => {
+              setCity(v);
+              setGeo(NO_GEO);
+            }}
+            onSelect={(c) => {
+              setCountry(c.country);
+              setGeo({ latitude: c.latitude, longitude: c.longitude, timezone: c.timezone });
+            }}
             placeholder="Rome"
-            placeholderTextColor="#888"
             editable={!busy}
           />
 

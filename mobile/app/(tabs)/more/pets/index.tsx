@@ -28,6 +28,7 @@ import {
   type PetSpecies,
 } from "../../../../lib/pets";
 import { PetFormModal } from "../../../../components/PetFormModal";
+import { listAllPages } from "../../../../../lib/list-all";
 
 export default function PetsList() {
   const [pets, setPets] = useState<Pet[]>([]);
@@ -37,7 +38,7 @@ export default function PetsList() {
 
   const load = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homePet.list();
+    const data = await listAllPages<Pet>(client.models.homePet);
     const sorted = (data ?? [])
       .filter((p) => p.active !== false)
       .sort((a, b) => a.name.localeCompare(b.name));

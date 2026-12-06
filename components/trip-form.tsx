@@ -15,9 +15,8 @@ import { ChecklistPanel } from "@/components/checklist-panel";
 import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForTrip } from "@/lib/reminder-defaults";
-import { cascadeDeleteRemindersFor } from "@/lib/reminder-parent";
 import { ensureTripPrepQuietly } from "@/lib/trip-prep";
-import { cascadeDeleteNotesFor } from "@/lib/note-parent";
+import { callOp } from "@/lib/ops-client";
 import { tzAbbreviation } from "@/lib/timezone";
 import { AttachmentSection } from "@/components/attachment-section";
 import { FreeCombobox } from "@/components/free-combobox";
@@ -180,20 +179,14 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
     if (!confirm("Delete this trip? All legs and reservations will be deleted. Days linked to it will keep their status but lose the trip link.")) {
       return false;
     }
-    const tripLegs = allLegs.filter((l) => l.tripId === form.id);
-    for (const leg of tripLegs) {
-      await client.models.homeTripLeg.delete({ id: leg.id });
+    const res = await callOp(client, "delete_trip", { tripId: form.id });
+    if ("error" in res) {
+      addToast({ title: "Couldn't delete trip", description: res.error, color: "danger" });
+      return false;
     }
-    const tripReservations = allReservations.filter((r) => r.tripId === form.id);
-    for (const r of tripReservations) {
-      await client.models.homeTripReservation.delete({ id: r.id });
-    }
-    await cascadeDeleteRemindersFor(client, form.id);
-    await cascadeDeleteNotesFor(client, form.id);
-    await client.models.homeTrip.delete({ id: form.id });
     onDeleted?.();
     return true;
-  }, [form.id, allLegs, allReservations, onDeleted]);
+  }, [form.id, onDeleted]);
 
   // ── Create calendar event from a saved reservation ────────────────────
   // Direct API call via the data client; toast on success/error. No
@@ -856,15 +849,11 @@ function TripPhotosSection({
   }
 
   async function deletePhoto(photo: Photo) {
-    // Delete all join rows then the photo
-    const joins = await client.models.homeAlbumPhoto.list({
-      filter: { photoId: { eq: photo.id } },
-      limit: 100,
-    });
-    for (const j of joins.data ?? []) {
-      await client.models.homeAlbumPhoto.delete({ id: j.id });
+    const res = await callOp(client, "delete_photos", { photoIds: [photo.id] });
+    if ("error" in res) {
+      addToast({ title: "Couldn't delete photo", description: res.error, color: "danger" });
+      return;
     }
-    await client.models.homePhoto.delete({ id: photo.id });
     onPhotosChanged?.();
   }
 

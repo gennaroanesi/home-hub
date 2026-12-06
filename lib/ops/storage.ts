@@ -3,7 +3,7 @@
 // (presigned); ops copy them under their own prefix after checking them.
 
 import { randomUUID } from "node:crypto";
-import { CopyObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { MAX_INVENTORY_IMAGE_BYTES, checkImage, extensionForImage, type ImageBytes } from "../inventory-images";
 import type { OpImageStorage } from "./context";
 import { OpError } from "./define";
@@ -53,6 +53,9 @@ export function createS3ImageStorage(s3: S3Client, bucket: string | undefined, f
     return bucket;
   };
   return {
+    async deleteObject(key) {
+      await s3.send(new DeleteObjectCommand({ Bucket: need(), Key: key }));
+    },
     async storeFromUrl(url, prefix) {
       const b = need();
       const img = await fetchImageUrl(url, fetchImpl);

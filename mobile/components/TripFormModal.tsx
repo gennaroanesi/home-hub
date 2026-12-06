@@ -6,13 +6,12 @@
 // returns a Date in the device's local TZ; we just want the calendar
 // day, no time-of-day).
 //
-// Destination is exposed as free-text city / country / airport. Mobile
-// doesn't have the city autocomplete the web has, so lat/lon/timezone
-// stay null when entered here. Editing a trip that was created on the
-// web preserves those fields; we just don't mutate them.
+// Destination: the city comes from CityField (OpenStreetMap search, like the
+// web's CityAutocomplete), which also gives the coordinates and timezone
+// (trip-looks weather, local times). Typing a city by hand clears them, so
+// a changed city never keeps the old place's coordinates.
 //
-// Delete cascades into legs + reservations so the user doesn't leave
-// orphans.
+// Delete goes through the shared delete_trip op (lib/ops/deletes.ts).
 
 import { useEffect, useState } from "react";
 import {
@@ -32,6 +31,8 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
+import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
 import { ensureTripPrepQuietly } from "../../lib/trip-prep";
 import { type Person, useAllPeople } from "../lib/use-people";
 import { PeoplePicker } from "./PeoplePicker";
@@ -87,6 +88,7 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
   const [destCity, setDestCity] = useState("");
   const [destCountry, setDestCountry] = useState("");
   const [destAirport, setDestAirport] = useState("");
+  const [destGeo, setDestGeo] = useState<Geo>(NO_GEO);
   const [notes, setNotes] = useState("");
   const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -104,6 +106,7 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
       setDestCity((dest.city as string) ?? "");
       setDestCountry((dest.country as string) ?? "");
       setDestAirport((dest.airportCode as string) ?? "");
+      setDestGeo(geoOf(dest));
       setNotes(trip.notes ?? "");
       setParticipantIds(
         (trip.participantIds ?? []).filter((id): id is string => !!id)
@@ -117,6 +120,7 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
       setDestCity("");
       setDestCountry("");
       setDestAirport("");
+      setDestGeo(NO_GEO);
       setNotes("");
       setParticipantIds([]);
     }
@@ -140,16 +144,11 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
     setBusy(true);
     try {
       const client = getClient();
-      // Preserve any lat/lon/timezone the web autocomplete left on the
-      // existing destination — we don't have those signals on mobile.
-      const existingDest = (trip?.destination ?? {}) as Record<string, unknown>;
       const destination = {
         city: destCity.trim() || null,
         country: destCountry.trim() || null,
         airportCode: destAirport.trim() || null,
-        latitude: (existingDest.latitude as number | null | undefined) ?? null,
-        longitude: (existingDest.longitude as number | null | undefined) ?? null,
-        timezone: (existingDest.timezone as string | null | undefined) ?? null,
+        ...(destCity.trim() ? destGeo : NO_GEO),
       };
       const payload = {
         name: name.trim(),
@@ -187,7 +186,7 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
     if (!trip) return;
     Alert.alert(
       "Delete trip?",
-      `"${trip.name}" and all its legs / reservations will be removed.`,
+      `"${trip.name}" and its legs, reservations, checklists, notes and reminders will be removed.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -196,28 +195,8 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
           onPress: async () => {
             setBusy(true);
             try {
-              const client = getClient();
-              // Cascade — Amplify doesn't auto-cascade hasMany.
-              const [legsRes, resRes] = await Promise.all([
-                client.models.homeTripLeg.list({
-                  filter: { tripId: { eq: trip.id } },
-                }),
-                client.models.homeTripReservation.list({
-                  filter: { tripId: { eq: trip.id } },
-                }),
-              ]);
-              await Promise.all([
-                ...(legsRes.data ?? []).map((l) =>
-                  client.models.homeTripLeg.delete({ id: l.id })
-                ),
-                ...(resRes.data ?? []).map((r) =>
-                  client.models.homeTripReservation.delete({ id: r.id })
-                ),
-              ]);
-              const { errors } = await client.models.homeTrip.delete({
-                id: trip.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_trip", { tripId: trip.id });
+              if ("error" in res) throw new Error(res.error);
               onSaved({ toast: "Trip deleted" });
               onClose();
             } catch (err: any) {
@@ -353,12 +332,18 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
           )}
 
           <Text style={styles.label}>Destination — city</Text>
-          <TextInput
+          <CityField
             style={styles.input}
             value={destCity}
-            onChangeText={setDestCity}
+            onChangeText={(v) => {
+              setDestCity(v);
+              setDestGeo(NO_GEO);
+            }}
+            onSelect={(c) => {
+              setDestCountry(c.country);
+              setDestGeo({ latitude: c.latitude, longitude: c.longitude, timezone: c.timezone });
+            }}
             placeholder="Rome"
-            placeholderTextColor="#888"
             editable={!busy}
           />
 

@@ -163,10 +163,8 @@ export function InvoiceDetailSheet({ invoice, onClose, onChanged }: { invoice: a
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const client = getClient();
-          for (const l of links ?? []) await client.models.homeInvoiceLink.delete({ id: l.link.id });
-          const r = await client.models.homeInvoice.delete({ id: invoice.id });
-          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          const r = await callOp("delete_invoice", { invoiceId: invoice.id });
+          if ("error" in r) return Alert.alert("Couldn't delete", r.error);
           onChanged();
           onClose();
         },

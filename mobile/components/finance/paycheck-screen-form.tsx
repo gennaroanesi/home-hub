@@ -9,6 +9,7 @@ import { Alert, Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import { fmtCurrency } from "../../../lib/finance/dates";
 import {
   PAYCHECK_FILING_STATUSES,
@@ -102,8 +103,8 @@ export function PaycheckFormSheet({
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const r = await getClient().models.homePaycheck.delete({ id: init.id! });
-          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          const r = await callOp("delete_paycheck", { paycheckId: init.id! });
+          if ("error" in r) return Alert.alert("Couldn't delete", r.error);
           onSaved();
         },
       },

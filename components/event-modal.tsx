@@ -29,8 +29,7 @@ import { AttachmentSection } from "@/components/attachment-section";
 import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForEvent } from "@/lib/reminder-defaults";
-import { cascadeDeleteRemindersFor } from "@/lib/reminder-parent";
-import { cascadeDeleteNotesFor } from "@/lib/note-parent";
+import { callOp } from "@/lib/ops-client";
 import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeed, writableFeeds } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
@@ -212,9 +211,11 @@ export function EventModal({
 
   async function deleteEventById(id: string) {
     if (!confirm("Delete this event?")) return;
-    await cascadeDeleteRemindersFor(client, id);
-    await cascadeDeleteNotesFor(client, id);
-    await client.models.homeCalendarEvent.delete({ id });
+    const res = await callOp(client, "delete_event", { eventId: id });
+    if ("error" in res) {
+      alert(`Failed to delete event: ${res.error}`);
+      return;
+    }
     onOpenChange(false);
     onSaved();
   }

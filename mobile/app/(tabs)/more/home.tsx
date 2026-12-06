@@ -41,6 +41,7 @@ import {
   type ActiveHaConfig,
 } from "../../../lib/ha";
 import type { Schema } from "../../../../amplify/data/resource";
+import { listAllPages } from "../../../../lib/list-all";
 
 const POLL_INTERVAL_MS = 10_000;
 
@@ -146,7 +147,7 @@ export default function Home() {
 
   const loadDevices = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homeDevice.list();
+    const data = await listAllPages<Schema["homeDevice"]["type"]>(client.models.homeDevice);
     setAllDevices(data ?? []);
     setLoading(false);
   }, []);

@@ -30,6 +30,7 @@ import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { callOp } from "../../../../lib/ops";
 import {
   DOCUMENT_TYPES,
   DOCUMENT_TYPE_EMOJI,
@@ -53,6 +54,7 @@ import { usePeople } from "../../../../lib/use-people";
 import { usePerson } from "../../../../lib/use-person";
 import { DocumentFormModal } from "../../../../components/DocumentFormModal";
 import { NotesText } from "../../../../components/NotesField";
+import { listAllPages } from "../../../../../lib/list-all";
 
 type ScopeFilter = "all" | "mine" | "household";
 
@@ -84,7 +86,7 @@ export default function DocumentsList() {
 
   const load = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homeDocument.list();
+    const data = await listAllPages<Document>(client.models.homeDocument);
     setDocs((data ?? []).slice().sort(compareDocs));
     setLoading(false);
   }, []);
@@ -155,7 +157,7 @@ export default function DocumentsList() {
   function onDelete(d: Document) {
     Alert.alert(
       `Delete "${d.title}"?`,
-      "This removes the metadata row. The S3 file is left in place — clean it up from the web if needed.",
+      "This deletes the document and its stored file.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -163,11 +165,8 @@ export default function DocumentsList() {
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              const { errors } = await client.models.homeDocument.delete({
-                id: d.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_document", { documentId: d.id });
+              if ("error" in res) throw new Error(res.error);
               setExpandedId((prev) => (prev === d.id ? null : prev));
               await load();
             } catch (err: any) {

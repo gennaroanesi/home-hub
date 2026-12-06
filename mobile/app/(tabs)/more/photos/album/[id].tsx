@@ -11,6 +11,7 @@ import { useBack } from "../../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../../lib/amplify";
+import { callOp } from "../../../../../lib/ops";
 import { pickAndUploadPhotos } from "../../../../../lib/photos-upload";
 import { ScreenHeader } from "../../../../../components/ScreenHeader";
 import { HeaderButton, fs, ACCENT, DANGER } from "../../../../../components/finance/ui";
@@ -68,10 +69,9 @@ export default function AlbumScreen() {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const client = getClient();
-          for (const j of lib.joins.filter((x) => x.albumId === album.id)) await client.models.homeAlbumPhoto.delete({ id: j.id });
-          await client.models.homeAlbum.delete({ id: album.id });
-          leave();
+          const res = await callOp("delete_album", { albumId: album.id });
+          if ("error" in res) Alert.alert("Couldn't delete", res.error);
+          else leave();
         },
       },
     ]);

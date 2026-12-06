@@ -40,6 +40,7 @@ import { PetMedicationFormModal } from "../../../../components/PetMedicationForm
 import { PetVaccineFormModal } from "../../../../components/PetVaccineFormModal";
 import { AttachmentSection } from "../../../../components/AttachmentSection";
 import { NotesText } from "../../../../components/NotesField";
+import { listAllPages } from "../../../../../lib/list-all";
 
 interface PetData {
   pet: Pet;
@@ -66,8 +67,8 @@ export default function PetDetail() {
     const client = getClient();
     const [petRes, medsRes, vacRes] = await Promise.all([
       client.models.homePet.get({ id }),
-      client.models.homePetMedication.list({ filter: { petId: { eq: id } } }),
-      client.models.homePetVaccine.list({ filter: { petId: { eq: id } } }),
+      listAllPages<PetMedication>(client.models.homePetMedication, { filter: { petId: { eq: id } } }).then((data) => ({ data })),
+      listAllPages<PetVaccine>(client.models.homePetVaccine, { filter: { petId: { eq: id } } }).then((data) => ({ data })),
     ]);
     if (!petRes.data) {
       setData(null);

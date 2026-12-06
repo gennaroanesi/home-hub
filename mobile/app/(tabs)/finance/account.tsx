@@ -24,7 +24,8 @@ import { AccountFormModal } from "../../../components/finance/AccountFormModal";
 import { TransactionEditModal, type FinanceTx } from "../../../components/finance/TransactionEditModal";
 import { fmtCurrency, fmtDate, monthRange, shiftMonth, todayIso } from "../../../../lib/finance/dates";
 import { accountTypeLabel, isInvested } from "../../../../lib/finance/accounts";
-import { listAccounts, listHoldings, listLoans } from "../../../../lib/finance/data";
+import { listAccounts, listAssets, listHoldings, listLoans, listSchedules } from "../../../../lib/finance/data";
+import { LoanTermsSheet } from "../../../components/finance/loan-detail-forms";
 import { UNCATEGORIZED } from "../../../../lib/finance/categories";
 import { simplefinConnectionLabel } from "../../../../lib/finance/simplefin-connections";
 import {
@@ -67,6 +68,8 @@ export default function FinanceAccount() {
   const [refreshing, setRefreshing] = useState(false);
   const [editingAccount, setEditingAccount] = useState(false);
   const [importing, setImporting] = useState(false);
+  // Loan terms for a LOAN account with none yet: what the sheet needs, loaded on open.
+  const [addingTerms, setAddingTerms] = useState<{ assets: any[]; schedules: any[] } | null>(null);
   const [editingTx, setEditingTx] = useState<FinanceTx | null>(null);
 
   const account = useMemo(() => rows?.find((a) => a.id === id) ?? null, [rows, id]);
@@ -126,13 +129,23 @@ export default function FinanceAccount() {
   const history = useMemo(() => balanceHistory(snapshots, historyDays, today), [snapshots, historyDays, today]);
   const flow = useMemo(() => monthFlow(txs?.transactions ?? []), [txs]);
 
+  async function openAddTerms() {
+    const client = getClient();
+    try {
+      const [assets, schedules] = await Promise.all([listAssets(client), listSchedules(client)]);
+      setAddingTerms({ assets, schedules });
+    } catch (e: any) {
+      Alert.alert("Couldn't load", e?.message ?? String(e));
+    }
+  }
+
   function menu() {
     if (!account) return;
     const actions: Array<{ label: string; run: () => void }> = [{ label: "Edit", run: () => setEditingAccount(true) }];
     if (account.simplefinAccountId && account.active !== false) actions.push({ label: "Sync now", run: () => void sync(account.id) });
     if (!account.simplefinAccountId && account.active !== false) actions.push({ label: "Import CSV", run: () => setImporting(true) });
     actions.push({ label: "All transactions", run: () => openFinance("transactions", { accountId: account.id, title: account.name }) });
-    if (account.type === "LOAN") actions.push(loanId ? { label: "Loan details", run: () => openFinance("loan", { id: loanId }) } : { label: "Add loan terms (Net worth)", run: () => openFinance("net-worth") });
+    if (account.type === "LOAN") actions.push(loanId ? { label: "Loan details", run: () => openFinance("loan", { id: loanId }) } : { label: "Add loan terms", run: () => void openAddTerms() });
     if (Platform.OS === "ios") {
       ActionSheetIOS.showActionSheetWithOptions({ title: account.name, options: [...actions.map((a) => a.label), "Cancel"], cancelButtonIndex: actions.length }, (i) => actions[i]?.run());
     } else {
@@ -266,6 +279,22 @@ export default function FinanceAccount() {
         onClose={() => setImporting(false)}
         onImported={() => void Promise.all([load(), loadTx()])}
       />
+      {addingTerms && (
+        <LoanTermsSheet
+          visible
+          loan={null}
+          account={account}
+          accounts={rows ?? []}
+          assets={addingTerms.assets}
+          schedules={addingTerms.schedules}
+          onClose={() => setAddingTerms(null)}
+          onSaved={(_removed, newLoanId) => {
+            setAddingTerms(null);
+            void load();
+            if (newLoanId) openFinance("loan", { id: newLoanId });
+          }}
+        />
+      )}
       <AccountFormModal
         visible={editingAccount}
         account={account}

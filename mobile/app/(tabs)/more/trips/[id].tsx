@@ -53,6 +53,7 @@ import { AttachmentSection } from "../../../../components/AttachmentSection";
 import { RemindersSection } from "../../../../components/RemindersSection";
 import { LinkedNotesSection } from "../../../../components/LinkedNotesSection";
 import { buildReminderDefaultsForTrip } from "../../../../../lib/reminder-defaults";
+import { listAllPages } from "../../../../../lib/list-all";
 
 interface TripData {
   trip: Trip;
@@ -87,10 +88,8 @@ export default function TripDetail() {
     const client = getClient();
     const [tripRes, legsRes, resRes] = await Promise.all([
       client.models.homeTrip.get({ id }),
-      client.models.homeTripLeg.list({ filter: { tripId: { eq: id } } }),
-      client.models.homeTripReservation.list({
-        filter: { tripId: { eq: id } },
-      }),
+      listAllPages<TripLeg>(client.models.homeTripLeg, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
+      listAllPages<TripReservation>(client.models.homeTripReservation, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
     ]);
     if (!tripRes.data) {
       setData(null);

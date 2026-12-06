@@ -358,6 +358,11 @@ wardrobeTryOnLambda.addToRolePolicy(new PolicyStatement({
   resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/wardrobe/*`],
 }));
 
+// Shared deletes (lib/ops/deletes.ts) remove a document's, attachment's or
+// photo's own file. Ops run in both the ops and the agent Lambda.
+const DELETABLE_FILES = ["home/documents/*", "home/attachments/*", "home/photos/*"].map((p) => `arn:aws:s3:::${HOME_HUB_BUCKET}/${p}`);
+agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:DeleteObject"], resources: DELETABLE_FILES }));
+
 // ── Operations (runOp) ─────────────────────────────────────────────────────
 // lib/ops for web and mobile. Saves wardrobe and contact photos fetched from
 // a URL and copies API uploads out of home/inventory/ (string ARNs only: this
@@ -372,6 +377,7 @@ opsLambda.addToRolePolicy(new PolicyStatement({
     `arn:aws:s3:::${HOME_HUB_BUCKET}/home/inventory/*`,
   ],
 }));
+opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:DeleteObject"], resources: DELETABLE_FILES }));
 
 // ── Finance sync — SimpleFIN, 3×/day ─────────────────────────────────────
 // Pulls the mapped household accounts (homeFinanceAccount.simplefinAccountId)

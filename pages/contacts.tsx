@@ -75,6 +75,7 @@ import type { RelationshipRow } from "@/lib/relationships";
 import { BusinessesTab } from "@/components/businesses-tab";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { callOp } from "@/lib/ops-client";
 import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
 import { NotesField } from "@/components/notes-field";
@@ -242,13 +243,12 @@ export default function ContactsPage() {
       )
     )
       return;
-    // Their relationship rows go too, so no link points at nobody.
-    await Promise.all(
-      rels
-        .filter((r) => r.personId === p.id || r.relatedPersonId === p.id)
-        .map((r) => client.models.homePersonRelationship.delete({ id: r.id })),
-    );
-    await client.models.homePerson.delete({ id: p.id });
+    // The op takes their relationship rows too, so no link points at nobody.
+    const res = await callOp(client, "delete_contact", { personId: p.id });
+    if ("error" in res) {
+      addToast({ title: "Couldn't delete", description: res.error, color: "danger" });
+      return;
+    }
     await load();
   }
 

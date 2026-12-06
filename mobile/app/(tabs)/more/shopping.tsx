@@ -30,9 +30,11 @@ import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { callOp } from "../../../lib/ops";
 import { ShoppingItemModal } from "../../../components/ShoppingItemModal";
 import type { Schema } from "../../../../amplify/data/resource";
 import { notePreview } from "../../../../lib/note-search";
+import { listAllPages } from "../../../../lib/list-all";
 
 type List = Schema["homeShoppingList"]["type"];
 type Item = Schema["homeShoppingItem"]["type"];
@@ -50,7 +52,7 @@ export default function Shopping() {
 
   const loadLists = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homeShoppingList.list();
+    const data = await listAllPages<Schema["homeShoppingList"]["type"]>(client.models.homeShoppingList);
     const active = (data ?? [])
       .filter((l) => !l.isArchived)
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
@@ -68,7 +70,7 @@ export default function Shopping() {
       return;
     }
     const client = getClient();
-    const { data } = await client.models.homeShoppingItem.list({
+    const data = await listAllPages<Schema["homeShoppingItem"]["type"]>(client.models.homeShoppingItem, {
       filter: { listId: { eq: listId } },
     });
     setItems(data ?? []);
@@ -242,17 +244,8 @@ export default function Shopping() {
           style: "destructive",
           onPress: async () => {
             try {
-              const client = getClient();
-              // Delete items first — schema has no cascade.
-              await Promise.all(
-                items.map((i) =>
-                  client.models.homeShoppingItem.delete({ id: i.id })
-                )
-              );
-              const { errors } = await client.models.homeShoppingList.delete({
-                id: selectedList.id,
-              });
-              if (errors?.length) throw new Error(errors[0].message);
+              const res = await callOp("delete_shopping_list", { listId: selectedList.id });
+              if ("error" in res) throw new Error(res.error);
               setLists((prev) => {
                 const next = prev.filter((l) => l.id !== selectedList.id);
                 setSelectedListId(next[0]?.id ?? null);

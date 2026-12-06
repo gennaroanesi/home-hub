@@ -6,10 +6,9 @@
 // through `new Date()` for storage — the local-date components are
 // formatted into the ISO string by hand. See lib/trip.ts.
 //
-// Locations are split into city / airport / country text inputs; mobile
-// doesn't have the city autocomplete the web has, so latitude /
-// longitude / timezone come back null when entered here. Editing a leg
-// created on the web preserves those fields untouched.
+// Locations are city / airport / country. The city comes from CityField
+// (like the web's CityAutocomplete), which fills the country, coordinates
+// and timezone; typing a city by hand clears the coordinates and timezone.
 
 import { useEffect, useState } from "react";
 import {
@@ -29,6 +28,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
+import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
 import { ensureTripPrepQuietly } from "../../lib/trip-prep";
 import {
   LEG_MODE_EMOJI,
@@ -94,6 +94,8 @@ export function TripLegFormModal({
   const [toCity, setToCity] = useState("");
   const [toAirport, setToAirport] = useState("");
   const [toCountry, setToCountry] = useState("");
+  const [fromGeo, setFromGeo] = useState<Geo>(NO_GEO);
+  const [toGeo, setToGeo] = useState<Geo>(NO_GEO);
   const [airline, setAirline] = useState("");
   const [flightNumber, setFlightNumber] = useState("");
   const [aircraft, setAircraft] = useState("");
@@ -116,6 +118,8 @@ export function TripLegFormModal({
       setToCity((to.city as string) ?? "");
       setToAirport((to.airportCode as string) ?? "");
       setToCountry((to.country as string) ?? "");
+      setFromGeo(geoOf(from));
+      setToGeo(geoOf(to));
       setAirline(leg.airline ?? "");
       setFlightNumber(leg.flightNumber ?? "");
       setAircraft(leg.aircraft ?? "");
@@ -132,6 +136,8 @@ export function TripLegFormModal({
       setToCity("");
       setToAirport("");
       setToCountry("");
+      setFromGeo(NO_GEO);
+      setToGeo(NO_GEO);
       setAirline("");
       setFlightNumber("");
       setAircraft("");
@@ -147,7 +153,7 @@ export function TripLegFormModal({
     city: string,
     airport: string,
     country: string,
-    existing: Record<string, unknown> | undefined
+    geo: Geo
   ) {
     const cityV = city.trim() || null;
     const airportV = airport.trim() || null;
@@ -157,9 +163,7 @@ export function TripLegFormModal({
       city: cityV,
       airportCode: airportV,
       country: countryV,
-      latitude: (existing?.latitude as number | null | undefined) ?? null,
-      longitude: (existing?.longitude as number | null | undefined) ?? null,
-      timezone: (existing?.timezone as string | null | undefined) ?? null,
+      ...(cityV ? geo : NO_GEO),
     };
   }
 
@@ -167,14 +171,12 @@ export function TripLegFormModal({
     setBusy(true);
     try {
       const client = getClient();
-      const fromExisting = leg?.fromLocation as Record<string, unknown> | undefined;
-      const toExisting = leg?.toLocation as Record<string, unknown> | undefined;
       const payload = {
         mode,
         departAt: departAt || null,
         arriveAt: arriveAt || null,
-        fromLocation: locPayload(fromCity, fromAirport, fromCountry, fromExisting),
-        toLocation: locPayload(toCity, toAirport, toCountry, toExisting),
+        fromLocation: locPayload(fromCity, fromAirport, fromCountry, fromGeo),
+        toLocation: locPayload(toCity, toAirport, toCountry, toGeo),
         airline: airline.trim() || null,
         flightNumber: flightNumber.trim() || null,
         aircraft: aircraft.trim() || null,
@@ -349,12 +351,18 @@ export function TripLegFormModal({
           )}
 
           <Text style={styles.label}>From — city</Text>
-          <TextInput
+          <CityField
             style={styles.input}
             value={fromCity}
-            onChangeText={setFromCity}
+            onChangeText={(v) => {
+              setFromCity(v);
+              setFromGeo(NO_GEO);
+            }}
+            onSelect={(c) => {
+              setFromCountry(c.country);
+              setFromGeo({ latitude: c.latitude, longitude: c.longitude, timezone: c.timezone });
+            }}
             placeholder="Austin"
-            placeholderTextColor="#888"
             editable={!busy}
           />
           {isFlight && (
@@ -383,12 +391,18 @@ export function TripLegFormModal({
           />
 
           <Text style={styles.label}>To — city</Text>
-          <TextInput
+          <CityField
             style={styles.input}
             value={toCity}
-            onChangeText={setToCity}
+            onChangeText={(v) => {
+              setToCity(v);
+              setToGeo(NO_GEO);
+            }}
+            onSelect={(c) => {
+              setToCountry(c.country);
+              setToGeo({ latitude: c.latitude, longitude: c.longitude, timezone: c.timezone });
+            }}
             placeholder="Rome"
-            placeholderTextColor="#888"
             editable={!busy}
           />
           {isFlight && (

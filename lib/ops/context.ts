@@ -13,6 +13,8 @@ export interface OpImageStorage {
   copyUpload(uploadKey: string, prefix: string): Promise<string>;
   /** Stores image bytes already in hand (a small base64 image from the API). */
   storeBytes?(img: { data: Buffer; contentType: string }, prefix: string): Promise<string>;
+  /** Deletes a stored file (lib/ops/deletes.ts, only its own prefixes). */
+  deleteObject?(key: string): Promise<void>;
 }
 
 export interface OpContext {

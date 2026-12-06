@@ -24,6 +24,7 @@ import { formatAssignees, usePeople, type Person } from "../../../lib/use-people
 import { TaskFormModal } from "../../../components/TaskFormModal";
 import type { Schema } from "../../../../amplify/data/resource";
 import { useLinkParam } from "../../../components/useLinkParam";
+import { listAllPages } from "../../../../lib/list-all";
 
 type Task = Schema["homeTask"]["type"];
 type StatusFilter = "open" | "completed" | "all";
@@ -54,8 +55,8 @@ export default function Tasks() {
   const load = useCallback(async () => {
     const client = getClient();
     const [tasksRes, occRes] = await Promise.all([
-      client.models.homeTask.list(),
-      client.models.homeTaskOccurrence.list(),
+      listAllPages<Schema["homeTask"]["type"]>(client.models.homeTask).then((data) => ({ data })),
+      listAllPages<Schema["homeTaskOccurrence"]["type"]>(client.models.homeTaskOccurrence).then((data) => ({ data })),
     ]);
     const sorted = [...(tasksRes.data ?? [])].sort((a, b) => {
       // Open: by dueDate asc (no-due last); Completed: by completedAt desc.

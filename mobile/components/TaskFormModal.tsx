@@ -31,6 +31,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
+import { callOp } from "../lib/ops";
 import { resolveCurrentPerson } from "../lib/current-person";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
@@ -41,8 +42,7 @@ import { AttachmentSection } from "./AttachmentSection";
 import { RemindersSection } from "./RemindersSection";
 import { LinkedNotesSection } from "./LinkedNotesSection";
 import { buildReminderDefaultsForTask } from "../../lib/reminder-defaults";
-import { cascadeDeleteRemindersFor, pauseRemindersFor } from "../../lib/reminder-parent";
-import { cascadeDeleteNotesFor } from "../../lib/note-parent";
+import { pauseRemindersFor } from "../../lib/reminder-parent";
 
 const RESCHEDULE = /* GraphQL */ `
   mutation Reschedule($taskId: ID!, $scheduledFor: AWSDateTime) {
@@ -245,12 +245,8 @@ export function TaskFormModal({ visible, task, people, onClose, onSaved }: Props
         onPress: async () => {
           setBusy(true);
           try {
-            const client = getClient();
-            // Its reminders and notes go with it (web parity: pages/tasks.tsx).
-            await cascadeDeleteRemindersFor(client, task.id);
-            await cascadeDeleteNotesFor(client, task.id);
-            const { errors } = await client.models.homeTask.delete({ id: task.id });
-            if (errors?.length) throw new Error(errors[0].message);
+            const res = await callOp("delete_task", { taskId: task.id });
+            if ("error" in res) throw new Error(res.error);
             onSaved({ toast: "Task deleted" });
             onClose();
           } catch (err: any) {

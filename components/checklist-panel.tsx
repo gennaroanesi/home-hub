@@ -34,6 +34,7 @@ import { CSS } from "@dnd-kit/utilities";
 
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
+import { callOp } from "@/lib/ops-client";
 import {
   AUTO_ATTACH_HINT,
   AUTO_ATTACH_LABEL,
@@ -414,8 +415,8 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
   async function deleteChecklist(cl: Checklist) {
     const items = itemsByChecklist[cl.id] ?? [];
     if (!confirm(`Delete "${cl.name}"${items.length ? ` and its ${items.length} items` : ""}?`)) return;
-    for (const item of items) await client.models.homeChecklistItem.delete({ id: item.id });
-    await client.models.homeChecklist.delete({ id: cl.id });
+    const res = await callOp(client, "delete_checklist", { checklistId: cl.id });
+    if ("error" in res) return addToast({ title: "Couldn't delete the checklist", description: res.error, color: "danger" });
     await loadData();
   }
 

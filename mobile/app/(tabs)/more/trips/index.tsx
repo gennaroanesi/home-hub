@@ -28,6 +28,7 @@ import {
   isUpcomingOrOngoing,
   shortLocation,
 } from "../../../../lib/trip";
+import { listAllPages } from "../../../../../lib/list-all";
 
 export default function TripsList() {
   const { people } = usePeople();
@@ -45,7 +46,7 @@ export default function TripsList() {
 
   const load = useCallback(async () => {
     const client = getClient();
-    const { data } = await client.models.homeTrip.list();
+    const data = await listAllPages<Trip>(client.models.homeTrip);
     setTrips(data ?? []);
     setLoading(false);
   }, []);

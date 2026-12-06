@@ -37,6 +37,7 @@ import {
 } from "../lib/attachments-upload";
 import { fetchFileLinks, fileLinksFresh, type FileLinks } from "../lib/file-links";
 import type { Schema } from "../../amplify/data/resource";
+import { listAllPages } from "../../lib/list-all";
 
 type Attachment = Schema["homeAttachment"]["type"];
 
@@ -62,9 +63,8 @@ export function AttachmentSection({
   const load = useCallback(async () => {
     try {
       const client = getClient();
-      const { data } = await client.models.homeAttachment.list({
+      const data = await listAllPages<Schema["homeAttachment"]["type"]>(client.models.homeAttachment, {
         filter: { parentId: { eq: parentId } },
-        limit: 200,
       });
       const rows = (data ?? []).slice().sort(
         (a, b) =>

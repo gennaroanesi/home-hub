@@ -23,6 +23,7 @@ import { Markdown } from "@/components/markdown";
 import { ShoppingListModal } from "@/components/shopping-list-modal";
 import type { Schema } from "@/amplify/data/resource";
 import { loginHref } from "@/lib/login-redirect";
+import { callOp } from "@/lib/ops-client";
 import { NotesField } from "@/components/notes-field";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -100,11 +101,11 @@ export default function ShoppingPage() {
   async function deleteList(list: ShoppingList) {
     const count = (itemsByList[list.id] ?? []).length;
     if (!confirm(`Delete "${list.name}"${count ? ` and its ${count} items` : ""}?`)) return;
-    // Delete child items first
-    for (const item of itemsByList[list.id] ?? []) {
-      await client.models.homeShoppingItem.delete({ id: item.id });
+    const res = await callOp(client, "delete_shopping_list", { listId: list.id });
+    if ("error" in res) {
+      alert(`Couldn't delete "${list.name}": ${res.error}`);
+      return;
     }
-    await client.models.homeShoppingList.delete({ id: list.id });
     await loadAll();
   }
 

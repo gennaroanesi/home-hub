@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 
 import { getClient } from "../../lib/amplify";
+import { callOp } from "../../lib/ops";
 import { listAllPages } from "../../../lib/list-all";
 import { albumsByPhoto, photosByPerson, photosToAdd, sortPhotosNewest } from "../../../lib/photos";
 import type { Schema } from "../../../amplify/data/resource";
@@ -75,14 +76,12 @@ export function usePhotoLibrary() {
     if (errors?.length) setPhotos((prev) => prev.map((p) => (p.id === photo.id ? { ...p, isFavorite: !next } : p)));
   }
 
-  /** Deletes the photo and its album memberships (the web does the same). */
+  /** Deletes the photos for good (albums, face tags, the image): delete_photos. */
   async function deletePhotos(ids: string[]) {
-    const client = getClient();
-    for (const id of ids) {
-      for (const j of joins.filter((x) => x.photoId === id)) await client.models.homeAlbumPhoto.delete({ id: j.id });
-      await client.models.homePhoto.delete({ id });
-    }
-    const gone = new Set(ids);
+    if (!ids.length) return;
+    const res = await callOp("delete_photos", { photoIds: ids });
+    if ("error" in res) throw new Error(res.error);
+    const gone = new Set(res.result.deleted);
     setPhotos((prev) => prev.filter((p) => !gone.has(p.id)));
     setJoins((prev) => prev.filter((j) => !gone.has(j.photoId)));
   }
@@ -104,10 +103,16 @@ export function usePhotoLibrary() {
 }
 
 /** "Delete 3 photos?" then delete. */
-export function confirmDeletePhotos(count: number, onConfirm: () => void) {
+export function confirmDeletePhotos(count: number, onConfirm: () => void | Promise<void>) {
   Alert.alert(`Delete ${count} photo${count === 1 ? "" : "s"}?`, "They're removed from every album too. This can't be undone.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Delete", style: "destructive", onPress: onConfirm },
+    {
+      text: "Delete",
+      style: "destructive",
+      onPress: () => {
+        Promise.resolve(onConfirm()).catch((err) => Alert.alert("Couldn't delete", err instanceof Error ? err.message : String(err)));
+      },
+    },
   ]);
 }
 

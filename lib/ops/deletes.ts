@@ -1,0 +1,345 @@
+// One delete per kind of record that owns other records or files, shared by
+// every surface (web and phone through callOp, Janet, the API, `hh`). A
+// screen never deletes these rows itself: each used to do its own cleanup and
+// the phone's missed steps (a trip's notes and reminders, a document's file).
+//
+// What each delete takes with it:
+// - its own children (legs, reservations, items, occurrences, album links…),
+// - the notes, reminders, attachments (row + file) and checklists hanging off it,
+// - references from records that outlive it are cleared, not deleted
+//   (a calendar day's or an event's trip, an album's cover photo).
+
+import { z } from "zod/v4";
+import { eventEditable } from "../calendar-feeds";
+import { listAllPages } from "../list-all";
+import { cascadeDeleteNotesFor } from "../note-parent";
+import { inHousehold } from "../people";
+import { cascadeDeleteRemindersFor } from "../reminder-parent";
+import type { OpContext } from "./context";
+import { OpError, defineOp } from "./define";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+type Row = { id: string; [field: string]: any };
+
+/** Where a record's own files may live; a key elsewhere is never deleted by these ops. */
+const FILE_PREFIXES = ["home/documents/", "home/attachments/", "home/photos/"];
+
+async function rows(ctx: OpContext, model: string, filter: Record<string, unknown>): Promise<Row[]> {
+  return listAllPages<Row>(ctx.client.models[model], { filter });
+}
+
+async function deleteRow(ctx: OpContext, model: string, id: string): Promise<void> {
+  const { errors } = await ctx.client.models[model].delete({ id });
+  if (errors?.length) throw new Error(`${model} ${id}: ${errors[0].message}`);
+}
+
+async function deleteAll(ctx: OpContext, model: string, filter: Record<string, unknown>): Promise<number> {
+  const found = await rows(ctx, model, filter);
+  for (const r of found) await deleteRow(ctx, model, r.id);
+  return found.length;
+}
+
+/** Deletes a file under one of FILE_PREFIXES. Best effort: a file left behind never blocks the delete. */
+async function deleteFile(ctx: OpContext, key: string | null | undefined): Promise<boolean> {
+  if (!key || !FILE_PREFIXES.some((p) => key.startsWith(p)) || !ctx.storage.deleteObject) return false;
+  try {
+    await ctx.storage.deleteObject(key);
+    return true;
+  } catch (err) {
+    console.warn(`[deletes] couldn't delete ${key}:`, err);
+    return false;
+  }
+}
+
+/** Attachment rows of `parentId` and their files (a file another attachment still uses stays). */
+async function deleteAttachmentsFor(ctx: OpContext, parentId: string): Promise<number> {
+  const found = await rows(ctx, "homeAttachment", { parentId: { eq: parentId } });
+  for (const a of found) {
+    await deleteRow(ctx, "homeAttachment", a.id);
+    const shared = await rows(ctx, "homeAttachment", { s3Key: { eq: a.s3Key } });
+    if (!shared.length) await deleteFile(ctx, a.s3Key);
+  }
+  return found.length;
+}
+
+async function deleteChecklist(ctx: OpContext, checklistId: string): Promise<number> {
+  const items = await deleteAll(ctx, "homeChecklistItem", { checklistId: { eq: checklistId } });
+  await deleteRow(ctx, "homeChecklist", checklistId);
+  return items;
+}
+
+async function deleteChecklistsFor(ctx: OpContext, entityId: string): Promise<number> {
+  const lists = await rows(ctx, "homeChecklist", { entityId: { eq: entityId } });
+  for (const l of lists) await deleteChecklist(ctx, l.id);
+  return lists.length;
+}
+
+/** Notes, reminders, attachments and checklists hanging off a record. */
+async function deleteHangingOff(ctx: OpContext, id: string): Promise<{ attachments: number; checklists: number }> {
+  await cascadeDeleteRemindersFor(ctx.client, id);
+  await cascadeDeleteNotesFor(ctx.client, id);
+  const attachments = await deleteAttachmentsFor(ctx, id);
+  const checklists = await deleteChecklistsFor(ctx, id);
+  return { attachments, checklists };
+}
+
+async function mustGet(ctx: OpContext, model: string, id: string, what: string): Promise<Row> {
+  const { data } = await ctx.client.models[model].get({ id });
+  if (!data) throw new OpError(`No ${what} with id ${id}`);
+  return data;
+}
+
+const Done = z.object({ deleted: z.object({ id: z.string(), name: z.string().nullable() }) });
+
+export const deleteTrip = defineOp({
+  name: "delete_trip",
+  domain: "trips",
+  access: "write",
+  description:
+    "Delete a trip for good with its legs, reservations, checklists, notes, reminders, attachments and trip-looks plans. " +
+    "Calendar events, days, spend groups and albums linked to it stay, unlinked. Confirm with the user first.",
+  input: z.object({ tripId: z.string() }),
+  output: Done.extend({ legsDeleted: z.number(), reservationsDeleted: z.number(), checklistsDeleted: z.number() }),
+  async run(ctx, { tripId }) {
+    const trip = await mustGet(ctx, "homeTrip", tripId, "trip");
+    const legs = await rows(ctx, "homeTripLeg", { tripId: { eq: tripId } });
+    const reservations = await rows(ctx, "homeTripReservation", { tripId: { eq: tripId } });
+    for (const leg of legs) {
+      await deleteHangingOff(ctx, leg.id);
+      await deleteRow(ctx, "homeTripLeg", leg.id);
+    }
+    for (const r of reservations) {
+      await deleteHangingOff(ctx, r.id);
+      await deleteRow(ctx, "homeTripReservation", r.id);
+    }
+    const { checklists } = await deleteHangingOff(ctx, tripId);
+    await deleteAll(ctx, "homeWardrobeTripPlan", { tripId: { eq: tripId } });
+    for (const model of ["homeCalendarEvent", "homeCalendarDay", "homeFinanceSpendGroup"]) {
+      for (const r of await rows(ctx, model, { tripId: { eq: tripId } })) {
+        await ctx.client.models[model].update({ id: r.id, tripId: null });
+      }
+    }
+    for (const album of await rows(ctx, "homeAlbum", { tripIds: { contains: tripId } })) {
+      await ctx.client.models.homeAlbum.update({ id: album.id, tripIds: (album.tripIds ?? []).filter((t: string | null) => t && t !== tripId) });
+    }
+    await deleteRow(ctx, "homeTrip", tripId);
+    return {
+      deleted: { id: tripId, name: trip.name ?? null },
+      legsDeleted: legs.length,
+      reservationsDeleted: reservations.length,
+      checklistsDeleted: checklists,
+    };
+  },
+});
+
+export const deleteDocument = defineOp({
+  name: "delete_document",
+  domain: "documents",
+  access: "sensitive",
+  description: "Delete a document for good: its stored file, its checklists and the record.",
+  input: z.object({ documentId: z.string() }),
+  output: Done.extend({ fileDeleted: z.boolean() }),
+  async run(ctx, { documentId }) {
+    const doc = await mustGet(ctx, "homeDocument", documentId, "document");
+    await deleteChecklistsFor(ctx, documentId);
+    await deleteRow(ctx, "homeDocument", documentId);
+    const fileDeleted = await deleteFile(ctx, doc.s3Key);
+    return { deleted: { id: documentId, name: doc.title ?? null }, fileDeleted };
+  },
+});
+
+export const deleteDocumentFile = defineOp({
+  name: "delete_document_file",
+  domain: "documents",
+  access: "sensitive",
+  description: "Delete a document's old stored file after it was replaced (the record now points at a new file). Refuses the file the record still uses.",
+  input: z.object({ documentId: z.string(), s3Key: z.string() }),
+  output: z.object({ fileDeleted: z.boolean() }),
+  async run(ctx, { documentId, s3Key }) {
+    const doc = await mustGet(ctx, "homeDocument", documentId, "document");
+    if (doc.s3Key === s3Key) throw new OpError("That's the document's current file");
+    if (!s3Key.startsWith("home/documents/")) throw new OpError("Not a document file");
+    return { fileDeleted: await deleteFile(ctx, s3Key) };
+  },
+});
+
+export const deleteTask = defineOp({
+  name: "delete_task",
+  domain: "tasks",
+  access: "write",
+  description: "Delete a task for good (with its occurrences, notes, reminders, attachments and checklists). Only when the user wants it gone; finishing a task is complete_task. Confirm with the user first.",
+  input: z.object({ taskId: z.string() }),
+  output: Done,
+  async run(ctx, { taskId }) {
+    const task = await mustGet(ctx, "homeTask", taskId, "task");
+    await deleteAll(ctx, "homeTaskOccurrence", { taskId: { eq: taskId } });
+    await deleteHangingOff(ctx, taskId);
+    await deleteRow(ctx, "homeTask", taskId);
+    return { deleted: { id: taskId, name: task.title ?? null } };
+  },
+});
+
+export const deleteEvent = defineOp({
+  name: "delete_event",
+  domain: "calendar",
+  access: "write",
+  description:
+    "Delete a calendar event (with its notes, reminders, attachments and checklists). Refuses events from a read-only calendar feed; " +
+    "events on a two-way calendar are removed there too. Confirm with the user first.",
+  input: z.object({ eventId: z.string() }),
+  output: Done,
+  async run(ctx, { eventId }) {
+    const ev = await mustGet(ctx, "homeCalendarEvent", eventId, "event");
+    if (ev.feedId) {
+      const { data: feed } = await ctx.client.models.homeCalendarFeed.get({ id: ev.feedId });
+      if (feed && !eventEditable({ feedId: ev.feedId }, [feed])) throw new OpError(`"${ev.title}" comes from the read-only calendar "${feed.name}"; delete it there`);
+    }
+    await deleteHangingOff(ctx, eventId);
+    for (const model of ["homeMedicalVisit", "homeCareItem"]) {
+      for (const r of await rows(ctx, model, { eventId: { eq: eventId } })) {
+        await ctx.client.models[model].update({ id: r.id, eventId: null });
+      }
+    }
+    await deleteRow(ctx, "homeCalendarEvent", eventId);
+    return { deleted: { id: eventId, name: ev.title ?? null } };
+  },
+});
+
+export const deleteChecklistOp = defineOp({
+  name: "delete_checklist",
+  domain: "checklists",
+  access: "write",
+  description: "Delete a checklist (or template) and all its items. Confirm with the user first.",
+  input: z.object({ checklistId: z.string() }),
+  output: Done.extend({ itemsDeleted: z.number() }),
+  async run(ctx, { checklistId }) {
+    const list = await mustGet(ctx, "homeChecklist", checklistId, "checklist");
+    const itemsDeleted = await deleteChecklist(ctx, checklistId);
+    return { deleted: { id: checklistId, name: list.name ?? null }, itemsDeleted };
+  },
+});
+
+export const deleteShoppingList = defineOp({
+  name: "delete_shopping_list",
+  domain: "shopping",
+  access: "write",
+  description: "Delete a shopping list and all its items for good. Prefer archive_shopping_list unless the user says delete.",
+  input: z.object({ listId: z.string() }),
+  output: Done.extend({ itemsDeleted: z.number() }),
+  async run(ctx, { listId }) {
+    const list = await mustGet(ctx, "homeShoppingList", listId, "shopping list");
+    const itemsDeleted = await deleteAll(ctx, "homeShoppingItem", { listId: { eq: listId } });
+    await deleteRow(ctx, "homeShoppingList", listId);
+    return { deleted: { id: listId, name: list.name ?? null }, itemsDeleted };
+  },
+});
+
+export const deleteContact = defineOp({
+  name: "delete_contact",
+  domain: "contacts",
+  access: "write",
+  description: "Delete a contact (someone outside the household) and their relationships; their photo tags are unlinked. Household members can't be deleted here.",
+  input: z.object({ personId: z.string() }),
+  output: Done,
+  async run(ctx, { personId }) {
+    const person = await mustGet(ctx, "homePerson", personId, "person");
+    if (inHousehold({ groups: person.groups })) throw new OpError(`${person.name} is in the household; manage them on the People admin page`);
+    await deleteAll(ctx, "homePersonRelationship", { personId: { eq: personId } });
+    await deleteAll(ctx, "homePersonRelationship", { relatedPersonId: { eq: personId } });
+    for (const f of await rows(ctx, "homePhotoFace", { personId: { eq: personId } })) {
+      await ctx.client.models.homePhotoFace.update({ id: f.id, personId: null });
+    }
+    await deleteRow(ctx, "homePerson", personId);
+    return { deleted: { id: personId, name: person.name ?? null } };
+  },
+});
+
+export const deleteAlbum = defineOp({
+  name: "delete_album",
+  domain: "photos",
+  access: "write",
+  description: "Delete a photo album. Its photos stay in the library.",
+  input: z.object({ albumId: z.string() }),
+  output: Done,
+  async run(ctx, { albumId }) {
+    const album = await mustGet(ctx, "homeAlbum", albumId, "album");
+    await deleteAll(ctx, "homeAlbumPhoto", { albumId: { eq: albumId } });
+    await deleteRow(ctx, "homeAlbum", albumId);
+    return { deleted: { id: albumId, name: album.name ?? null } };
+  },
+});
+
+export const deletePhotos = defineOp({
+  name: "delete_photos",
+  domain: "photos",
+  access: "write",
+  description: "Delete photos for good: from every album, their face tags and the stored image. Confirm with the user first.",
+  input: z.object({ photoIds: z.array(z.string()).min(1).max(500) }),
+  output: z.object({ deleted: z.array(z.string()), filesDeleted: z.number() }),
+  async run(ctx, { photoIds }) {
+    const deleted: string[] = [];
+    let filesDeleted = 0;
+    for (const photoId of photoIds) {
+      const { data: photo } = await ctx.client.models.homePhoto.get({ id: photoId });
+      if (!photo) continue;
+      await deleteAll(ctx, "homeAlbumPhoto", { photoId: { eq: photoId } });
+      await deleteAll(ctx, "homePhotoFace", { photoId: { eq: photoId } });
+      for (const a of await rows(ctx, "homeAlbum", { coverPhotoId: { eq: photoId } })) {
+        await ctx.client.models.homeAlbum.update({ id: a.id, coverPhotoId: null });
+      }
+      await deleteRow(ctx, "homePhoto", photoId);
+      deleted.push(photoId);
+      const shared = await rows(ctx, "homePhoto", { s3key: { eq: photo.s3key } });
+      if (!shared.length && (await deleteFile(ctx, photo.s3key))) filesDeleted++;
+    }
+    return { deleted, filesDeleted };
+  },
+});
+
+export const deleteInvoice = defineOp({
+  name: "delete_invoice",
+  domain: "finance",
+  access: "write",
+  description: "Delete an invoice and its links to payments. The stored PDF is kept.",
+  input: z.object({ invoiceId: z.string() }),
+  output: Done,
+  async run(ctx, { invoiceId }) {
+    const inv = await mustGet(ctx, "homeInvoice", invoiceId, "invoice");
+    await deleteAll(ctx, "homeInvoiceLink", { invoiceId: { eq: invoiceId } });
+    await deleteRow(ctx, "homeInvoice", invoiceId);
+    return { deleted: { id: invoiceId, name: inv.vendor ?? inv.invoiceNumber ?? null } };
+  },
+});
+
+export const deletePaycheck = defineOp({
+  name: "delete_paycheck",
+  domain: "finance",
+  access: "write",
+  description: "Delete a paycheck. An emailed stub it came from is unlinked (kept in the inbox). The stored PDF is kept.",
+  input: z.object({ paycheckId: z.string() }),
+  output: Done,
+  async run(ctx, { paycheckId }) {
+    const pc = await mustGet(ctx, "homePaycheck", paycheckId, "paycheck");
+    for (const r of await rows(ctx, "homePaycheckInbox", { paycheckId: { eq: paycheckId } })) {
+      await ctx.client.models.homePaycheckInbox.update({ id: r.id, paycheckId: null });
+    }
+    await deleteRow(ctx, "homePaycheck", paycheckId);
+    return { deleted: { id: paycheckId, name: [pc.employer, pc.payDate].filter(Boolean).join(" ") || null } };
+  },
+});
+
+export const deleteOps = [
+  deleteTrip,
+  deleteDocument,
+  deleteDocumentFile,
+  deleteTask,
+  deleteEvent,
+  deleteChecklistOp,
+  deleteShoppingList,
+  deleteContact,
+  deleteAlbum,
+  deletePhotos,
+  deleteInvoice,
+  deletePaycheck,
+] as const;

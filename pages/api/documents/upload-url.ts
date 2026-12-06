@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { v7 as uuid } from "uuid";
 import { withHomeUserAuth } from "@/lib/api-auth";
@@ -46,10 +46,6 @@ function extensionFor(contentType: string): string {
  * Body: { contentType: string }
  * Returns: { uploadUrl, s3key, expiresIn }
  *
- * DELETE /api/documents/upload-url
- * Body: { s3key: string }
- * Returns: { ok: true }
- *
  * Mirrors /api/photos/upload-url — client presigns a PUT against the
  * home/documents/ prefix, uploads directly, then creates a homeDocument
  * row via the Amplify data client. Wave 2 will add the Duo-gated
@@ -95,26 +91,6 @@ async function handler(req: NextApiRequest, res: NextApiResponse) {
     } catch (err: any) {
       console.error("document presign error", err);
       return res.status(500).json({ error: "Could not generate upload URL" });
-    }
-  }
-
-  if (req.method === "DELETE") {
-    const { s3key } = req.body ?? {};
-    if (!s3key || typeof s3key !== "string") {
-      return res.status(400).json({ error: "s3key required" });
-    }
-    // Scope check — never allow deleting anything outside the documents
-    // prefix from this endpoint, even though the compute role only has
-    // home/* access anyway.
-    if (!s3key.startsWith("home/documents/")) {
-      return res.status(400).json({ error: "s3key must be under home/documents/" });
-    }
-    try {
-      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: s3key }));
-      return res.status(200).json({ ok: true });
-    } catch (err: any) {
-      console.error("document delete error", err);
-      return res.status(500).json({ error: "Could not delete object" });
     }
   }
 
