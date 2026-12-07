@@ -122,8 +122,14 @@ const dataStack = Stack.of(backend.data.resources.tables["homeTask"]);
 
 // ── Agent Lambda — Anthropic API + DynamoDB + Scheduler ─────────────────────
 
-// EventBridge Scheduler role for the scheduler lambda
-const schedulerRole = new iam.Role(dataStack, "homeSchedulerEventBridgeRole", {
+// EventBridge Scheduler role for the home-scheduler lambda (SNS SMS). Kept
+// for any one-off schedules in the "home-hub" group made by older agent code;
+// nothing creates new ones. The lambda sits in the scheduler stack, so the
+// role names it by pattern, not by reference: the data stack must take no
+// parameters from another stack that changes (a change there would pull every
+// model stack into the change set, over CloudFormation's 2,500-resource
+// limit; CLAUDE.md "Deploy limit").
+new iam.Role(dataStack, "homeSchedulerEventBridgeRole", {
   assumedBy: new iam.ServicePrincipal("scheduler.amazonaws.com"),
   inlinePolicies: {
     invokeLambda: new iam.PolicyDocument({
@@ -131,45 +137,12 @@ const schedulerRole = new iam.Role(dataStack, "homeSchedulerEventBridgeRole", {
         new iam.PolicyStatement({
           effect: Effect.ALLOW,
           actions: ["lambda:InvokeFunction"],
-          resources: [backend.homeScheduler.resources.lambda.functionArn],
+          resources: [`arn:aws:lambda:${dataStack.region}:${dataStack.account}:function:*-homeschedulerlambda*`],
         }),
       ],
     }),
   },
 });
-
-// Agent lambda — EventBridge Scheduler access. Scoped to schedules in
-// the home-hub group so a compromised agent (e.g. via prompt injection)
-// can't create schedules that fire arbitrary lambdas elsewhere in the
-// account. iam:PassRole is restricted to the dedicated scheduler role
-// and gated by an iam:PassedToService condition so the role can only
-// be handed to scheduler.amazonaws.com.
-const SCHEDULER_GROUP = "home-hub";
-const schedulerPolicy = new Policy(dataStack, "homeAgentSchedulerPolicy", {
-  statements: [
-    new PolicyStatement({
-      effect: Effect.ALLOW,
-      actions: [
-        "scheduler:CreateSchedule",
-        "scheduler:DeleteSchedule",
-        "scheduler:GetSchedule",
-        "scheduler:UpdateSchedule",
-      ],
-      resources: [
-        `arn:aws:scheduler:${dataStack.region}:${dataStack.account}:schedule/${SCHEDULER_GROUP}/*`,
-      ],
-    }),
-    new PolicyStatement({
-      effect: Effect.ALLOW,
-      actions: ["iam:PassRole"],
-      resources: [schedulerRole.roleArn],
-      conditions: {
-        StringEquals: { "iam:PassedToService": "scheduler.amazonaws.com" },
-      },
-    }),
-  ],
-});
-backend.homeAgent.resources.lambda.role?.attachInlinePolicy(schedulerPolicy);
 
 // Env vars for agent lambda
 // (Data access via Amplify data client; no DDB policies needed)
@@ -184,8 +157,6 @@ backend.homeAgent.resources.lambda.role?.attachInlinePolicy(
     statements: [new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] })],
   }),
 );
-agentLambda.addEnvironment("SCHEDULER_LAMBDA_ARN", backend.homeScheduler.resources.lambda.functionArn);
-agentLambda.addEnvironment("SCHEDULER_ROLE_ARN", schedulerRole.roleArn);
 agentLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_API_KEY ?? "");
 // Bucket holding user-uploaded image attachments under home/agent-uploads/.
 // The agent handler downloads each key passed in via invokeHomeAgent's
@@ -296,6 +267,12 @@ homeNotificationsTopic.grantPublish(backend.homeScheduler.resources.lambda);
 
 // ── Recurring tasks — daily sweep ───────────────────────────────────────────
 // Data access via Amplify data client; no DDB env vars or policies needed.
+// recurring-tasks, reminder-sweep, ics-sync and hass-sync sit in the data
+// stack (resourceGroupName "data"). In a stack of their own, the data stack
+// took their ARNs / roles as parameters (allow.resource, handlers, invoke
+// policies), and any change to them pulled every model stack into the
+// change set, over CloudFormation's 2,500-resource limit (CLAUDE.md "Deploy
+// limit"). Their schedules and schedule roles go with them.
 
 const recurringStack = Stack.of(backend.recurringTasks.resources.lambda);
 const recurringLambda = backend.recurringTasks.resources.lambda as LambdaFunction;
@@ -516,9 +493,8 @@ reminderSweepLambda.addEnvironment("ANTHROPIC_API_KEY", process.env.ANTHROPIC_AP
 // Reminders with a prompt or sections (lib/reminder-blocks.ts; the morning
 // summary and the week plan among them) are written by the agent's
 // composeReminder. Email goes out through SES as Janet.
-// The agent sits in the data stack, which already depends on this one, so
-// the sweep can't reference it: the data stack publishes the agent's name in
-// SSM under a fixed path and grants the sweep's role the invoke itself.
+// The sweep finds the agent through its name published in SSM under a fixed
+// path (from when the two sat in different stacks), and the invoke grant.
 const agentStack = Stack.of(agentLambda);
 const agentParamName = `/home-hub/${backend.stack.stackName}/agent-function`;
 if (Token.isUnresolved(agentParamName)) throw new Error("agent SSM parameter name must be literal");
@@ -530,8 +506,7 @@ new Policy(agentStack, "ReminderSweepInvokeAgent", {
 reminderSweepLambda.addEnvironment("AGENT_FUNCTION_PARAM", agentParamName);
 // Test sends (send_test_reminder, web / phone through the ops Lambda, Janet
 // and the API through the agent) start the sweep asynchronously with a
-// `test` event. The data stack already depends on this one, so the
-// references go that way.
+// `test` event (all three in the data stack).
 for (const fn of [opsLambda, agentLambda]) {
   fn.addEnvironment("REMINDER_SWEEP_FUNCTION", reminderSweepLambda.functionName);
   fn.addToRolePolicy(new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [reminderSweepLambda.functionArn] }));

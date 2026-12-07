@@ -5,7 +5,6 @@ import { Amplify } from "aws-amplify";
 import { generateClient } from "aws-amplify/data";
 import { readDeviceTiers, tierOf } from "../../../lib/device-tiers-server.js";
 import { getAmplifyDataClientConfig } from "@aws-amplify/backend/function/runtime";
-import { SchedulerClient, CreateScheduleCommand } from "@aws-sdk/client-scheduler";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
 // Note: @aws-sdk/s3-request-presigner was removed. Document URLs use
 // direct S3 public paths (bucket allows public reads on home/*, UUID is
@@ -65,7 +64,6 @@ import { createCameraServices } from "../../../lib/camera-services.js";
 import type { OpDef } from "../../../lib/ops/define.js";
 
 const anthropic = new Anthropic();
-const scheduler = new SchedulerClient({});
 const s3 = new S3Client({});
 
 // ── Attachment helpers ───────────────────────────────────────────────────────
@@ -289,9 +287,6 @@ async function streamClaude(params: ClaudeTurn, onText: (delta: string) => void)
   stream.on("text", onText);
   return (await stream.finalMessage()) as Anthropic.Message;
 }
-
-const SCHEDULER_LAMBDA_ARN = process.env.SCHEDULER_LAMBDA_ARN!;
-const SCHEDULER_ROLE_ARN = process.env.SCHEDULER_ROLE_ARN!;
 
 // ── Amplify data client (lazy init) ──────────────────────────────────────────
 
