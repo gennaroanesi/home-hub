@@ -41,7 +41,7 @@ import { removeCameraEvent, removeCameraVisitor } from "./deletes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const EVENT_FIELDS = "id camera cameraName area kind occurredAt month snapshotKey personId visitorId similarity faceCount summary notified";
+const EVENT_FIELDS = "id camera cameraName area kind occurredAt month snapshotKey personId visitorId similarity faceCount problem summary notified";
 const EVENTS_PREFIX = "home/cameras/events/";
 const VISITORS_PREFIX = "home/cameras/visitors/";
 const DAY_MS = 86_400_000;
@@ -210,6 +210,7 @@ const EventOut = z.object({
   notified: z.boolean(),
   snapshotKey: z.string().nullable(),
   snapshotLink: z.string().nullable().describe("Signed link to the snapshot, valid 15 minutes; null where it can't be signed"),
+  problem: z.string().nullable().describe("What went wrong getting the picture or the face (wrong camera name, storage…); null when nothing did"),
 });
 
 async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, visitors: Map<string, any>): Promise<z.input<typeof EventOut>> {
@@ -233,6 +234,7 @@ async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, vis
     notified: !!e.notified,
     snapshotKey: e.snapshotKey ?? null,
     snapshotLink: e.snapshotKey && ctx.fileLink ? await ctx.fileLink(e.snapshotKey).catch(() => null) : null,
+    problem: e.problem ?? null,
   };
 }
 
@@ -266,14 +268,27 @@ export const recordCameraEvent = defineOp({
       return { event: await eventView(ctx, dup, folks, visitors), duplicate: true, newFrequentVisitor: false };
     }
 
+    // Why there's no picture, kept on the event so the page can say (a wrong camera name, storage refused it…).
+    const problems: string[] = [];
+    const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
     let image: { data: Buffer; contentType: string } | null = null;
     try {
       image = await cams.snapshot(input.camera);
+      if (!image.data.length) throw new Error(`Home Assistant sent an empty picture for ${input.camera}`);
     } catch (err) {
+      image = null;
       console.warn(`[cameras] snapshot of ${input.camera}:`, err);
+      problems.push(`Snapshot: ${why(err)}`);
     }
-    const snapshotKey =
-      image && ctx.storage.storeBytes ? await ctx.storage.storeBytes(image, `${EVENTS_PREFIX}${localDay(at, tz)}/`).catch(() => null) : null;
+    let snapshotKey: string | null = null;
+    if (image && ctx.storage.storeBytes) {
+      try {
+        snapshotKey = await ctx.storage.storeBytes(image, `${EVENTS_PREFIX}${localDay(at, tz)}/`);
+      } catch (err) {
+        console.warn("[cameras] saving the snapshot:", err);
+        problems.push(`Saving the picture: ${why(err)}`);
+      }
+    }
 
     let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
     if (image && looksForFaces(kind)) {
@@ -281,6 +296,7 @@ export const recordCameraEvent = defineOp({
         found = await identify(ctx, image.data, localDay(at, tz), at);
       } catch (err) {
         console.warn("[cameras] face search:", err);
+        problems.push(`Face search: ${why(err)}`);
       }
     }
     const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
@@ -301,6 +317,7 @@ export const recordCameraEvent = defineOp({
       ...row,
       similarity: found.similarity,
       faceCount: found.faceFound ? 1 : 0,
+      problem: problems.length ? problems.join(" · ").slice(0, 500) : null,
       summary,
       notified: false,
     });

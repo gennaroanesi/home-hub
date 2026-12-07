@@ -228,7 +228,10 @@ export default function CamerasPage() {
                 {open.snapshotKey && links[open.snapshotKey] ? (
                   <img src={links[open.snapshotKey]} alt={open.summary} className="w-full rounded-lg" />
                 ) : (
-                  <p className="text-sm text-default-400">No snapshot for this one.</p>
+                  <p className="text-sm text-default-400">{open.snapshotKey ? "Loading the snapshot…" : "No snapshot for this one."}</p>
+                )}
+                {open.problem && (
+                  <p className="text-xs text-warning-600 bg-warning-50 rounded-md p-2 break-words">{open.problem}</p>
                 )}
                 <div className="flex items-center gap-2">{whoChip(open)}</div>
                 {open.who === "visitor" && open.visitorId && (

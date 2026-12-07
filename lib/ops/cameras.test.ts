@@ -102,6 +102,15 @@ describe("record_camera_event", () => {
     expect(v.photoKey).toMatch(/^home\/cameras\/visitors\//);
   });
 
+  it("keeps why there's no picture", async () => {
+    const f = fakeCtx(seed());
+    f.ctx.cameras!.snapshot = async () => {
+      throw new Error("Home Assistant snapshot of camera.front_door_high: HTTP 404");
+    };
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "ring" });
+    expect(out.result.event).toMatchObject({ snapshotKey: null, who: "nobody", problem: "Snapshot: Home Assistant snapshot of camera.front_door_high: HTTP 404" });
+  });
+
   it("counts HA firing twice for one visit once", async () => {
     const f = fakeCtx(seed());
     const a: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:00Z" });

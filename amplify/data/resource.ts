@@ -2029,6 +2029,7 @@ const schema = a
         visitorId: a.id(),
         similarity: a.float(),
         faceCount: a.integer(),
+        problem: a.string(), // why there's no snapshot / face (Home Assistant's answer, storage…)
         summary: a.string(), // "Cristine at Front door", "Package at Front door"
         notified: a.boolean(),
       })

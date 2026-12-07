@@ -189,8 +189,9 @@ export default function CamerasScreen() {
               {open.snapshotKey && links[open.snapshotKey] ? (
                 <Image source={{ uri: links[open.snapshotKey] }} style={styles.big} resizeMode="contain" />
               ) : (
-                <Text style={fs.empty}>No snapshot for this one.</Text>
+                <Text style={fs.empty}>{open.snapshotKey ? "Loading the snapshot…" : "No snapshot for this one."}</Text>
               )}
+              {open.problem ? <Text style={styles.problem}>{open.problem}</Text> : null}
               {open.who === "visitor" && open.visitorId && (
                 <Pressable
                   style={styles.btn}
@@ -314,4 +315,5 @@ const styles = StyleSheet.create({
   face: { width: 84, height: 84, borderRadius: 8, backgroundColor: "#f0eeec" },
   input: { borderWidth: StyleSheet.hairlineWidth, borderColor: "#ccc", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7, fontSize: 15, backgroundColor: "#fafafa" },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
+  problem: { fontSize: 12, color: "#8a5a00", backgroundColor: "#fdf3dc", borderRadius: 8, padding: 8, marginTop: 10 },
 });
