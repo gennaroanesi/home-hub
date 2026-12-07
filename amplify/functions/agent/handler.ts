@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { Amplify } from "aws-amplify";
 import { generateClient } from "aws-amplify/data";
+import { readDeviceTiers, tierOf } from "../../../lib/device-tiers-server.js";
 import { getAmplifyDataClientConfig } from "@aws-amplify/backend/function/runtime";
 import { SchedulerClient, CreateScheduleCommand } from "@aws-sdk/client-scheduler";
 import { S3Client, GetObjectCommand } from "@aws-sdk/client-s3";
@@ -2253,9 +2254,14 @@ async function executeTool(
         });
       }
 
-      // 2. Determine sensitivity tier — treat null/undefined as READ_ONLY
-      const sensitivity: Sensitivity =
-        (device.sensitivity as Sensitivity | null) ?? "READ_ONLY";
+      // 2. Determine sensitivity tier from the enforced store (Secrets
+      //    Manager, lib/device-tiers-server.ts; the row only mirrors it, and
+      //    anyone signed in can edit the row). Missing = READ_ONLY. Before the
+      //    store exists (seeded by the web on first use), the row's value.
+      const tiers = await readDeviceTiers();
+      const sensitivity: Sensitivity = tiers
+        ? tierOf(tiers, entityId)
+        : ((device.sensitivity as Sensitivity | null) ?? "READ_ONLY");
 
       // 3. Determine action direction
       const safeServices = new Set([
@@ -3642,27 +3648,7 @@ async function readLabReport(
   };
 }
 
-// A device's sensitivity tier. Signed-in users can only read the field
-// (amplify/data/resource.ts); the web server invokes this after the caller
-// approved a Duo push (pages/api/devices/sensitivity.ts). Only the hosting
-// compute role can invoke this Lambda directly, and AppSync events always
-// carry `arguments`, so nothing else reaches it.
-const SENSITIVITIES = ["READ_ONLY", "LOW", "MEDIUM", "HIGH"] as const;
-async function setDeviceSensitivity(input: { entityId?: string; sensitivity?: string; username?: string }) {
-  const sensitivity = SENSITIVITIES.find((s) => s === input?.sensitivity);
-  if (!input?.entityId || !sensitivity) return { error: "entityId and a valid sensitivity are required" };
-  const client = await getDataClient();
-  const { data } = await client.models.homeDevice.list({ filter: { entityId: { eq: input.entityId } }, limit: 1000 });
-  const device = (data ?? [])[0];
-  if (!device) return { error: `No device ${input.entityId}` };
-  const r = await client.models.homeDevice.update({ id: device.id, sensitivity });
-  if (r.errors?.length) return { error: r.errors[0].message };
-  console.log(`[deviceSensitivity] ${input.entityId}: ${device.sensitivity ?? "READ_ONLY"} → ${sensitivity} by ${input.username ?? "?"}`);
-  return { ok: true, sensitivity };
-}
-
 export const handler = async (event: any, context?: any): Promise<AgentResponse | object | void> => {
-  if (event?.deviceSensitivity && !event.arguments) return setDeviceSensitivity(event.deviceSensitivity);
   if (event?.apiListTools) return { tools: API_TOOL_LISTING };
   if (event?.apiTool) return handleApiTool(event.apiTool);
   if (event?.webTurn) return runWebTurn(event.webTurn, context);

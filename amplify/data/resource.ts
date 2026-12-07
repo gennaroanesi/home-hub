@@ -94,9 +94,6 @@ const inventoryItemFields = {
 
 const schema = a
   .schema({
-    // homeDevice.sensitivity (read-only to users; see the model).
-    HomeDeviceSensitivity: a.enum(["READ_ONLY", "LOW", "MEDIUM", "HIGH"]),
-
     // ── Person ──────────────────────────────────────────────────────────
     // Everyone the app knows about: household members (app users, the
     // `home-users` group; managed on /admin/people) and the contact book
@@ -2087,14 +2084,11 @@ const schema = a
         // homeassistant://navigate/config/devices/device/<id>.
         haDeviceId: a.string(),
         // Sensitivity tier, set manually per device during enrollment.
-        // Drives the risk matrix in lib/devicePolicy.ts and the control
-        // route's Duo / Face ID gate, so signed-in users can only read it:
-        // it changes through /api/devices/sensitivity (a Duo approval, then
-        // the agent Lambda's deviceSensitivity event writes it). Null = READ_ONLY.
-        sensitivity: a.ref("HomeDeviceSensitivity").authorization((allow) => [
-          allow.group("home-users").to(["read"]),
-          allow.authenticated("identityPool").to(["read"]),
-        ]),
+        // Drives the risk matrix in lib/devicePolicy.ts. Only a mirror for
+        // the pages: the enforced tier is lib/device-tiers-server.ts (Secrets
+        // Manager), written by /api/devices/sensitivity after Duo. (A
+        // field-level rule here exceeded CloudFormation's per-deploy limit.)
+        sensitivity: a.enum(["READ_ONLY", "LOW", "MEDIUM", "HIGH"]),
         // Whether this device appears on the /devices dashboard. Auto-set
         // to true for climate/lock/cover/camera domains on first sync.
         isPinned: a.boolean().default(false),

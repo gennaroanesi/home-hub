@@ -260,6 +260,15 @@ agentLambda.addToRolePolicy(
   })
 );
 agentLambda.addEnvironment("DUO_SECRET_NAME", "home-hub/duo-auth-api");
+// Each device's enforced sensitivity tier (lib/device-tiers-server.ts), for
+// control_device; only the web's Duo-approved route writes it.
+agentLambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ["secretsmanager:GetSecretValue"],
+    resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/device-tiers-*"],
+  })
+);
 // Force CDK to redeploy — TEMPLATE enum stuck after failed builds
 agentLambda.addEnvironment("SCHEMA_VERSION", "2026-04-12");
 
@@ -1224,6 +1233,13 @@ if (computeRoleName) {
           effect: Effect.ALLOW,
           actions: ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:CreateSecret"],
           resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/device-keys-*"],
+        }),
+        // Each device's enforced sensitivity tier (lib/device-tiers-server.ts),
+        // written by /api/devices/sensitivity after a Duo approval.
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:CreateSecret"],
+          resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/device-tiers-*"],
         }),
       ],
     })

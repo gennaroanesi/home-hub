@@ -5,8 +5,9 @@
  * house map) and the phone (Home devices, map) alike: the token stays here
  * (HASS_TOKEN on the compute role), never on a phone.
  *
- * The device's sensitivity comes from its homeDevice row, read as the caller,
- * never from the request. A HIGH-sensitivity device (locks, the garage) needs
+ * The device's tier comes from the enforced store (Secrets Manager,
+ * lib/device-tiers-server.ts; the homeDevice row only mirrors it), never from
+ * the request. A HIGH-sensitivity device (locks, the garage) needs
  * one of:
  *   - faceId: { keyId, ts, signature } — the phone's Face ID-protected key
  *     signing this exact action (lib/device-action-auth.ts), registered once
@@ -25,6 +26,7 @@ import { withHomeUserAuth, type AuthedUser } from "@/lib/api-auth";
 import { appsyncAsUser } from "@/lib/appsync-as-user";
 import { duoUsernameFor } from "@/lib/document-access";
 import { checkFaceIdProof, readDeviceKeys, type FaceIdProof } from "@/lib/device-keys-server";
+import { loadDeviceTiers, tierOf } from "@/lib/device-tiers-server";
 
 const HASS_BASE_URL = process.env.HASS_BASE_URL ?? "";
 const HASS_TOKEN = process.env.HASS_TOKEN ?? "";
@@ -41,6 +43,22 @@ async function callHassService(domain: string, service: string, data: Record<str
   });
   if (!res.ok) throw new Error(`HA ${domain}.${service} failed: ${res.status} ${await res.text()}`);
   return res.json();
+}
+
+/** Every row's mirrored tier: only read the first time, to seed the store. */
+async function allDeviceTiers(accessToken: string): Promise<Array<{ entityId: string; sensitivity: string | null }>> {
+  const rows: Array<{ entityId: string; sensitivity: string | null }> = [];
+  let next: string | null = null;
+  do {
+    const data: { listHomeDevices: { items: typeof rows; nextToken: string | null } } = await appsyncAsUser(
+      accessToken,
+      `query Q($next: String) { listHomeDevices(limit: 1000, nextToken: $next) { items { entityId sensitivity } nextToken } }`,
+      { next },
+    );
+    rows.push(...data.listHomeDevices.items);
+    next = data.listHomeDevices.nextToken;
+  } while (next);
+  return rows;
 }
 
 async function deviceFor(accessToken: string, entityId: string) {
@@ -81,8 +99,8 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: AuthedUs
 
     const device = await deviceFor(user.accessToken, entityId);
     if (!device) return res.status(404).json({ error: `${entityId} isn't one of the household's devices` });
-    // Null is READ_ONLY (as for Janet's control_device and the pages).
-    const sensitivity = device.sensitivity ?? "READ_ONLY";
+    // The enforced tier (missing = READ_ONLY), seeded from the rows once.
+    const sensitivity = tierOf(await loadDeviceTiers(() => allDeviceTiers(user.accessToken)), entityId);
     if (sensitivity === "READ_ONLY") return res.status(403).json({ error: `${device.friendlyName ?? entityId} is read-only` });
 
     let via: "face_id" | "duo" | null = null;

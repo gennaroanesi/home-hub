@@ -277,7 +277,7 @@ export default function DevicesPage() {
     setChangingSensitivity(device.id);
     addToast({ title: "Duo push sent", description: "Approve to change sensitivity…", color: "primary" });
     try {
-      // The server asks for the Duo push and saves it (users can only read the field).
+      // The server asks for the Duo push and saves the enforced tier (lib/device-tiers-server.ts).
       const res = await fetch("/api/devices/sensitivity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

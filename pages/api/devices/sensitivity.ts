@@ -3,22 +3,40 @@
  *
  * Changes a device's sensitivity tier (READ_ONLY / LOW / MEDIUM / HIGH)
  * after the caller approves a Duo push on their own linked account.
- * Signed-in users can only read homeDevice.sensitivity, so this is the one
- * way to change it: the agent Lambda writes it (its deviceSensitivity event).
+ * The enforced tier lives in Secrets Manager (lib/device-tiers-server.ts),
+ * which only this route writes; homeDevice.sensitivity is updated too, as
+ * the mirror the pages show.
  */
 
 import type { NextApiRequest, NextApiResponse } from "next";
 import { preauth, pushAndWait } from "@/lib/duo-server";
 import { withHomeUserAuth, type AuthedUser } from "@/lib/api-auth";
 import { duoUsernameFor } from "@/lib/document-access";
-import { invokeAgent } from "@/lib/external-api";
+import { appsyncAsUser } from "@/lib/appsync-as-user";
+import { asTier, loadDeviceTiers, writeDeviceTiers } from "@/lib/device-tiers-server";
 
-const TIERS = new Set(["READ_ONLY", "LOW", "MEDIUM", "HIGH"]);
+type Row = { id: string; entityId: string; sensitivity: string | null };
+
+async function deviceRows(accessToken: string): Promise<Row[]> {
+  const rows: Row[] = [];
+  let nextToken: string | null = null;
+  do {
+    const data: { listHomeDevices: { items: Row[]; nextToken: string | null } } = await appsyncAsUser(
+      accessToken,
+      `query Q($next: String) { listHomeDevices(limit: 1000, nextToken: $next) { items { id entityId sensitivity } nextToken } }`,
+      { next: nextToken },
+    );
+    rows.push(...data.listHomeDevices.items);
+    nextToken = data.listHomeDevices.nextToken;
+  } while (nextToken);
+  return rows;
+}
 
 async function handler(req: NextApiRequest, res: NextApiResponse, user: AuthedUser) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
   const { entityId, sensitivity, deviceName } = req.body ?? {};
-  if (!entityId || !TIERS.has(sensitivity)) return res.status(400).json({ error: "entityId and sensitivity (READ_ONLY / LOW / MEDIUM / HIGH) are required" });
+  const tier = asTier(sensitivity);
+  if (!entityId || !tier) return res.status(400).json({ error: "entityId and sensitivity (READ_ONLY / LOW / MEDIUM / HIGH) are required" });
 
   try {
     const duoUsername = await duoUsernameFor(user.accessToken, user.username);
@@ -35,9 +53,21 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: AuthedUs
       if (r.result === "waiting") return res.status(403).json({ error: `No approval from ${duoUsername}'s phone within 20 seconds — try again.` });
       if (r.result !== "allow") return res.status(403).json({ error: `Duo push ${r.result}: ${r.status_msg}` });
     }
-    const out = await invokeAgent<{ ok?: boolean; error?: string }>({ deviceSensitivity: { entityId, sensitivity, username: user.username } });
-    if (out?.error) return res.status(400).json({ error: out.error });
-    return res.status(200).json({ ok: true, sensitivity });
+    const rows = await deviceRows(user.accessToken);
+    const device = rows.find((d) => d.entityId === entityId);
+    if (!device) return res.status(404).json({ error: `${entityId} isn't one of the household's devices` });
+    const tiers = await loadDeviceTiers(async () => rows);
+    if (tier === "READ_ONLY") delete tiers[entityId];
+    else tiers[entityId] = tier;
+    await writeDeviceTiers(tiers);
+    // The mirror the pages read.
+    await appsyncAsUser(
+      user.accessToken,
+      `mutation M($input: UpdateHomeDeviceInput!) { updateHomeDevice(input: $input) { id } }`,
+      { input: { id: device.id, sensitivity: tier } },
+    );
+    console.log(`[device-tier] ${entityId} → ${tier} by ${user.username}`);
+    return res.status(200).json({ ok: true, sensitivity: tier });
   } catch (err) {
     console.error("Device sensitivity error:", err);
     return res.status(500).json({ error: err instanceof Error ? err.message : "Internal error" });
