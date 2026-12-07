@@ -242,7 +242,7 @@ async function runSync(): Promise<SyncResult> {
           domain,
           area,
           haDeviceId,
-          sensitivity: "READ_ONLY",
+          // No sensitivity: null is READ_ONLY, and only /api/devices/sensitivity sets it.
           isPinned: AUTO_PIN_DOMAINS.has(domain),
           lastState: lastState as any,
           lastSyncedAt: now,

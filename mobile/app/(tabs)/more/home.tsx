@@ -355,7 +355,8 @@ function DeviceRow({
   onAction: (service: string) => void;
 }) {
   const stateValue = state?.state ?? "unknown";
-  const actions = actionsFor(device.domain ?? "", stateValue);
+  // Null is READ_ONLY, as on the server: no controls.
+  const actions = (device.sensitivity ?? "READ_ONLY") === "READ_ONLY" ? [] : actionsFor(device.domain ?? "", stateValue);
   const isHigh = device.sensitivity === "HIGH";
 
   // Long-press → open the entity's parent device page in the HA

@@ -14,8 +14,7 @@
  *   - otherwise a Duo push to the caller's own linked Duo account.
  *
  * Body: { entityId, service, serviceData?, faceId? }
- *       ({ entityId: "__sensitivity_change__" } = a Duo-only approval for the
- *        Devices page's sensitivity change)
+ * (Sensitivity itself changes through /api/devices/sensitivity.)
  *
  * Env: HASS_BASE_URL (e.g. https://xxx.ui.nabu.casa), HASS_TOKEN.
  */
@@ -78,18 +77,12 @@ async function handler(req: NextApiRequest, res: NextApiResponse, user: AuthedUs
   if (!entityId || !service) return res.status(400).json({ error: "entityId and service are required" });
 
   try {
-    // The Devices page's sensitivity change: a Duo approval, nothing in HA.
-    if (entityId === "__sensitivity_change__") {
-      const why = await duoApproval(user, "Change a device's sensitivity");
-      return why ? res.status(403).json({ error: why }) : res.status(200).json({ success: true, duoApproved: true });
-    }
-
     if (!HASS_BASE_URL || !HASS_TOKEN) return res.status(500).json({ error: "HASS_BASE_URL or HASS_TOKEN not configured" });
 
     const device = await deviceFor(user.accessToken, entityId);
     if (!device) return res.status(404).json({ error: `${entityId} isn't one of the household's devices` });
-    // Like the pages: only an explicit READ_ONLY has no controls.
-    const sensitivity = device.sensitivity ?? "LOW";
+    // Null is READ_ONLY (as for Janet's control_device and the pages).
+    const sensitivity = device.sensitivity ?? "READ_ONLY";
     if (sensitivity === "READ_ONLY") return res.status(403).json({ error: `${device.friendlyName ?? entityId} is read-only` });
 
     let via: "face_id" | "duo" | null = null;

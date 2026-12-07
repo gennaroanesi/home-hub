@@ -20,7 +20,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
 import { fetchDeviceStates, runHaAction } from "../../../lib/ha-actions";
-import { deviceActions, deviceName, devicesInRoom, deviceStatus, litRooms, withLive, type DeviceTone, type HaState } from "../../../../lib/room-devices";
+import { controllable, deviceActions, deviceName, devicesInRoom, deviceStatus, litRooms, withLive, type DeviceTone, type HaState } from "../../../../lib/room-devices";
 import { callOp } from "../../../lib/ops";
 import { webUrl } from "../../../lib/web-api";
 import { ScreenHeader } from "../../../components/ScreenHeader";
@@ -313,7 +313,7 @@ function RoomPanel({
         devices.map((d) => {
           const st = withLive(d, live);
           const status = deviceStatus(d.domain, st);
-          const action = deviceActions(d.domain, st)[0];
+          const action = controllable(d) ? deviceActions(d.domain, st)[0] : undefined;
           return (
             <View key={d.id} style={[fs.rowBetween, { paddingVertical: 3 }]}>
               <Ionicons

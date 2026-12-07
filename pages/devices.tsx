@@ -277,28 +277,17 @@ export default function DevicesPage() {
     setChangingSensitivity(device.id);
     addToast({ title: "Duo push sent", description: "Approve to change sensitivity…", color: "primary" });
     try {
-      const res = await fetch("/api/devices/control", {
+      // The server asks for the Duo push and saves it (users can only read the field).
+      const res = await fetch("/api/devices/sensitivity", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entityId: "__sensitivity_change__",
-          domain: "admin",
-          service: "set_sensitivity",
-          sensitivity: "HIGH", // always require Duo for sensitivity changes
-          duoUsername: myDuoUsername,
-        }),
+        body: JSON.stringify({ entityId: device.entityId, sensitivity: newValue, deviceName: device.friendlyName }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         addToast({ title: "Denied", description: data.error ?? "Duo approval failed", color: "danger" });
         return;
       }
-
-      // Duo approved — update the device
-      await client.models.homeDevice.update({
-        id: device.id,
-        sensitivity: newValue as any,
-      });
       setDevices((prev) =>
         prev.map((d) => (d.id === device.id ? { ...d, sensitivity: newValue } as any : d))
       );
@@ -479,7 +468,7 @@ export default function DevicesPage() {
                     <CardBody className="px-4 pt-0 pb-3">
                       <p className="text-sm">{renderDeviceState(device)}</p>
                       {/* Control buttons */}
-                      {device.sensitivity !== "READ_ONLY" && getDeviceActions(device).length > 0 && (
+                      {(device.sensitivity ?? "READ_ONLY") !== "READ_ONLY" && getDeviceActions(device).length > 0 && (
                         <div className="flex gap-2 mt-2">
                           {getDeviceActions(device).map((action) => (
                             <Button

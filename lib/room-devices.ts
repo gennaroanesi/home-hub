@@ -133,6 +133,9 @@ export function deviceStatus(domain: string | null | undefined, s: HaState | nul
 
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ") : s);
 
+/** Whether the app offers controls for it: a null sensitivity is READ_ONLY, like the server's. */
+export const controllable = (d: { sensitivity?: string | null }): boolean => (d.sensitivity ?? "READ_ONLY") !== "READ_ONLY";
+
 /** What can be done to it now: one toggle for lights / switches / fans, lock / unlock, open / close. */
 export function deviceActions(domain: string | null | undefined, s: HaState | null): { label: string; service: string }[] {
   const state = s?.state;

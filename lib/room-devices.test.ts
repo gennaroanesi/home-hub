@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { buildFloorSvg } from "./floorplan";
-import { deviceActions, devicesInRoom, deviceState, deviceStatus, knownAreas, litRooms, unmatchedAreas, withLive } from "./room-devices";
+import { controllable, deviceActions, devicesInRoom, deviceState, deviceStatus, knownAreas, litRooms, unmatchedAreas, withLive } from "./room-devices";
 
 const rooms = [
   { id: "liv", name: "Living Room" },
@@ -49,5 +49,15 @@ describe("devices on the map", () => {
     expect(withLive(devices[0], live)?.state).toBe("off");
     const svg = buildFloorSvg([{ id: "liv", name: "Living Room", points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] }], { lit: ["liv"] });
     expect(svg).toContain('class="room kind-room lit"');
+  });
+});
+
+describe("controllable", () => {
+  it("treats a missing sensitivity as read-only", () => {
+    expect(controllable({ sensitivity: null })).toBe(false);
+    expect(controllable({})).toBe(false);
+    expect(controllable({ sensitivity: "READ_ONLY" })).toBe(false);
+    expect(controllable({ sensitivity: "LOW" })).toBe(true);
+    expect(controllable({ sensitivity: "HIGH" })).toBe(true);
   });
 });

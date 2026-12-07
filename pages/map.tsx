@@ -51,6 +51,7 @@ import { NotesText } from "@/components/notes-field";
 import { FreeCombobox } from "@/components/free-combobox";
 import { useDeviceControl } from "@/components/devices/use-device-control";
 import {
+  controllable,
   deviceActions,
   deviceName,
   deviceState,
@@ -537,7 +538,7 @@ function RoomPanel({
             {roomDevices.map((d) => {
               const st = deviceState(d);
               const status = deviceStatus(d.domain, st);
-              const action = deviceActions(d.domain, st)[0];
+              const action = controllable(d) ? deviceActions(d.domain, st)[0] : undefined;
               return (
                 <li key={d.id} className="text-sm flex items-center gap-2">
                   <span className={`w-5 flex justify-center ${status.on ? "text-warning-500" : "text-default-300"}`}>
