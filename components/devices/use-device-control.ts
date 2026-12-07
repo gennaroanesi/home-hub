@@ -41,14 +41,8 @@ export function useDeviceControl() {
         const res = await fetch("/api/devices/control", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            entityId: device.entityId,
-            domain: device.domain,
-            service,
-            serviceData,
-            sensitivity: device.sensitivity,
-            duoUsername: isHigh ? duoUsername : undefined,
-          }),
+          // The server reads the device's sensitivity and the Duo account itself.
+          body: JSON.stringify({ entityId: device.entityId, service, serviceData }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {

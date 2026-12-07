@@ -1218,6 +1218,13 @@ if (computeRoleName) {
           actions: ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:CreateSecret"],
           resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/icloud-caldav-*"],
         }),
+        // The phones' Face ID public keys for locks / the garage
+        // (lib/device-keys-server.ts), added after a Duo approval.
+        new PolicyStatement({
+          effect: Effect.ALLOW,
+          actions: ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:CreateSecret"],
+          resources: ["arn:aws:secretsmanager:us-east-1:*:secret:home-hub/device-keys-*"],
+        }),
       ],
     })
   );

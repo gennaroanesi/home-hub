@@ -7,9 +7,9 @@
 // and exporting plans stay on the web (the Edit button opens it). Builds
 // without react-native-webview show the room list only.
 // Home Assistant devices show in their room (lib/room-devices.ts: the room's
-// HA area, else its name), with live state straight from HA when the phone
-// has it set up (More → Home devices) and on / off controls
-// (lib/ha-actions.ts); rooms with a light on are drawn warm.
+// HA area, else its name), with live state and on / off controls through
+// Home Hub (lib/ha-actions.ts, like More → Home devices); rooms with a light
+// on are drawn warm.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, NativeModules, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TurboModuleRegistry, View, useWindowDimensions } from "react-native";
@@ -19,8 +19,7 @@ import * as WebBrowser from "expo-web-browser";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
-import { fetchAllStates, loadActiveHaConfig, type ActiveHaConfig } from "../../../lib/ha";
-import { runHaAction } from "../../../lib/ha-actions";
+import { fetchDeviceStates, runHaAction } from "../../../lib/ha-actions";
 import { deviceActions, deviceName, devicesInRoom, deviceStatus, litRooms, withLive, type DeviceTone, type HaState } from "../../../../lib/room-devices";
 import { callOp } from "../../../lib/ops";
 import { webUrl } from "../../../lib/web-api";
@@ -70,7 +69,6 @@ export default function HouseMap() {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [devices, setDevices] = useState<Device[]>([]);
   // Straight from HA when the phone has it set up; else the synced state.
-  const [ha, setHa] = useState<ActiveHaConfig | null>(null);
   const [live, setLive] = useState<Record<string, HaState>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -102,14 +100,11 @@ export default function HouseMap() {
     void load();
   }, [load]);
 
-  /** Every entity's state from HA in one call (no-op when HA isn't set up on this phone). */
+  /** Every device's live state, through Home Hub in one call. */
   async function refreshLive() {
     try {
-      const cfg = await loadActiveHaConfig();
-      setHa(cfg);
-      if (!cfg) return;
       const next: Record<string, HaState> = {};
-      for (const st of await fetchAllStates(cfg)) next[st.entity_id] = { state: st.state, attributes: st.attributes };
+      for (const st of (await fetchDeviceStates()).states) next[st.entity_id] = { state: st.state, attributes: st.attributes };
       setLive(next);
     } catch {
       /* keep the synced state */
@@ -117,7 +112,7 @@ export default function HouseMap() {
   }
 
   async function runDevice(d: Device, service: string) {
-    if (!ha || !(await runHaAction(ha, d, service))) return;
+    if (!(await runHaAction(d, service))) return;
     setTimeout(() => void refreshLive(), 400);
   }
 
@@ -229,7 +224,6 @@ export default function HouseMap() {
               rooms={rooms}
               devices={devicesInRoom(selected.id, rooms, devices)}
               live={live}
-              canControl={!!ha}
               onControl={runDevice}
               onSelect={openRoom}
               onClose={() => selectRoom(null)}
@@ -262,7 +256,6 @@ function RoomPanel({
   rooms,
   devices,
   live,
-  canControl,
   onControl,
   onSelect,
   onClose,
@@ -271,7 +264,6 @@ function RoomPanel({
   rooms: Room[];
   devices: Device[];
   live: Record<string, HaState>;
-  canControl: boolean;
   onControl: (d: Device, service: string) => Promise<void>;
   onSelect: (r: Room) => void;
   onClose: () => void;
@@ -321,7 +313,7 @@ function RoomPanel({
         devices.map((d) => {
           const st = withLive(d, live);
           const status = deviceStatus(d.domain, st);
-          const action = canControl ? deviceActions(d.domain, st)[0] : undefined;
+          const action = deviceActions(d.domain, st)[0];
           return (
             <View key={d.id} style={[fs.rowBetween, { paddingVertical: 3 }]}>
               <Ionicons
@@ -355,7 +347,6 @@ function RoomPanel({
           );
         })
       )}
-      {devices.length > 0 && !canControl && <Text style={fs.muted}>Set up Home Assistant on More → Home devices to switch them from here.</Text>}
 
       <Text style={fs.label}>Stored here{items ? ` · ${items.length}` : ""}</Text>
       {!items ? (

@@ -2,15 +2,13 @@
 //
 // Reads homeDevice rows from AppSync for the device list (so areas /
 // friendly names / sensitivity tier are in sync with the web /devices
-// page) and calls HA REST directly for state refresh + actions. The
-// hass-sync Lambda still keeps homeDevice.lastState fresh; we use it
-// as the initial paint, then re-fetch live state after a control
-// action so the UI reflects HA's view of reality.
+// page). Live state and actions go through Home Hub like the web
+// (/api/devices/states and /api/devices/control, lib/ha-actions.ts): the
+// phone holds no Home Assistant token. hass-sync keeps
+// homeDevice.lastState fresh for the first paint.
 //
-// HIGH-sensitivity devices (locks, garage door) are visible but their
-// action buttons are disabled — Duo Push is wired up for the web /
-// agent path and we haven't ported it to mobile yet. The user is
-// nudged toward Janet for those actions.
+// HIGH-sensitivity devices (locks, garage door) need Face ID (this phone's
+// registered key) or a Duo push, checked by the server.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -31,15 +29,7 @@ import { useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
-import {
-  fetchAllStates,
-  fetchState,
-  invalidateLocalProbe,
-  loadActiveHaConfig,
-  loadHaConfig,
-  type ActiveHaConfig,
-} from "../../../lib/ha";
-import { runHaAction } from "../../../lib/ha-actions";
+import { fetchDeviceStates, runHaAction } from "../../../lib/ha-actions";
 import type { Schema } from "../../../../amplify/data/resource";
 import { listAllPages } from "../../../../lib/list-all";
 
@@ -124,14 +114,10 @@ function readState(d: Device): HaState | null {
 }
 
 export default function Home() {
-  const [haConfig, setHaConfig] = useState<ActiveHaConfig | null | "loading">(
-    "loading"
-  );
-  // The user-configured public URL (env var or secure-store), used
-  // for HA Companion deep-link routing. Distinct from haConfig.baseUrl
-  // which may swap in the local http://homeassistant.local URL when
-  // we're on home WiFi — universal links won't route from there.
+  // Home Assistant's public address (from Home Hub), for "open in HA".
   const [publicBaseUrl, setPublicBaseUrl] = useState("");
+  // Why live state couldn't be read (Home Hub or Home Assistant down).
+  const [stateError, setStateError] = useState<string | null>(null);
   const [allDevices, setAllDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -152,31 +138,29 @@ export default function Home() {
     setLoading(false);
   }, []);
 
-  // Re-check the active config + reload devices on every tab focus.
-  // Probe runs once per focus (and on pull-to-refresh) so leaving and
-  // returning to home re-checks "am I on home WiFi" without making
-  // every action wait on a 1.5s probe.
+  // Reload devices on every tab focus.
   useFocusEffect(
     useCallback(() => {
       focusedRef.current = true;
-      let cancelled = false;
-      (async () => {
-        invalidateLocalProbe();
-        const [active, configured] = await Promise.all([
-          loadActiveHaConfig(),
-          loadHaConfig(),
-        ]);
-        if (cancelled) return;
-        setHaConfig(active);
-        setPublicBaseUrl(configured?.baseUrl ?? "");
-      })();
       void loadDevices();
       return () => {
         focusedRef.current = false;
-        cancelled = true;
       };
     }, [loadDevices])
   );
+
+  const readLive = useCallback(async () => {
+    try {
+      const { states, haUrl } = await fetchDeviceStates();
+      const next: Record<string, HaState> = {};
+      for (const s of states) next[s.entity_id] = { state: s.state, attributes: s.attributes };
+      setLiveState(next);
+      setPublicBaseUrl(haUrl);
+      setStateError(null);
+    } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
+      setStateError(err?.message ?? String(err));
+    }
+  }, []);
 
   // Poll HA for fresh state every POLL_INTERVAL_MS while the tab is
   // focused AND the app is foregrounded. One /api/states call per
@@ -184,8 +168,6 @@ export default function Home() {
   // devices and lets unfocused devices (when scope === "all") catch
   // up too.
   useEffect(() => {
-    if (!haConfig || haConfig === "loading") return;
-    const cfg = haConfig;
     let cancelled = false;
     let appActive = AppState.currentState === "active";
     const sub = AppState.addEventListener("change", (state) => {
@@ -194,17 +176,7 @@ export default function Home() {
 
     async function poll() {
       if (cancelled || !focusedRef.current || !appActive) return;
-      try {
-        const states = await fetchAllStates(cfg);
-        if (cancelled) return;
-        const next: Record<string, HaState> = {};
-        for (const s of states) {
-          next[s.entity_id] = { state: s.state, attributes: s.attributes };
-        }
-        setLiveState(next);
-      } catch {
-        /* swallow — next tick retries; UI keeps showing stale state */
-      }
+      await readLive(); // a failure keeps the last state; the next tick retries
     }
     // First tick fires immediately so the user doesn't sit on stale
     // data for 10 seconds after the screen loads.
@@ -215,7 +187,7 @@ export default function Home() {
       clearInterval(id);
       sub.remove();
     };
-  }, [haConfig]);
+  }, [readLive]);
 
   // Devices for the current scope + search filter.
   const filteredDevices = useMemo(() => {
@@ -236,50 +208,19 @@ export default function Home() {
   async function refreshAll() {
     setRefreshing(true);
     try {
-      // Re-probe in case we just walked through the front door.
-      invalidateLocalProbe();
-      const cfg = await loadActiveHaConfig();
-      setHaConfig(cfg);
-      if (!cfg) return;
-      await loadDevices();
-      // One bulk fetch beats N per-entity calls. The polling loop uses
-      // the same approach.
-      try {
-        const states = await fetchAllStates(cfg);
-        const next: Record<string, HaState> = {};
-        for (const s of states) {
-          next[s.entity_id] = { state: s.state, attributes: s.attributes };
-        }
-        setLiveState(next);
-      } catch {
-        /* leave previous value */
-      }
+      await Promise.all([loadDevices(), readLive()]);
     } finally {
       setRefreshing(false);
     }
   }
 
   async function runAction(d: Device, service: string) {
-    if (haConfig === "loading" || haConfig === null) return;
-    const cfg = haConfig;
-
-    // HIGH devices: home WiFi + confirm only (lib/ha-actions.ts, shared with the map).
+    // HIGH devices: Face ID or Duo (lib/ha-actions.ts, shared with the map).
     setBusyId(d.id);
     try {
-      if (!(await runHaAction(cfg, d, service))) return;
-      // Re-read the actual state after a short delay so HA has time
-      // to apply the change.
-      setTimeout(async () => {
-        try {
-          const live = await fetchState(cfg, d.entityId);
-          setLiveState((prev) => ({
-            ...prev,
-            [d.entityId]: { state: live.state, attributes: live.attributes },
-          }));
-        } catch {
-          /* swallow — refresh button is still there */
-        }
-      }, 300);
+      if (!(await runHaAction(d, service))) return;
+      // Re-read the actual state after a moment so HA has applied the change.
+      setTimeout(() => void readLive(), 800);
     } finally {
       setBusyId(null);
     }
@@ -307,39 +248,19 @@ export default function Home() {
       <View style={styles.header}>
         <Text style={styles.heading}>Home</Text>
         <View style={styles.headerRight}>
-          {haConfig && haConfig !== "loading" && (
-            <View
-              style={[
-                styles.connBadge,
-                haConfig.isLocal ? styles.connBadgeLocal : styles.connBadgeRemote,
-              ]}
-            >
-              <Ionicons
-                name={haConfig.isLocal ? "wifi" : "cloud-outline"}
-                size={11}
-                color="#fff"
-              />
-              <Text style={styles.connBadgeText}>
-                {haConfig.isLocal ? "LOCAL" : "REMOTE"}
-              </Text>
-            </View>
-          )}
-          {haConfig && haConfig !== "loading" && (
-            <Pressable onPress={refreshAll} hitSlop={12} style={styles.headerBtn}>
-              <Ionicons name="refresh" size={22} color="#735f55" />
-            </Pressable>
-          )}
+          <Pressable onPress={refreshAll} hitSlop={12} style={styles.headerBtn}>
+            <Ionicons name="refresh" size={22} color="#735f55" />
+          </Pressable>
         </View>
       </View>
 
-      {haConfig === "loading" || loading ? (
+      {loading ? (
         <View style={styles.center}>
           <ActivityIndicator />
         </View>
-      ) : haConfig === null ? (
-        <NotConfigured />
       ) : (
         <>
+          {stateError && <Text style={styles.stateError}>Live state unavailable ({stateError}); showing the last sync.</Text>}
           <View style={styles.controls}>
             <Text style={styles.hint}>Long-press to view device on HA</Text>
             <View style={styles.scopeRow}>
@@ -402,7 +323,6 @@ export default function Home() {
                         state={liveState[d.entityId] ?? readState(d)}
                         busy={busyId === d.id}
                         divider={i < areaDevices.length - 1}
-                        isLocal={haConfig.isLocal}
                         onAction={(service) => runAction(d, service)}
                       />
                     ))}
@@ -419,24 +339,12 @@ export default function Home() {
 
 // ── Subcomponents ──────────────────────────────────────────────────────────
 
-function NotConfigured() {
-  return (
-    <View style={styles.center}>
-      <Ionicons name="home-outline" size={36} color="#ccc" />
-      <Text style={styles.notConfiguredText}>
-        Home Assistant is not configured for this build.
-      </Text>
-    </View>
-  );
-}
-
 function DeviceRow({
   device,
   publicBaseUrl,
   state,
   busy,
   divider,
-  isLocal,
   onAction,
 }: {
   device: Device;
@@ -444,15 +352,11 @@ function DeviceRow({
   state: HaState | null;
   busy: boolean;
   divider: boolean;
-  isLocal: boolean;
   onAction: (service: string) => void;
 }) {
   const stateValue = state?.state ?? "unknown";
   const actions = actionsFor(device.domain ?? "", stateValue);
   const isHigh = device.sensitivity === "HIGH";
-  // HIGH actions only enabled when we're on home WiFi. Off-network
-  // taps still surface the explanatory alert via runAction.
-  const highBlocked = isHigh && !isLocal;
 
   // Long-press → open the entity's parent device page in the HA
   // Companion app via `homeassistant://navigate/config/devices/
@@ -510,15 +414,15 @@ function DeviceRow({
             <Pressable
               key={a.service}
               onPress={() => onAction(a.service)}
-              style={[styles.actionBtn, highBlocked && styles.actionBtnDisabled]}
+              style={styles.actionBtn}
             >
               <Ionicons
                 name={a.icon}
                 size={16}
-                color={highBlocked ? "#aaa" : "#735f55"}
+                color="#735f55"
               />
               <Text
-                style={[styles.actionText, highBlocked && styles.actionTextDisabled]}
+                style={styles.actionText}
               >
                 {a.label}
               </Text>
@@ -546,27 +450,11 @@ const styles = StyleSheet.create({
   heading: { fontSize: 28, fontWeight: "600" },
   headerRight: { flexDirection: "row", alignItems: "center", gap: 8 },
   headerBtn: { padding: 4 },
-  connBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-  },
-  connBadgeLocal: { backgroundColor: "#4e5e53" },
-  connBadgeRemote: { backgroundColor: "#a78a4f" },
-  connBadgeText: {
-    color: "#fff",
-    fontSize: 10,
-    fontWeight: "600",
-    letterSpacing: 0.5,
-  },
+  stateError: { marginHorizontal: 20, marginBottom: 8, fontSize: 12, color: "#a15c3a" },
 
   center: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 12 },
   empty: { color: "#888", padding: 24, textAlign: "center" },
 
-  notConfiguredText: { color: "#666", fontSize: 14, textAlign: "center", lineHeight: 20 },
 
   controls: {
     paddingHorizontal: 20,
@@ -643,7 +531,5 @@ const styles = StyleSheet.create({
     borderColor: "#ddd",
     backgroundColor: "#fff",
   },
-  actionBtnDisabled: { borderColor: "#eee", backgroundColor: "#f7f7f7" },
   actionText: { color: "#735f55", fontSize: 13, fontWeight: "500" },
-  actionTextDisabled: { color: "#aaa" },
 });
