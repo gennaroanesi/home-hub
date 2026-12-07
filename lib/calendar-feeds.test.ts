@@ -12,6 +12,9 @@ import {
   feedUsedFor,
   feedUsesOf,
   otherWriteNewFeeds,
+  APP_ONLY,
+  newEventsFeedFor,
+  newEventTarget,
 } from "./calendar-feeds";
 
 const work = { id: "work", ownerMode: "PEOPLE", ownerPersonIds: ["gen"], uses: ["CALENDAR", "SUMMARY"] };
@@ -123,5 +126,37 @@ describe("the feeds screens' helpers", () => {
     });
     expect(describeFeedSync({ errors: ["Work: 404"] }).ok).toBe(false);
     expect(describeFeedSync(null, ["Unauthorized"]).detail).toBe("Unauthorized");
+  });
+});
+
+describe("newEventsFeedFor / newEventTarget", () => {
+  const family = { id: "fam", name: "Family", caldavUrl: "https://caldav/family/", writeNewEvents: true };
+  const baby = { id: "baby", name: "Baby", caldavUrl: "https://caldav/baby/", newEventPersonIds: ["nicky"] };
+  const work = { id: "work", name: "Work", caldavUrl: null, newEventPersonIds: ["gennaro"] }; // read-only: never a target
+  const feeds = [family, baby, work];
+
+  it("sends the baby's events to the Baby calendar", () => {
+    expect(newEventsFeedFor(["nicky"], feeds)?.id).toBe("baby");
+    expect(newEventTarget({ assignedPersonIds: ["nicky"] }, feeds)?.id).toBe("baby");
+  });
+
+  it("sends a parent's, a mix, the household's or nobody's to the general calendar", () => {
+    expect(newEventsFeedFor(["gennaro"], feeds)?.id).toBe("fam");
+    expect(newEventsFeedFor(["cristine", "gennaro"], feeds)?.id).toBe("fam");
+    expect(newEventsFeedFor(["nicky", "cristine"], feeds)?.id).toBe("fam");
+    expect(newEventsFeedFor([], feeds)?.id).toBe("fam");
+    expect(newEventsFeedFor(null, feeds)?.id).toBe("fam");
+  });
+
+  it("lets a pick win over the people's default", () => {
+    expect(newEventTarget({ pushToFeedId: "fam", assignedPersonIds: ["nicky"] }, feeds)?.id).toBe("fam");
+    expect(newEventTarget({ pushToFeedId: APP_ONLY, assignedPersonIds: ["nicky"] }, feeds)).toBeNull();
+  });
+
+  it("skips a paused calendar and settles a person on two calendars by name", () => {
+    expect(newEventsFeedFor(["nicky"], [family, { ...baby, active: false }])?.id).toBe("fam");
+    const aBaby = { ...baby, id: "a", name: "A baby" };
+    expect(newEventsFeedFor(["nicky"], [family, baby, aBaby])?.id).toBe("a");
+    expect(newEventsFeedFor(["nicky"], [aBaby, baby, family])?.id).toBe("a");
   });
 });

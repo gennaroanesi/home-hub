@@ -37,7 +37,7 @@ import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
 import { getClient } from "../lib/amplify";
-import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeed, writableFeeds } from "../../lib/calendar-feeds";
+import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeedFor, writableFeeds } from "../../lib/calendar-feeds";
 import { listAllPages } from "../../lib/list-all";
 import { RECURRENCE_PRESETS } from "../lib/recurrence";
 import { type Person, useAllPeople } from "../lib/use-people";
@@ -167,10 +167,11 @@ export function EventFormModal({
   const isImported = !!event?.feedId && !eventEditable(event, feeds);
   const eventFeed = event?.feedId ? feeds.find((f) => f.id === event.feedId) : null;
   const sharedFeed = eventFeed && isTwoWayFeed(eventFeed) ? eventFeed : null;
-  // An app event can be sent to any two-way calendar, or stay here ("" = not picked yet: the default one).
+  // An app event can be sent to any two-way calendar, or stay here ("" = not
+  // picked: the default for who it's for, e.g. the baby's go to the Baby calendar).
   const [pushTo, setPushTo] = useState("");
   const targets = event?.feedId ? [] : writableFeeds(feeds);
-  const pushTarget = pushTo || newEventsFeed(feeds)?.id || APP_ONLY;
+  const pushTarget = pushTo || newEventsFeedFor(assignedIds, feeds)?.id || APP_ONLY;
 
   useEffect(() => {
     if (!visible) return;

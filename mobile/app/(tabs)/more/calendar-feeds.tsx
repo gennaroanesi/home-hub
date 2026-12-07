@@ -261,6 +261,11 @@ function FeedCard({
           </Text>
         </Text>
       )}
+      {twoWay && (feed.newEventPersonIds ?? []).some(Boolean) && (
+        <Text style={fs.muted}>
+          New events for {(feed.newEventPersonIds ?? []).map((id) => people.find((p) => p.id === id)?.name).filter(Boolean).join(", ") || "someone"} go here.
+        </Text>
+      )}
       {hasError && <Text style={[fs.muted, { color: DANGER }]}>{feed.lastSyncError}</Text>}
       <Text style={styles.url} numberOfLines={1}>
         {feed.url}
@@ -302,6 +307,8 @@ function FeedFormModal({ feed, visible, people, onClose, onSaved }: { feed: Feed
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [owner, setOwner] = useState("ASK");
   const [uses, setUses] = useState<FeedUse[]>([...FEED_USES]);
+  // Two-way feeds: whose new app events go here when no calendar is picked.
+  const [newFor, setNewFor] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -311,6 +318,7 @@ function FeedFormModal({ feed, visible, people, onClose, onSaved }: { feed: Feed
     setColor(feed?.color ?? DEFAULT_COLOR);
     setOwner(feed ? feedOwnerValue(feed) : "ASK");
     setUses(feedUsesOf(feed));
+    setNewFor((feed?.newEventPersonIds ?? []).filter((x): x is string => !!x));
   }, [visible, feed]);
 
   async function save() {
@@ -319,7 +327,7 @@ function FeedFormModal({ feed, visible, people, onClose, onSaved }: { feed: Feed
     setBusy(true);
     try {
       const client = getClient();
-      const fields = { name: name.trim(), url: url.trim(), color, ...feedOwnerFields(owner), uses };
+      const fields = { name: name.trim(), url: url.trim(), color, ...feedOwnerFields(owner), uses, ...(feed && isTwoWayFeed(feed) ? { newEventPersonIds: newFor } : {}) };
       const { errors } = feed ? await client.models.homeCalendarFeed.update({ id: feed.id, ...fields }) : await client.models.homeCalendarFeed.create({ ...fields, active: true });
       if (errors?.length) throw new Error(errors[0].message);
       await onSaved();
@@ -397,6 +405,23 @@ function FeedFormModal({ feed, visible, people, onClose, onSaved }: { feed: Feed
             })}
           </View>
           <Text style={st.hint}>Where they go in the week planner. Assigning a single event still overrides this.</Text>
+
+          {feed && isTwoWayFeed(feed) && (
+            <>
+              <Text style={st.label}>New events for</Text>
+              <View style={st.chipRow}>
+                {people.map((p) => {
+                  const on = newFor.includes(p.id);
+                  return (
+                    <Pressable key={p.id} onPress={() => setNewFor(on ? newFor.filter((x) => x !== p.id) : [...newFor, p.id])} disabled={busy} style={[st.chip, on && st.chipOn]}>
+                      <Text style={[st.chipText, on && st.chipTextOn]}>{p.name}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={st.hint}>An event made in the app for these people goes to this calendar unless you pick another. Anyone else's goes to the calendar marked "Add them here".</Text>
+            </>
+          )}
 
           <Text style={st.label}>Use it in</Text>
           {FEED_USES.map((u) => (

@@ -41,6 +41,8 @@ export interface TwoWayFeed {
   name?: string | null;
   caldavUrl?: string | null;
   writeNewEvents?: boolean | null;
+  /** New app events for these people go here by default (the Baby calendar: the baby). */
+  newEventPersonIds?: (string | null)[] | null;
   active?: boolean | null;
 }
 
@@ -74,6 +76,25 @@ export function newEventsFeed<F extends TwoWayFeed>(feeds: F[]): F | null {
   return feeds.find((f) => f.active !== false && isTwoWayFeed(f) && f.writeNewEvents === true) ?? null;
 }
 
+/**
+ * The calendar a new app event for these people goes to when none is picked:
+ * the two-way calendar named for them (`newEventPersonIds`) when they all
+ * share one, else the general one (`newEventsFeed`). A mix (the baby and a
+ * parent), the household or nobody takes the general one. A person named on
+ * two calendars takes the first by name, so the answer never depends on
+ * load order.
+ */
+export function newEventsFeedFor<F extends TwoWayFeed>(personIds: (string | null)[] | null | undefined, feeds: F[]): F | null {
+  const people = [...new Set((personIds ?? []).filter((x): x is string => !!x))];
+  if (people.length) {
+    const named = writableFeeds(feeds).sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "") || a.id.localeCompare(b.id));
+    const feedOf = (p: string) => named.find((f) => (f.newEventPersonIds ?? []).includes(p)) ?? null;
+    const first = feedOf(people[0]);
+    if (first && people.every((p) => feedOf(p) === first)) return first;
+  }
+  return newEventsFeed(feeds);
+}
+
 /** `homeCalendarEvent.pushToFeedId` for "keep it in the app". */
 export const APP_ONLY = "APP_ONLY";
 
@@ -84,12 +105,16 @@ export function writableFeeds<F extends TwoWayFeed>(feeds: F[]): F[] {
 
 /**
  * Where an event made in the app goes: the calendar picked on it
- * (`pushToFeedId`), none for APP_ONLY, else the feed marked writeNewEvents.
- * A picked calendar that's gone or no longer two-way keeps it in the app.
+ * (`pushToFeedId`), none for APP_ONLY, else the default for the people it's
+ * for (`newEventsFeedFor`). A picked calendar that's gone or no longer
+ * two-way keeps it in the app.
  */
-export function newEventTarget<F extends TwoWayFeed>(event: { pushToFeedId?: string | null }, feeds: F[]): F | null {
+export function newEventTarget<F extends TwoWayFeed>(
+  event: { pushToFeedId?: string | null; assignedPersonIds?: (string | null)[] | null },
+  feeds: F[],
+): F | null {
   const picked = event.pushToFeedId?.trim();
-  if (!picked) return newEventsFeed(feeds);
+  if (!picked) return newEventsFeedFor(event.assignedPersonIds, feeds);
   if (picked === APP_ONLY) return null;
   return writableFeeds(feeds).find((f) => f.id === picked) ?? null;
 }

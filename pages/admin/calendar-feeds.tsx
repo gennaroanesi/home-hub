@@ -60,6 +60,8 @@ export default function CalendarFeedsPage() {
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [owner, setOwner] = useState("ASK");
   const [uses, setUses] = useState<string[]>([...FEED_USES]);
+  // Two-way feeds: whose new app events go here when no calendar is picked.
+  const [newFor, setNewFor] = useState<string[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
 
   useEffect(() => {
@@ -102,6 +104,7 @@ export default function CalendarFeedsPage() {
     setColor(feed.color ?? DEFAULT_COLOR);
     setOwner(feedOwnerValue(feed));
     setUses(feedUsesOf(feed));
+    setNewFor((feed.newEventPersonIds ?? []).filter((x): x is string => !!x));
     modal.onOpen();
   }
 
@@ -114,7 +117,7 @@ export default function CalendarFeedsPage() {
       addToast({ title: "Pick at least one place to use it (or pause the feed)", color: "warning" });
       return;
     }
-    const settings = { ...feedOwnerFields(owner), uses };
+    const settings = { ...feedOwnerFields(owner), uses, ...(editing && isTwoWayFeed(editing) ? { newEventPersonIds: newFor } : {}) };
     try {
       if (editing) {
         const { errors } = await client.models.homeCalendarFeed.update({
@@ -338,6 +341,12 @@ export default function CalendarFeedsPage() {
                         </button>
                       </p>
                     )}
+                    {isTwoWayFeed(feed) && (feed.newEventPersonIds ?? []).some(Boolean) && (
+                      <p className="text-xs text-default-500 mt-0.5">
+                        New events for{" "}
+                        {(feed.newEventPersonIds ?? []).map((id) => people.find((p) => p.id === id)?.name).filter(Boolean).join(", ") || "someone"} go here.
+                      </p>
+                    )}
                     <p className="text-xs mt-1 flex items-center gap-3">
                       {/* Only iCloud subscriptions can be linked; a two-way one can always be changed or undone. */}
                       {(canLinkToICloud(feed) || isTwoWayFeed(feed)) && (
@@ -429,6 +438,22 @@ export default function CalendarFeedsPage() {
                     ))}
                     <Radio value="HOUSEHOLD">Household</Radio>
                   </RadioGroup>
+                  {editing && isTwoWayFeed(editing) && (
+                    <CheckboxGroup
+                      label="New events for"
+                      value={newFor}
+                      onValueChange={setNewFor}
+                      description="An event made in the app for these people goes to this calendar unless you pick another. Anyone else's goes to the calendar marked “Add them here”."
+                      size="sm"
+                      orientation="horizontal"
+                    >
+                      {people.map((p) => (
+                        <Checkbox key={p.id} value={p.id}>
+                          {p.name}
+                        </Checkbox>
+                      ))}
+                    </CheckboxGroup>
+                  )}
                   <CheckboxGroup
                     label="Use it in"
                     value={uses}

@@ -30,7 +30,7 @@ import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { buildReminderDefaultsForEvent } from "@/lib/reminder-defaults";
 import { callOp } from "@/lib/ops-client";
-import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeed, writableFeeds } from "@/lib/calendar-feeds";
+import { APP_ONLY, eventEditable, isTwoWayFeed, newEventsFeedFor, writableFeeds } from "@/lib/calendar-feeds";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { ShareLinkButton } from "@/components/share-link";
@@ -83,7 +83,9 @@ export function EventModal({
     tripId: "",
     recurrence: "",
     feedId: "" as string, // non-empty = imported; form is read-only
-    pushToFeedId: "" as string, // an app event: the two-way calendar it's sent to, or APP_ONLY
+    // An app event: the two-way calendar picked for it, or APP_ONLY; "" = not
+    // picked, so it follows who the event is for (newEventsFeedFor).
+    pushToFeedId: "" as string,
   });
 
   useEffect(() => {
@@ -105,7 +107,7 @@ export function EventModal({
         tripId: "",
         recurrence: "",
         feedId: "",
-        pushToFeedId: newEventsFeed(feeds)?.id ?? APP_ONLY,
+        pushToFeedId: "",
       });
       return;
     }
@@ -125,11 +127,15 @@ export function EventModal({
       tripId: event.tripId ?? "",
       recurrence: event.recurrence ?? "",
       feedId: event.feedId ?? "",
-      pushToFeedId: (event as any).pushToFeedId || (newEventsFeed(feeds)?.id ?? APP_ONLY),
+      pushToFeedId: (event as any).pushToFeedId || "",
     });
     // defaults only matter when the modal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, event]);
+
+  // The calendar an app event is sent to: the one picked, else the default
+  // for the people it's for (the baby's go to the Baby calendar).
+  const pushTarget = eventForm.pushToFeedId || newEventsFeedFor(eventForm.assignedPersonIds, feeds)?.id || APP_ONLY;
 
   // Core save — creates or updates the event and returns its id.
   // Used both by the Save/Create button (saveEvent) and by the
@@ -177,7 +183,9 @@ export function EventModal({
       tripId: eventForm.tripId || null,
       recurrence: eventForm.recurrence || null,
       // Only an app event picks its calendar; a feed's event stays in its own.
-      ...(eventForm.feedId ? {} : { pushToFeedId: eventForm.pushToFeedId || null }),
+      // Opened without the calendars (feeds not passed), it leaves the pick
+      // alone: a new event then takes the default for its people on the server.
+      ...(eventForm.feedId || !writableFeeds(feeds).length ? {} : { pushToFeedId: pushTarget }),
     };
     try {
       const result = eventForm.id
@@ -272,9 +280,12 @@ export function EventModal({
                   label="Calendar"
                   size="sm"
                   disallowEmptySelection
-                  selectedKeys={[eventForm.pushToFeedId || APP_ONLY]}
+                  selectedKeys={[pushTarget]}
                   onChange={(e) => e.target.value && setEventForm((f) => ({ ...f, pushToFeedId: e.target.value }))}
-                  description={eventForm.pushToFeedId && eventForm.pushToFeedId !== APP_ONLY ? "Also added to that calendar, and kept in step with it." : "Stays in Home Hub only."}
+                  description={
+                    (eventForm.pushToFeedId ? "" : "Follows who it's for until you pick one. ") +
+                    (pushTarget !== APP_ONLY ? "Also added to that calendar, and kept in step with it." : "Stays in Home Hub only.")
+                  }
                 >
                   {[...targets.map((f) => <SelectItem key={f.id}>{f.name}</SelectItem>), <SelectItem key={APP_ONLY}>Only in Home Hub</SelectItem>]}
                 </Select>

@@ -1880,6 +1880,10 @@ const schema = a
         caldavUrl: a.string(),
         // Events created in the app go to this calendar (one feed at most).
         writeNewEvents: a.boolean(),
+        // Two-way: new app events for these people go here instead when no
+        // calendar is picked (the Baby calendar: the baby). newEventsFeedFor,
+        // lib/calendar-feeds.ts.
+        newEventPersonIds: a.id().array(),
       })
       .authorization((allow) => [
         allow.group("home-users"),

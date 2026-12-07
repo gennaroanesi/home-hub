@@ -10583,6 +10583,14 @@
               "isRequired": false,
               "attributes": []
             },
+            "newEventPersonIds": {
+              "name": "newEventPersonIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
             "createdAt": {
               "name": "createdAt",
               "isArray": false,

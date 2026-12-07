@@ -43,7 +43,7 @@ const Fields = {
   location: Location.nullable().optional(),
   url: z.string().nullable().optional(),
   tripId: z.string().nullable().optional().describe("The trip it belongs to; null or '' unlinks"),
-  pushToFeedId: z.string().nullable().optional().describe("App events only: a two-way calendar's feed id, APP_ONLY, or null for the default"),
+  pushToFeedId: z.string().nullable().optional().describe("App events only: a two-way calendar's feed id, APP_ONLY, or null for the default: the calendar set for the people it's for (the baby's Baby calendar), else the general one"),
   reminderMinutes: z.number().int().min(0).max(60 * 24 * 30).nullable().optional().describe("Remind this many minutes before it starts; null removes that reminder"),
 };
 type Input = { eventId?: string } & { [K in keyof typeof Fields]?: z.infer<(typeof Fields)[K]> };
@@ -180,7 +180,7 @@ export const createEvent = defineOp({
   description:
     "Create a calendar event. location can be a place name. reminderMinutes adds a reminder that long before it starts " +
     "(to the one person it's for, else the household). tripId links it to a trip. pushToFeedId picks the calendar it's written to " +
-    "(a two-way calendar or APP_ONLY; leave it out for the default).",
+    "(a two-way calendar or APP_ONLY; leave it out for the default, which follows who it's for: e.g. the baby's events go to the Baby calendar).",
   input: z.object({ ...Fields, title: z.string().min(1), startAt: z.string() }),
   output: Out,
   run: (ctx, input) => saveEventRow(ctx, input),
