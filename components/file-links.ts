@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "react";
 
-import { isAppLinkableKey } from "@/lib/file-link-keys";
+import { fileLinkQueries, isAppLinkableKey } from "@/lib/file-link-keys";
 
 export interface FileLinks {
   links: Record<string, string>;
@@ -14,13 +14,12 @@ export interface FileLinks {
   expiresAt: number;
 }
 
-const BATCH = 100;
-
 export async function fetchFileLinks(keys: string[]): Promise<FileLinks> {
   const wanted = [...new Set(keys.filter(isAppLinkableKey))];
   const out: FileLinks = { links: {}, expiresAt: Number.MAX_SAFE_INTEGER };
-  for (let i = 0; i < wanted.length; i += BATCH) {
-    const qs = wanted.slice(i, i + BATCH).map((k) => `key=${encodeURIComponent(k)}`).join("&");
+  // Several short requests rather than one long URL: the firewall refuses
+  // a query string over 2 KB (fileLinkQueries).
+  for (const qs of fileLinkQueries(wanted)) {
     const res = await fetch(`/api/files/link?${qs}`);
     const body = await res.json().catch(() => ({}));
     if (!res.ok || !body.links) throw new Error(body.error ?? `Couldn't get a link to the file (${res.status})`);

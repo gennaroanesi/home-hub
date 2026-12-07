@@ -5,6 +5,7 @@
 // Links last 15 minutes; callers refetch when they're close to expiry.
 
 import { authedFetch } from "./authed-fetch";
+import { fileLinkQueries } from "../../lib/file-link-keys";
 
 const WEB_BASE_URL =
   process.env.EXPO_PUBLIC_WEB_BASE_URL ?? "https://home.cristinegennaro.com";
@@ -22,7 +23,18 @@ export function fileLinksFresh(f: FileLinks | null, keys: string[], now = Date.n
 
 export async function fetchFileLinks(keys: string[]): Promise<FileLinks> {
   if (keys.length === 0) return { links: {}, expiresAt: Number.MAX_SAFE_INTEGER };
-  const qs = keys.map((k) => `key=${encodeURIComponent(k)}`).join("&");
+  // Several short requests rather than one long URL: the site's firewall
+  // answers a query string over 2 KB with a 403 (fileLinkQueries).
+  const out: FileLinks = { links: {}, expiresAt: Number.MAX_SAFE_INTEGER };
+  for (const qs of fileLinkQueries(keys)) {
+    const part = await fetchLinkBatch(qs);
+    Object.assign(out.links, part.links);
+    out.expiresAt = Math.min(out.expiresAt, part.expiresAt);
+  }
+  return out;
+}
+
+async function fetchLinkBatch(qs: string): Promise<FileLinks> {
   let res: Response;
   try {
     res = await authedFetch(`${WEB_BASE_URL}/api/files/link?${qs}`);
