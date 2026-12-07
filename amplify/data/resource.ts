@@ -2086,8 +2086,7 @@ const schema = a
         // Sensitivity tier, set manually per device during enrollment.
         // Drives the risk matrix in lib/devicePolicy.ts. Only a mirror for
         // the pages: the enforced tier is lib/device-tiers-server.ts (Secrets
-        // Manager), written by /api/devices/sensitivity after Duo. (A
-        // field-level rule here exceeded CloudFormation's per-deploy limit.)
+        // Manager), written by /api/devices/sensitivity after Duo.
         sensitivity: a.enum(["READ_ONLY", "LOW", "MEDIUM", "HIGH"]),
         // Whether this device appears on the /devices dashboard. Auto-set
         // to true for climate/lock/cover/camera domains on first sync.
