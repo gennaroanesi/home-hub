@@ -98,6 +98,18 @@ export function advanceByCadence(iso: string, cadence: Cadence, anchorDate?: str
   return iso;
 }
 
+/** One step of a cadence backwards (the inverse of advanceByCadence). ONCE returns the same date. */
+export function retreatByCadence(iso: string, cadence: Cadence, anchorDate?: string | null): string {
+  const step = CADENCE_MONTH_STEP[cadence];
+  if (step != null) {
+    const anchorDay = Number((anchorDate ?? iso).split("-")[2]);
+    return addMonthsAnchored(iso, -step, anchorDay);
+  }
+  if (cadence === "WEEKLY") return addDays(iso, -7);
+  if (cadence === "BIWEEKLY") return addDays(iso, -14);
+  return iso;
+}
+
 /**
  * The day-of-month anchor a monthly-ish schedule keeps: the last day of
  * every month when it says so (a 31st anchor clamps to 28/29/30), else its

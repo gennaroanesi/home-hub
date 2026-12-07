@@ -2,7 +2,7 @@
 // projecting an account's balance forward from its schedules. Matching is
 // ported from gennaroanesi.com (components/finance/recurring-match.ts).
 
-import { addDays, advanceByCadence, monthlyAnchor, occurrencesBetween, type Cadence } from "./dates";
+import { addDays, advanceByCadence, monthlyAnchor, occurrencesBetween, retreatByCadence, type Cadence } from "./dates";
 import { patternMatches } from "./categories";
 import type { RecurringLike, TxLike } from "./types";
 
@@ -38,10 +38,42 @@ export function isScheduleLive(rule: RecurringLike, todayIso: string): boolean {
 }
 
 /**
+ * The schedule's due date nearest `txDate`, walking its cadence backwards
+ * from the next due date (never before its start date). For scoring a past
+ * payment against the occurrence it paid.
+ */
+export function nearestDueDate(rule: RecurringLike, txDate: string): string | null {
+  const seed = rule.nextDate ?? rule.startDate;
+  if (!seed) return null;
+  const cadence = (rule.cadence ?? "MONTHLY") as Cadence;
+  if (cadence === "ONCE" || txDate >= seed) return seed;
+  const anchor = monthlyAnchor(rule);
+  // Step back until the due date is on or before the payment (not past the start).
+  let cur = seed;
+  for (let guard = 0; guard < 500 && cur > txDate; guard++) {
+    const prev = retreatByCadence(cur, cadence, anchor);
+    if (prev >= cur || (rule.startDate && prev < rule.startDate)) return cur;
+    cur = prev;
+  }
+  // The payment sits between cur and the next one: whichever is closer.
+  const after = advanceByCadence(cur, cadence, anchor);
+  return absDays(after, txDate) < absDays(cur, txDate) ? after : cur;
+}
+
+export type ScoreOptions = {
+  /**
+   * Score against any occurrence, not only the next one: for finding a
+   * schedule's past payments by hand (the Scheduled page's Find payments).
+   * The sync never sets it, so an already-paid occurrence isn't relinked.
+   */
+  anyOccurrence?: boolean;
+};
+
+/**
  * Score how likely `tx` is an occurrence of `rule`. 0 = impossible (other
  * account, other direction, pattern miss, amount far off).
  */
-export function scoreMatch(tx: TxLike, rule: RecurringLike): { score: number; reasons: string[] } {
+export function scoreMatch(tx: TxLike, rule: RecurringLike, opts: ScoreOptions = {}): { score: number; reasons: string[] } {
   const none = { score: 0, reasons: [] };
   const txAmt = tx.amount ?? 0;
   const ruleAmt = rule.amount ?? 0;
@@ -68,9 +100,9 @@ export function scoreMatch(tx: TxLike, rule: RecurringLike): { score: number; re
   else if (hasPattern && pct < 0.75) (score += 5), reasons.push("amount within 75%");
   else return none;
 
-  const due = rule.nextDate ?? rule.startDate;
+  const due = opts.anyOccurrence && tx.date ? nearestDueDate(rule, tx.date) : rule.nextDate ?? rule.startDate;
   // Well before the next due date: an occurrence that's already been paid.
-  if (tx.date && due && tx.date < due && absDays(tx.date, due) > halfPeriodDays(rule.cadence)) return none;
+  if (!opts.anyOccurrence && tx.date && due && tx.date < due && absDays(tx.date, due) > halfPeriodDays(rule.cadence)) return none;
   if (tx.date && due) {
     const d = absDays(tx.date, due);
     if (d === 0) (score += 25), reasons.push("on the due date");
@@ -92,9 +124,9 @@ export function scoreMatch(tx: TxLike, rule: RecurringLike): { score: number; re
   return { score, reasons };
 }
 
-export function findScheduleMatches<R extends RecurringLike>(tx: TxLike, rules: R[], minScore = MATCH_SUGGEST_THRESHOLD) {
+export function findScheduleMatches<R extends RecurringLike>(tx: TxLike, rules: R[], minScore = MATCH_SUGGEST_THRESHOLD, opts: ScoreOptions = {}) {
   return rules
-    .map((rule) => ({ rule, ...scoreMatch(tx, rule) }))
+    .map((rule) => ({ rule, ...scoreMatch(tx, rule, opts) }))
     .filter((m) => m.score >= minScore)
     .sort((a, b) => b.score - a.score);
 }

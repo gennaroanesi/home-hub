@@ -3,7 +3,7 @@ import { categoryParts, classify, effectiveCategory, parseLineItems, rulesFromDb
 import { addMonthsAnchored, monthRange, occurrencesBetween, todayIso } from "./dates";
 import { budgetTransactions, isRefund, spendByCategory, totalOutflow, filterBudgetView, householdBudget, planBudgetChange, resolveBudgetLines, validateBudgetHistory, budgetedForRange, linesForWindow, applyKeepLines, type BudgetLine } from "./budget";
 import { budgetAccounts, budgetRows } from "./accounts";
-import { findScheduleMatches, planScheduleLinks, lowestPoint, nextDateAfter, nextDueAfterPaid, projectBalance, upcomingEvents } from "./recurring";
+import { findScheduleMatches, nearestDueDate, planScheduleLinks, lowestPoint, nextDateAfter, nextDueAfterPaid, projectBalance, upcomingEvents } from "./recurring";
 import { goalProgress, milestoneViews } from "./goals";
 import { canTakeRuleLedger, canTakeScheduleLedger } from "./ledger";
 import { buildDedupIndex, desiredHoldingsFromSf, diffHoldings, holdingKeyOf, markSelfTransfers, reconcileDraft, sfTxToDraft, syncedTransactionId, type TxDraft } from "./sync-engine";
@@ -608,5 +608,25 @@ describe("income by category, invested income, keep", () => {
     const rows = [...txs, { id: "buy", accountId: "brk", date: "2026-11-18", amount: -14500, category: "Transfer", status: "POSTED" }, { id: "div", accountId: "brk", date: "2026-11-18", amount: 12, category: "Dividends", status: "POSTED" }];
     expect(budgetRows(rows, accounts).map((t) => t.id)).toEqual(["p1", "v1", "d1"]);
     expect(budgetAccounts(accounts).map((a) => a.id)).toEqual(["chk", "brk"]);
+  });
+});
+
+describe("finding a schedule's past payments", () => {
+  const mortgage = { id: "m", accountId: "chk", amount: -3650, cadence: "MONTHLY", startDate: "2025-02-01", nextDate: "2027-01-01", description: "Mortgage", active: true };
+  const paid = { id: "t", accountId: "chk", amount: -3650, date: "2026-11-01", description: "ROCKET MORTGAGE PAYMENT" };
+
+  it("the due date nearest a payment, stepping back from the next one", () => {
+    expect(nearestDueDate(mortgage as any, "2026-11-01")).toBe("2026-11-01");
+    expect(nearestDueDate(mortgage as any, "2026-10-29")).toBe("2026-11-01");
+    expect(nearestDueDate(mortgage as any, "2026-10-03")).toBe("2026-10-01");
+    expect(nearestDueDate(mortgage as any, "2027-01-02")).toBe("2027-01-01");
+    expect(nearestDueDate(mortgage as any, "2024-06-01")).toBe("2025-02-01");
+  });
+
+  it("the sync skips a payment from two months back, Find payments doesn't", () => {
+    expect(findScheduleMatches(paid as any, [mortgage as any], 1)).toEqual([]);
+    const [m] = findScheduleMatches(paid as any, [mortgage as any], 1, { anyOccurrence: true });
+    expect(m.reasons).toContain("amount exact");
+    expect(m.reasons).toContain("on the due date");
   });
 });

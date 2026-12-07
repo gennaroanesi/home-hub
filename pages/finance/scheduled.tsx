@@ -620,7 +620,8 @@ function MatchModal({ schedule, accounts, onClose, onLinked }: { schedule: Sched
         const out = txs
           .filter((t) => !t.recurringId && t.status !== "PENDING")
           .map((tx) => {
-            const m = findScheduleMatches(tx, [schedule], 1)[0];
+            // Past payments: score each against the due date nearest it, not the next one.
+            const m = findScheduleMatches(tx, [schedule], 1, { anyOccurrence: true })[0];
             return { tx, score: m?.score ?? 0, reasons: m?.reasons ?? [] };
           })
           .filter((c) => c.score > 0)
