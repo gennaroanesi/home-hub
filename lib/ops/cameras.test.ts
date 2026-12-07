@@ -41,7 +41,7 @@ function fakeCtx(seed: Record<string, any[]>, faces: { enrolled?: FaceSearch; vi
       storeFromUrl: async () => "",
       copyUpload: async () => "",
       storeBytes: async (_img, prefix) => `${prefix}snap-${++n}.jpg`,
-      copyObject: async (_k, prefix) => `${prefix}copy.jpg`,
+      copyStored: async (_k, prefix) => `${prefix}copy.jpg`,
       deleteObject: async (k) => void log.deletedFiles.push(k),
     },
     cameras: {

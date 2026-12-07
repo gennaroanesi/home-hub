@@ -468,9 +468,9 @@ export const updateCameraVisitor = defineOp({
     patch.name = name;
     patch.status = name ? "NAMED" : v.status === "NAMED" ? "FREQUENT" : (v.status ?? "UNKNOWN");
     // Kept from now on: give them a photo of their own (event snapshots go after 90 days).
-    if (name && !v.photoKey && v.lastEventId && ctx.storage.copyObject) {
+    if (name && !v.photoKey && v.lastEventId && ctx.storage.copyStored) {
       const { data: last } = await ctx.client.models.homeCameraEvent.get({ id: v.lastEventId });
-      if (last?.snapshotKey) patch.photoKey = await ctx.storage.copyObject(last.snapshotKey, VISITORS_PREFIX).catch(() => null);
+      if (last?.snapshotKey) patch.photoKey = await ctx.storage.copyStored(last.snapshotKey, VISITORS_PREFIX).catch(() => null);
     }
     const { data, errors } = await ctx.client.models.homeCameraVisitor.update(patch);
     if (errors?.length) throw new Error(errors[0].message);

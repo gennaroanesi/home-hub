@@ -107,7 +107,14 @@ function pickPerson(people: any[], id: string | undefined, name: string | undefi
 }
 
 /** Stores a contact picture from an https link or an API upload; returns its key. */
-async function storePhoto(ctx: OpContext, input: { imageUrl?: string; s3Key?: string }): Promise<string> {
+async function storePhoto(ctx: OpContext, input: { imageUrl?: string; s3Key?: string; photoFromMessage?: number }): Promise<string> {
+  if (input.photoFromMessage != null) {
+    const keys = ctx.messageImageKeys ?? [];
+    const key = keys[input.photoFromMessage - 1];
+    if (!key) throw new OpError(keys.length ? `photoFromMessage must be 1–${keys.length}` : "No photo came with this message");
+    if (!ctx.storage.copyStored) throw new OpError("photoFromMessage only works in chat");
+    return ctx.storage.copyStored(key, PEOPLE_PREFIX);
+  }
   if (input.imageUrl) return ctx.storage.storeFromUrl(input.imageUrl.trim(), PEOPLE_PREFIX);
   return ctx.storage.copyUpload(input.s3Key!.trim(), PEOPLE_PREFIX);
 }
@@ -148,7 +155,7 @@ export const saveContact = defineOp({
   domain: "contacts",
   access: "write",
   description:
-    "Add a person to the contact book or change one. Without contactId it creates one (name required) and refuses a name that already exists. With contactId it updates only what's given; null clears a field. Picture: imageUrl (an https link the server downloads) or s3Key (from POST /uploads after PUTting the image there) sets or replaces it, on create or update; removePhoto clears it. Household members can't be changed here.",
+    "Add a person to the contact book or change one. Without contactId it creates one (name required) and refuses a name that already exists. With contactId it updates only what's given; null clears a field. Picture: when someone sends a photo of the person in chat and wants it on their contact, that's their profile picture: pass photoFromMessage (not attach_file). Or imageUrl (an https link the server downloads) or s3Key (from POST /uploads after PUTting the image there) sets or replaces it, on create or update; removePhoto clears it. Household members can't be changed here.",
   input: z.object({
     contactId: z.string().optional(),
     name: z.string().optional(),
@@ -159,6 +166,7 @@ export const saveContact = defineOp({
     notes: z.string().nullable().optional(),
     imageUrl: z.string().optional().describe("https link to a picture of them; downloaded and stored as their profile picture (JPEG, PNG, WebP, HEIC or GIF, up to 10 MB)."),
     s3Key: z.string().optional().describe("Key returned by POST /uploads after the picture was PUT there; becomes their profile picture."),
+    photoFromMessage: z.number().int().min(1).optional().describe("Chat: the photo sent with this message (1 = first image) becomes their profile picture."),
     removePhoto: z.boolean().optional().describe("true removes the profile picture."),
     photoKey: z.string().optional().describe("App screens: a picture already uploaded under home/people/; becomes their profile picture."),
     color: z.string().nullable().optional().describe("Their color in the app, e.g. #3a5068"),
@@ -171,8 +179,8 @@ export const saveContact = defineOp({
       (["name", "circle", "birthday", "phoneNumber", "email", "notes", "color", "emoji"] as const).filter((k) => input[k] !== undefined).map((k) => [k, typeof input[k] === "string" ? (input[k] as string).trim() || null : input[k]]),
     );
     if (input.photoKey && !input.photoKey.startsWith(PEOPLE_PREFIX)) throw new OpError(`photoKey must be under ${PEOPLE_PREFIX}`);
-    const photoSources = [input.imageUrl, input.s3Key, input.photoKey, input.removePhoto ? true : undefined].filter((x) => x !== undefined && x !== "");
-    if (photoSources.length > 1) throw new OpError("Send one of imageUrl, s3Key, photoKey or removePhoto");
+    const photoSources = [input.imageUrl, input.s3Key, input.photoKey, input.photoFromMessage, input.removePhoto ? true : undefined].filter((x) => x !== undefined && x !== "");
+    if (photoSources.length > 1) throw new OpError("Send one of imageUrl, s3Key, photoKey, photoFromMessage or removePhoto");
     if (input.removePhoto && !input.contactId) throw new OpError("removePhoto needs contactId");
     if (input.contactId) {
       const { data: p } = await ctx.client.models.homePerson.get({ id: input.contactId });

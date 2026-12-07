@@ -27,6 +27,7 @@ import { listAllPages } from "@/lib/list-all";
 import { isHouseholdMember } from "@/lib/household";
 import { useUrlDetail, useUrlList, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
+import { useFileLinks } from "@/components/file-links";
 import { SearchSelect, type SearchOption } from "@/components/search-select";
 import { CAMERA_KINDS, type CameraKind } from "@/lib/cameras";
 
@@ -37,30 +38,6 @@ type Visitor = OpOutput<"list_camera_visitors">["visitors"][number];
 
 const KIND_LABEL: Record<CameraKind, string> = { RING: "Rings", PERSON: "People", PACKAGE: "Packages", VEHICLE: "Vehicles", ANIMAL: "Animals", MOTION: "Motion" };
 const DAY_OPTIONS = ["1", "7", "30", "90"];
-
-/** Signed links for home/cameras/ keys, refreshed when keys change (they last 15 minutes). */
-function useFileLinks(keys: string[]): Record<string, string> {
-  const [links, setLinks] = useState<Record<string, string>>({});
-  const want = useMemo(() => [...new Set(keys.filter(Boolean))].sort().join("|"), [keys]);
-  useEffect(() => {
-    const list = want ? want.split("|") : [];
-    const missing = list.filter((k) => !links[k]);
-    if (!missing.length) return;
-    let alive = true;
-    (async () => {
-      for (let i = 0; i < missing.length; i += 100) {
-        const qs = missing.slice(i, i + 100).map((k) => `key=${encodeURIComponent(k)}`).join("&");
-        const res = await fetch(`/api/files/link?${qs}`).catch(() => null);
-        const body = res?.ok ? await res.json().catch(() => null) : null;
-        if (alive && body?.links) setLinks((l) => ({ ...l, ...body.links }));
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [want]); // eslint-disable-line react-hooks/exhaustive-deps
-  return links;
-}
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const dayLabel = (iso: string) => {
@@ -147,7 +124,8 @@ export default function CamerasPage() {
     return out;
   }, [shown]);
 
-  const links = useFileLinks([...shown.slice(0, 200).map((e) => e.snapshotKey ?? ""), ...visitors.map((v) => v.photoKey ?? "")]);
+  const linkKeys = useMemo(() => [...shown.slice(0, 200).map((e) => e.snapshotKey ?? ""), ...visitors.map((v) => v.photoKey ?? "")].filter(Boolean), [shown, visitors]);
+  const links = useFileLinks(linkKeys);
 
   const removeEvent = async (e: CameraEvent) => {
     const r = await callOp(client, "delete_camera_event", { eventId: e.id });

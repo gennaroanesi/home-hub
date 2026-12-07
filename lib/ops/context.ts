@@ -11,10 +11,10 @@ export interface OpImageStorage {
   storeFromUrl(url: string, prefix: string): Promise<string>;
   /** Copies an image an API client uploaded via POST /uploads (home/inventory/…). */
   copyUpload(uploadKey: string, prefix: string): Promise<string>;
+  /** Copies a file the app already holds (a photo sent with Janet's message, `messageImageKeys`; a camera visitor's kept photo). */
+  copyStored?(key: string, prefix: string): Promise<string>;
   /** Stores image bytes already in hand (a small base64 image from the API). */
   storeBytes?(img: { data: Buffer; contentType: string }, prefix: string): Promise<string>;
-  /** Copies a stored file under another prefix (a camera visitor's kept photo). */
-  copyObject?(key: string, prefix: string): Promise<string>;
   /** Deletes a stored file (lib/ops/deletes.ts, only its own prefixes). */
   deleteObject?(key: string): Promise<void>;
 }
