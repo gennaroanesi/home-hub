@@ -87,4 +87,17 @@ describe("Amplify backend", () => {
       }
     }
   });
+  it("writes the data stack's template without indentation", { timeout: 10_000 }, () => {
+    // backend.ts sets the data stack's _suppressTemplateIndentation: indented,
+    // its template is ~850 KB of CloudFormation's 1 MB limit. If an
+    // aws-cdk-lib update renames the field, this catches it.
+    const dataTemplate = readdirSync(CDK_OUT).find((f) => /data[0-9A-F]{8}\.nested\.template\.json$/.test(f));
+    expect(dataTemplate).toBeDefined();
+    const text = readFileSync(join(CDK_OUT, dataTemplate!), "utf-8");
+    expect(text).not.toContain("\n");
+    // The model stacks keep their formatting, so this doesn't put them in a deploy.
+    const modelTemplate = readdirSync(CDK_OUT).find((f) => /homeTask[0-9A-F]{8}\.nested\.template\.json$/.test(f));
+    expect(modelTemplate).toBeDefined();
+    expect(readFileSync(join(CDK_OUT, modelTemplate!), "utf-8")).toContain("\n");
+  });
 });

@@ -120,6 +120,16 @@ for (const [key, desc] of Object.entries(lambdaDescriptions)) {
 
 const dataStack = Stack.of(backend.data.resources.tables["homeTask"]);
 
+// The data stack's own template (every model's nested-stack resource, the
+// resolvers' wiring, the Lambdas placed in it) is ~850 KB of CloudFormation's
+// 1 MB limit when indented. Write it without indentation (~half the size).
+// Only this stack: the context flag would also rewrite the ~96 model stacks'
+// templates, putting each one in the next deploy's change set (see
+// CLAUDE.md, "Deploy limit"). Amplify builds the stack, so the constructor
+// prop isn't ours to pass; this is the field it sets, read at synth time.
+// tests/amplify-synth.test.ts fails if a library update stops honoring it.
+(backend.data.stack as unknown as { _suppressTemplateIndentation: boolean })._suppressTemplateIndentation = true;
+
 // ── Agent Lambda — Anthropic API + DynamoDB + Scheduler ─────────────────────
 
 // EventBridge Scheduler role for the home-scheduler lambda (SNS SMS). Kept
