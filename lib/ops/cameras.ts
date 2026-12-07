@@ -18,6 +18,9 @@ import {
   CAMERA_KINDS,
   cameraKind,
   cameraLabel,
+  cleanAttributes,
+  confirmDetection,
+  labelsText,
   eventCutoff,
   eventSummary,
   FREQUENT_DAYS,
@@ -32,6 +35,7 @@ import {
   visitorExpired,
   VISITOR_KEEP_DAYS,
   type CameraKind,
+  type ImageLabel,
   type VisitorStatus,
   type Who,
 } from "../cameras";
@@ -41,7 +45,7 @@ import { removeCameraEvent, removeCameraVisitor } from "./deletes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-const EVENT_FIELDS = "id camera cameraName area kind occurredAt month snapshotKey personId visitorId similarity faceCount problem summary notified";
+const EVENT_FIELDS = "id camera cameraName area kind occurredAt month snapshotKey personId visitorId similarity faceCount problem confirmed labels haAttributes summary notified";
 const EVENTS_PREFIX = "home/cameras/events/";
 const VISITORS_PREFIX = "home/cameras/visitors/";
 const DAY_MS = 86_400_000;
@@ -211,7 +215,20 @@ const EventOut = z.object({
   snapshotKey: z.string().nullable(),
   snapshotLink: z.string().nullable().describe("Signed link to the snapshot, valid 15 minutes; null where it can't be signed"),
   problem: z.string().nullable().describe("What went wrong getting the picture or the face (wrong camera name, storage…); null when nothing did"),
+  confirmed: z.boolean().nullable().describe("Whether the picture shows what Unifi detected; false = nothing seen (a false detection or a late picture), null = not checked (rings, packages)"),
+  labels: z.string().nullable().describe('What was in the picture, e.g. "Person 98%, Plant 91%"'),
+  haAttributes: z.record(z.string(), z.unknown()).nullable().describe("Home Assistant's attributes of the trigger (Unifi's event_id…)"),
 });
+
+/** a.json() comes back as a JSON string (sometimes twice encoded) or an object. */
+function parseJson(v: unknown): Record<string, unknown> | null {
+  try {
+    while (typeof v === "string") v = JSON.parse(v);
+  } catch {
+    return null;
+  }
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
 
 async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, visitors: Map<string, any>): Promise<z.input<typeof EventOut>> {
   const who = whoFor(e, folks, visitors);
@@ -224,7 +241,7 @@ async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, vis
     kind: (CAMERA_KINDS as readonly string[]).includes(e.kind) ? e.kind : "MOTION",
     occurredAt: e.occurredAt,
     // Recomputed so a visitor named later shows by name.
-    summary: eventSummary((e.kind ?? "MOTION") as CameraKind, who, e.cameraName ?? cameraLabel(e.camera)),
+    summary: eventSummary((e.kind ?? "MOTION") as CameraKind, who, e.cameraName ?? cameraLabel(e.camera), e.confirmed ?? null),
     personId: e.personId ?? null,
     personName: who.type === "household" || who.type === "person" ? who.name : null,
     visitorId: v ? e.visitorId : null,
@@ -235,6 +252,9 @@ async function eventView(ctx: OpContext, e: any, folks: Map<string, Person>, vis
     snapshotKey: e.snapshotKey ?? null,
     snapshotLink: e.snapshotKey && ctx.fileLink ? await ctx.fileLink(e.snapshotKey).catch(() => null) : null,
     problem: e.problem ?? null,
+    confirmed: e.confirmed ?? null,
+    labels: e.labels ?? null,
+    haAttributes: parseJson(e.haAttributes),
   };
 }
 
@@ -249,6 +269,7 @@ export const recordCameraEvent = defineOp({
     kind: z.string().optional().describe('What happened, in Home Assistant\'s words: "ring", "person", "package", "vehicle", "animal", "motion". Default person.'),
     name: z.string().optional().describe("The camera's name, e.g. Front door (default: the synced device's name)"),
     occurredAt: z.string().optional().describe("ISO time it happened (default now)"),
+    attributes: z.record(z.string(), z.unknown()).nullable().optional().describe("The trigger's Home Assistant attributes (Unifi's event_id, event_score…), kept on the event"),
   }),
   output: z.object({ event: EventOut, duplicate: z.boolean(), newFrequentVisitor: z.boolean() }),
   async run(ctx, input) {
@@ -262,7 +283,8 @@ export const recordCameraEvent = defineOp({
     const cameraName = cameraLabel(input.camera, input.name ?? device?.friendlyName);
 
     const recent = (await loadCameraEvents(ctx, new Date(Date.parse(at) - 10 * 60_000).toISOString(), at)).filter((e) => e.camera === input.camera);
-    const dup = sameVisit({ kind, occurredAt: at }, recent);
+    // A detection the picture didn't back doesn't swallow the next one (that one may catch them).
+    const dup = sameVisit({ kind, occurredAt: at }, recent.filter((e) => e.confirmed !== false));
     if (dup) {
       const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
       return { event: await eventView(ctx, dup, folks, visitors), duplicate: true, newFrequentVisitor: false };
@@ -299,12 +321,24 @@ export const recordCameraEvent = defineOp({
         problems.push(`Face search: ${why(err)}`);
       }
     }
+    // Does the picture show what Unifi saw? (Rings and packages aren't second-guessed.)
+    let labels: ImageLabel[] | null = null;
+    if (image && cams.detectLabels && confirmDetection(kind, [], false) !== null) {
+      try {
+        labels = await cams.detectLabels(image.data);
+      } catch (err) {
+        console.warn("[cameras] labels:", err);
+        problems.push(`Checking the picture: ${why(err)}`);
+      }
+    }
+    const confirmed = confirmDetection(kind, labels, found.faceFound);
     const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
     if (found.visitor) visitors.set(found.visitor.id, found.visitor);
     const row = { personId: found.personId, visitorId: found.visitor?.id ?? null };
     const who = whoFor(row, folks, visitors);
-    const summary = eventSummary(kind, who, cameraName);
-    const notify = shouldNotify({ kind, occurredAt: at, ...row }, who, recent);
+    const summary = eventSummary(kind, who, cameraName, confirmed);
+    const notify = shouldNotify({ kind, occurredAt: at, ...row, confirmed }, who, recent);
+    const attrs = cleanAttributes(input.attributes);
 
     const { data: saved, errors } = await ctx.client.models.homeCameraEvent.create({
       camera: input.camera,
@@ -318,6 +352,9 @@ export const recordCameraEvent = defineOp({
       similarity: found.similarity,
       faceCount: found.faceFound ? 1 : 0,
       problem: problems.length ? problems.join(" · ").slice(0, 500) : null,
+      confirmed,
+      labels: labels ? labelsText(labels) || "nothing recognizable" : null,
+      haAttributes: attrs ? JSON.stringify(attrs) : null,
       summary,
       notified: false,
     });
@@ -354,8 +391,17 @@ export const listCameraEvents = defineOp({
     visitorId: z.string().optional().describe("Only this visitor"),
     personId: z.string().optional().describe("Only this person"),
     limit: z.number().int().min(1).max(500).optional().describe("At most this many (default 200)"),
+    unconfirmed: z
+      .enum(["hide", "show", "only"])
+      .optional()
+      .describe("Detections the picture didn't back (nothing seen: a false detection or a late picture). Default hide."),
   }),
-  output: z.object({ events: z.array(EventOut), cameras: z.array(z.object({ camera: z.string(), name: z.string() })), total: z.number() }),
+  output: z.object({
+    events: z.array(EventOut),
+    cameras: z.array(z.object({ camera: z.string(), name: z.string() })),
+    total: z.number(),
+    unconfirmedCount: z.number().describe("Detections in the period the picture didn't back"),
+  }),
   async run(ctx, input) {
     const toIso = input.to ? new Date(Date.parse(input.to.length === 10 ? `${input.to}T23:59:59` : input.to)).toISOString() : new Date().toISOString();
     const fromIso = input.from
@@ -374,11 +420,15 @@ export const listCameraEvents = defineOp({
         (!input.visitorId || e.visitorId === input.visitorId) &&
         (!input.personId || e.personId === input.personId),
     );
-    const page = match.slice(0, input.limit ?? 200);
+    const unconfirmedCount = match.filter((e) => e.confirmed === false).length;
+    const mode = input.unconfirmed ?? "hide";
+    const kept = match.filter((e) => (mode === "show" ? true : mode === "only" ? e.confirmed === false : e.confirmed !== false));
+    const page = kept.slice(0, input.limit ?? 200);
     return {
       events: await Promise.all(page.map((e) => eventView(ctx, e, folks, visitors))),
       cameras: [...cameras].map(([camera, name]) => ({ camera, name })),
-      total: match.length,
+      total: kept.length,
+      unconfirmedCount,
     };
   },
 });

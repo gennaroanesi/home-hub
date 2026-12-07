@@ -38,6 +38,7 @@ export default function CamerasScreen() {
   const [tab, setTab] = useState<"events" | "visitors">(params.tab === "visitors" ? "visitors" : "events");
   const [days, setDays] = useState(7);
   const [kinds, setKinds] = useState<CameraKind[]>([]);
+  const [showUnconfirmed, setShowUnconfirmed] = useState(false);
   const [events, setEvents] = useState<CameraEvent[]>([]);
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [frequent, setFrequent] = useState(0);
@@ -49,7 +50,7 @@ export default function CamerasScreen() {
 
   const load = useCallback(async () => {
     setError(null);
-    const [ev, vi] = await Promise.all([callOp("list_camera_events", { days, limit: 300 }), callOp("list_camera_visitors", {})]);
+    const [ev, vi] = await Promise.all([callOp("list_camera_events", { days, limit: 300, unconfirmed: "show" }), callOp("list_camera_visitors", {})]);
     if ("error" in ev) return setError(ev.error);
     if ("error" in vi) return setError(vi.error);
     setEvents(ev.result.events);
@@ -73,7 +74,11 @@ export default function CamerasScreen() {
     if (e) setOpen(e);
   });
 
-  const shown = useMemo(() => events.filter((e) => !kinds.length || kinds.includes(e.kind)), [events, kinds]);
+  const unconfirmedCount = useMemo(() => events.filter((e) => e.confirmed === false).length, [events]);
+  const shown = useMemo(
+    () => events.filter((e) => (!kinds.length || kinds.includes(e.kind)) && (showUnconfirmed || e.confirmed !== false)),
+    [events, kinds, showUnconfirmed],
+  );
   const byDay = useMemo(() => {
     const out: { day: string; rows: CameraEvent[] }[] = [];
     for (const e of shown) {
@@ -135,6 +140,7 @@ export default function CamerasScreen() {
                 {CAMERA_KINDS.map((k) => (
                   <Chip key={k} label={KIND_LABEL[k]} on={kinds.includes(k)} onPress={() => setKinds((l) => (l.includes(k) ? l.filter((x) => x !== k) : [...l, k]))} />
                 ))}
+                {unconfirmedCount > 0 && <Chip label={`Nothing seen (${unconfirmedCount})`} on={showUnconfirmed} onPress={() => setShowUnconfirmed((v) => !v)} />}
               </ScrollView>
               {!shown.length && <Text style={fs.empty}>Nothing yet. Events show up once Home Assistant reports them.</Text>}
               {byDay.map(({ day, rows }) => (
@@ -142,7 +148,7 @@ export default function CamerasScreen() {
                   <Text style={styles.day}>{day}</Text>
                   <View style={styles.grid}>
                     {rows.map((e) => (
-                      <Pressable key={e.id} style={styles.tile} onPress={() => setOpen(e)}>
+                      <Pressable key={e.id} style={[styles.tile, e.confirmed === false && { opacity: 0.6 }]} onPress={() => setOpen(e)}>
                         {e.snapshotKey && links[e.snapshotKey] ? (
                           <Image source={{ uri: links[e.snapshotKey] }} style={styles.thumb} />
                         ) : (
@@ -192,6 +198,8 @@ export default function CamerasScreen() {
                 <Text style={fs.empty}>{open.snapshotKey ? "Loading the snapshot…" : "No snapshot for this one."}</Text>
               )}
               {open.problem ? <Text style={styles.problem}>{open.problem}</Text> : null}
+              {open.confirmed === false ? <Text style={styles.problem}>Unifi saw a {open.kind.toLowerCase()}, the picture doesn't show one.</Text> : null}
+              {open.labels ? <Text style={[styles.meta, { marginTop: 8 }]}>In the picture: {open.labels}</Text> : null}
               {open.who === "visitor" && open.visitorId && (
                 <Pressable
                   style={styles.btn}

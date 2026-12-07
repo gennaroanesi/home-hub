@@ -63,6 +63,8 @@ export default function CamerasPage() {
   const [tab, setTab] = useUrlState("tab", "events");
   const [days, setDays] = useUrlState("days", "7");
   const [kinds, setKinds] = useUrlList("kind");
+  // Detections the picture didn't back (nothing seen), hidden unless asked for.
+  const [showUnconfirmed, setShowUnconfirmed] = useUrlState("unconfirmed");
   const [events, setEvents] = useState<CameraEvent[]>([]);
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [counts, setCounts] = useState({ unknown: 0, frequent: 0, named: 0 });
@@ -76,7 +78,7 @@ export default function CamerasPage() {
     setError(null);
     try {
       const [ev, vi] = await Promise.all([
-        callOp(client, "list_camera_events", { days: Number(days) || 7, limit: 500 }),
+        callOp(client, "list_camera_events", { days: Number(days) || 7, limit: 500, unconfirmed: "show" }),
         callOp(client, "list_camera_visitors", {}),
       ]);
       if ("error" in ev) throw new Error(ev.error);
@@ -112,7 +114,11 @@ export default function CamerasPage() {
     setEventParam(e?.id ?? null);
   };
 
-  const shown = useMemo(() => events.filter((e) => !kinds.length || kinds.includes(e.kind)), [events, kinds]);
+  const unconfirmedCount = useMemo(() => events.filter((e) => e.confirmed === false).length, [events]);
+  const shown = useMemo(
+    () => events.filter((e) => (!kinds.length || kinds.includes(e.kind)) && (showUnconfirmed === "1" || e.confirmed !== false)),
+    [events, kinds, showUnconfirmed],
+  );
   const byDay = useMemo(() => {
     const out: { day: string; rows: CameraEvent[] }[] = [];
     for (const e of shown) {
@@ -174,6 +180,19 @@ export default function CamerasPage() {
                   </Chip>
                 );
               })}
+              {unconfirmedCount > 0 && (
+                <>
+                  <span className="mx-1 text-default-300">|</span>
+                  <Chip
+                    variant={showUnconfirmed === "1" ? "solid" : "flat"}
+                    color={showUnconfirmed === "1" ? "warning" : "default"}
+                    className="cursor-pointer"
+                    onClick={() => setShowUnconfirmed(showUnconfirmed === "1" ? null : "1")}
+                  >
+                    Nothing seen ({unconfirmedCount})
+                  </Chip>
+                </>
+              )}
             </div>
             {loading && !events.length ? (
               <Spinner />
@@ -187,7 +206,7 @@ export default function CamerasPage() {
                   <h2 className="text-sm font-semibold text-default-500 mb-2">{day}</h2>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                     {rows.map((e) => (
-                      <button key={e.id} type="button" onClick={() => openEvent(e)} className="text-left rounded-lg overflow-hidden bg-content1 border border-default-200 hover:border-primary">
+                      <button key={e.id} type="button" onClick={() => openEvent(e)} className={`text-left rounded-lg overflow-hidden bg-content1 border border-default-200 hover:border-primary ${e.confirmed === false ? "opacity-60" : ""}`}>
                         <div className="aspect-video bg-default-100 flex items-center justify-center">
                           {e.snapshotKey && links[e.snapshotKey] ? (
                             <img src={links[e.snapshotKey]} alt={e.summary} className="w-full h-full object-cover" loading="lazy" />
@@ -233,7 +252,21 @@ export default function CamerasPage() {
                 {open.problem && (
                   <p className="text-xs text-warning-600 bg-warning-50 rounded-md p-2 break-words">{open.problem}</p>
                 )}
-                <div className="flex items-center gap-2">{whoChip(open)}</div>
+                <div className="flex items-center gap-2">
+                  {whoChip(open)}
+                  {open.confirmed === false && (
+                    <Chip size="sm" color="warning" variant="flat">
+                      Unifi saw a {open.kind.toLowerCase()}, the picture doesn&apos;t show one
+                    </Chip>
+                  )}
+                </div>
+                {open.labels && <p className="text-xs text-default-500">In the picture: {open.labels}</p>}
+                {open.haAttributes && (
+                  <details className="text-xs text-default-400">
+                    <summary className="cursor-pointer">Home Assistant details</summary>
+                    <pre className="whitespace-pre-wrap break-all mt-1">{JSON.stringify(open.haAttributes, null, 2)}</pre>
+                  </details>
+                )}
                 {open.who === "visitor" && open.visitorId && (
                   <Button size="sm" variant="flat" startContent={<FaUserTag />} className="self-start" onPress={() => { openEvent(null); setTab("visitors"); }}>
                     {open.visitorName ? "Visitor details" : "Name this visitor"}

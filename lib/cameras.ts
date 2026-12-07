@@ -38,6 +38,65 @@ export function cameraKind(raw: string | null | undefined): CameraKind {
   return "MOTION";
 }
 
+// ── Checking Unifi's detection against the picture ──────────────────────────
+// Rekognition's object labels on the snapshot (DetectLabels). Unifi's
+// "person" / "vehicle" / "animal" with none of these in the picture (a
+// false detection at night, or the picture came a moment late) is
+// unconfirmed: saved, but no notification and hidden from lists by default.
+// Rings are never second-guessed (someone pressed the button), and neither
+// are packages (a box under a bush is easy to miss; a missed delivery
+// notification is worse than an extra one).
+
+export type ImageLabel = { name: string; confidence: number };
+
+/** Confidence (0-100) a label needs to count. */
+export const LABEL_CONFIDENCE = 60;
+
+const CONFIRMING: Partial<Record<CameraKind, string[]>> = {
+  PERSON: ["Person", "Human", "Man", "Woman", "Boy", "Girl", "Child", "Adult", "Face"],
+  VEHICLE: ["Car", "Vehicle", "Truck", "Automobile", "Van", "Pickup Truck", "Transportation", "Motorcycle", "Bus", "Suv"],
+  ANIMAL: ["Animal", "Dog", "Cat", "Pet", "Mammal", "Bird", "Wildlife", "Canine", "Deer"],
+};
+
+/**
+ * Whether the picture backs the kind: true / false, or null when it isn't
+ * checked (rings, packages, motion, no picture). A face found counts as a person.
+ */
+export function confirmDetection(kind: CameraKind, labels: ImageLabel[] | null, faceFound = false): boolean | null {
+  const want = CONFIRMING[kind];
+  if (!want || !labels) return null;
+  if (kind === "PERSON" && faceFound) return true;
+  const names = new Set(want.map((n) => n.toLowerCase()));
+  return labels.some((l) => l.confidence >= LABEL_CONFIDENCE && names.has(l.name.toLowerCase()));
+}
+
+/** "Person 98%, Plant 91%": what the picture had, for the event window. */
+export function labelsText(labels: ImageLabel[], max = 8): string {
+  return labels
+    .filter((l) => l.confidence >= LABEL_CONFIDENCE)
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, max)
+    .map((l) => `${l.name} ${Math.round(l.confidence)}%`)
+    .join(", ");
+}
+
+/**
+ * Home Assistant's attributes for the trigger, kept on the event (Unifi's
+ * event_id, event_score…). Anything that looks like a secret or a picture URL
+ * is dropped, and the whole thing is capped.
+ */
+export function cleanAttributes(attrs: unknown, maxChars = 4000): Record<string, unknown> | null {
+  if (!attrs || typeof attrs !== "object" || Array.isArray(attrs)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrs as Record<string, unknown>)) {
+    if (/token|secret|password|access|picture|url|key/i.test(k)) continue;
+    if (typeof v === "string" && /token=|access_token|https?:\/\//i.test(v)) continue;
+    out[k] = v;
+  }
+  if (!Object.keys(out).length) return null;
+  return JSON.stringify(out).length > maxChars ? null : out;
+}
+
 /** Kinds worth looking for a face on. */
 export const looksForFaces = (k: CameraKind) => k === "RING" || k === "PERSON" || k === "PACKAGE";
 
@@ -123,8 +182,9 @@ function whoName(who: Who): string | null {
 }
 
 /** One line for lists and notifications: "📦 Package at Front door · UPS driver". */
-export function eventSummary(kind: CameraKind, who: Who, camera: string): string {
+export function eventSummary(kind: CameraKind, who: Who, camera: string, confirmed: boolean | null = null): string {
   const name = whoName(who);
+  if (confirmed === false) return `${KIND_ICON.MOTION} Nothing seen at ${camera} (Unifi: ${kind.toLowerCase()})`;
   switch (kind) {
     case "RING":
       return `${KIND_ICON.RING} ${name ?? "Someone"} rang at ${camera}`;
@@ -144,18 +204,19 @@ export function eventSummary(kind: CameraKind, who: Who, camera: string): string
 export type RecentEvent = { kind?: string | null; occurredAt: string; notified?: boolean | null; personId?: string | null; visitorId?: string | null };
 
 /**
- * Whether to push this one: a ring or a package always (unless one just
+ * Whether to push this one (never one the picture didn't confirm,
+ * confirmDetection): a ring or a package always (unless one just
  * went out for the same), a person unless it's someone from the household
  * or a named visitor who doesn't need announcing; never vehicles, animals
  * or motion. Quiet for NOTIFY_QUIET_MS after a notification for the same
  * camera and person, except a ring after a "person" one.
  */
 export function shouldNotify(
-  e: { kind: CameraKind; occurredAt: string; personId?: string | null; visitorId?: string | null },
+  e: { kind: CameraKind; occurredAt: string; personId?: string | null; visitorId?: string | null; confirmed?: boolean | null },
   who: Who,
   recent: RecentEvent[],
 ): boolean {
-  if (who.type === "household") return false;
+  if (who.type === "household" || e.confirmed === false) return false;
   let wants: boolean;
   switch (e.kind) {
     case "RING":

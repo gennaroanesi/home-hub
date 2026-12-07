@@ -28,6 +28,22 @@ phone More → Home → Cameras. Janet / the API / `hh`: `list_camera_events`,
 `list_camera_visitors`, `update_camera_visitor`, `delete_camera_event`,
 `delete_camera_visitor`.
 
+## Checking Unifi's detection
+
+Unifi sometimes says "person" when nobody's there (headlights, shadows,
+plants at night), and the picture is taken a moment after the detection, so
+someone walking past may be gone. For a person, vehicle or animal, the
+snapshot goes through Rekognition's object labels (DetectLabels, about
+$0.001 a picture): with none of the expected labels (a face counts as a
+person) the event is saved as "Nothing seen", sends no notification and is
+hidden from lists unless you pick the "Nothing seen" chip
+(`list_camera_events` `unconfirmed: "show"`). Rings and packages are never
+second-guessed. What the picture had is on the event ("In the picture:
+Plant 96%, Porch 91%"). Rules: `confirmDetection`, lib/cameras.ts.
+
+Fewer false detections in the first place: Protect's detection zones (leave
+out the street) and sensitivity, per camera.
+
 ## What's kept, and for how long
 
 | What | Kept |
@@ -77,9 +93,15 @@ rest_command:
     headers:
       Authorization: !secret home_hub_auth
     content_type: "application/json"
-    payload: '{"camera": "{{ camera }}", "kind": "{{ kind }}", "name": "{{ name }}"}'
+    payload: >-
+      {"camera": "{{ camera }}", "kind": "{{ kind }}", "name": "{{ name }}",
+       "attributes": {{ (attributes | default({})) | tojson }}}
     timeout: 30
 ```
+
+`attributes` carries the trigger's Home Assistant attributes (Unifi's
+`event_id`, `event_score`…); they're kept on the event (secrets and links
+dropped) and shown under "Home Assistant details" in its window.
 
 At the end of `automations.yaml` (the list format the automation editor
 writes; `id` just has to be unique):
@@ -118,6 +140,7 @@ writes; `id` just has to be unique):
       camera: "{{ 'camera.front_door_package_camera' if trigger.id == 'package' else 'camera.front_door_high_resolution_channel' }}"
       kind: '{{ trigger.id }}'
       name: Front door
+      attributes: '{{ dict(trigger.to_state.attributes) }}'
   mode: queued
   max: 10
 ```

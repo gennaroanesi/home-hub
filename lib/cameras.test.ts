@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
+import { cleanAttributes, confirmDetection, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
 
 describe("cameraKind / cameraLabel", () => {
   it("reads Home Assistant's words", () => {
@@ -65,5 +65,33 @@ describe("notifications", () => {
     expect(eventSummary("PACKAGE", visitor("NAMED"), "Front door")).toBe("📦 Package at Front door · UPS driver");
     expect(eventSummary("RING", { type: "nobody" }, "Front door")).toBe("🔔 Someone rang at Front door");
     expect(eventSummary("PERSON", visitor("UNKNOWN"), "Front door")).toBe("🚶 Someone new at Front door");
+  });
+});
+
+describe("checking the picture", () => {
+  const labels = (...names: [string, number][]) => names.map(([name, confidence]) => ({ name, confidence }));
+  it("confirms a person, a vehicle or an animal only when the picture has one", () => {
+    expect(confirmDetection("PERSON", labels(["Plant", 95], ["Porch", 90]))).toBe(false);
+    expect(confirmDetection("PERSON", labels(["Person", 97]))).toBe(true);
+    expect(confirmDetection("PERSON", labels(["Person", 40]))).toBe(false);
+    expect(confirmDetection("PERSON", labels(["Plant", 95]), true)).toBe(true); // a face is a person
+    expect(confirmDetection("VEHICLE", labels(["Car", 88]))).toBe(true);
+  });
+  it("never second-guesses rings and packages, or a missing picture", () => {
+    expect(confirmDetection("RING", labels(["Plant", 95]))).toBeNull();
+    expect(confirmDetection("PACKAGE", labels(["Plant", 95]))).toBeNull();
+    expect(confirmDetection("PERSON", null)).toBeNull();
+  });
+  it("lists what was in the picture", () => {
+    expect(labelsText(labels(["Plant", 91.2], ["Person", 98.4], ["Blur", 20]))).toBe("Person 98%, Plant 91%");
+  });
+  it("keeps Home Assistant's attributes without secrets or links", () => {
+    expect(cleanAttributes({ event_id: "abc", event_score: 82, entity_picture: "/api/x?token=1", access_token: "t", friendly_name: "Front Person detected" })).toEqual({
+      event_id: "abc",
+      event_score: 82,
+      friendly_name: "Front Person detected",
+    });
+    expect(cleanAttributes(null)).toBeNull();
+    expect(cleanAttributes({ big: "x".repeat(5000) })).toBeNull();
   });
 });

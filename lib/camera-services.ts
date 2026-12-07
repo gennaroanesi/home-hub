@@ -6,6 +6,7 @@
 
 import {
   DeleteFacesCommand,
+  DetectLabelsCommand,
   IndexFacesCommand,
   RekognitionClient,
   SearchFacesByImageCommand,
@@ -58,6 +59,10 @@ export function createCameraServices(opts: {
         new IndexFacesCommand({ CollectionId: visitors, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 1, QualityFilter: "AUTO", DetectionAttributes: [] }),
       );
       return out.FaceRecords?.[0]?.Face?.FaceId ?? null;
+    },
+    async detectLabels(image) {
+      const out = await rek.send(new DetectLabelsCommand({ Image: { Bytes: new Uint8Array(image) }, MaxLabels: 30, MinConfidence: 50 }));
+      return (out.Labels ?? []).filter((l) => l.Name).map((l) => ({ name: l.Name!, confidence: l.Confidence ?? 0 }));
     },
     async deleteVisitorFaces(faceIds) {
       const ids = faceIds.filter(Boolean);

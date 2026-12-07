@@ -2030,6 +2030,14 @@ const schema = a
         similarity: a.float(),
         faceCount: a.integer(),
         problem: a.string(), // why there's no snapshot / face (Home Assistant's answer, storage…)
+        // Whether the picture backs Unifi's detection (lib/cameras.ts
+        // confirmDetection): false = nothing seen (no push, hidden by
+        // default), null = not checked (rings, packages). labels = what was
+        // in it ("Person 98%, Plant 91%").
+        confirmed: a.boolean(),
+        labels: a.string(),
+        // Home Assistant's attributes of the trigger (Unifi's event_id…), secrets dropped.
+        haAttributes: a.json(),
         summary: a.string(), // "Cristine at Front door", "Package at Front door"
         notified: a.boolean(),
       })

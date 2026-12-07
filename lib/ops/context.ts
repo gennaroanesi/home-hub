@@ -37,6 +37,8 @@ export interface OpCameras {
   /** Adds the image's largest face to the visitors collection; its FaceId. */
   indexVisitor?(image: Buffer): Promise<string | null>;
   deleteVisitorFaces(faceIds: string[]): Promise<void>;
+  /** Object labels on the image (Rekognition DetectLabels): "Person", "Car"… with confidence 0-100. */
+  detectLabels?(image: Buffer): Promise<{ name: string; confidence: number }[]>;
   /** Expo push (lib/expo-push.ts). */
   push?(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]): Promise<void>;
 }

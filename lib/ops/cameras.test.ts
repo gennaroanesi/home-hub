@@ -111,6 +111,32 @@ describe("record_camera_event", () => {
     expect(out.result.event).toMatchObject({ snapshotKey: null, who: "nobody", problem: "Snapshot: Home Assistant snapshot of camera.front_door_high: HTTP 404" });
   });
 
+  it("doesn't announce a detection the picture doesn't back, and hides it from lists", async () => {
+    const f = fakeCtx(seed(), { enrolled: { faceFound: false, matches: [] } });
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Plant", confidence: 96 }, { name: "Porch", confidence: 91 }];
+    const out: any = await runOp(f.ctx, "record_camera_event", {
+      camera: "camera.front_door_high",
+      kind: "person",
+      attributes: { event_id: "66f1", event_score: 71, entity_picture: "/api/camera_proxy/x?token=secret" },
+    });
+    expect(out.result.event).toMatchObject({
+      confirmed: false,
+      notified: false,
+      labels: "Plant 96%, Porch 91%",
+      summary: "👀 Nothing seen at Front Door (Unifi: person)",
+      haAttributes: { event_id: "66f1", event_score: 71 },
+    });
+    expect(f.log.pushes).toEqual([]);
+    const list: any = await runOp(f.ctx, "list_camera_events", {});
+    expect(list.result).toMatchObject({ total: 0, unconfirmedCount: 1 });
+    const all: any = await runOp(f.ctx, "list_camera_events", { unconfirmed: "show" });
+    expect(all.result.total).toBe(1);
+    // The next detection a moment later still counts (it may catch them).
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Person", confidence: 97 }];
+    const next: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person" });
+    expect(next.result).toMatchObject({ duplicate: false, event: { confirmed: true, notified: true } });
+  });
+
   it("counts HA firing twice for one visit once", async () => {
     const f = fakeCtx(seed());
     const a: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:00Z" });
