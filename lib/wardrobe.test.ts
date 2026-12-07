@@ -19,6 +19,18 @@ import {
   splitNameQuantity,
   wardrobeItemForApi,
   DEFAULT_CATEGORIES,
+  addCategory,
+  applyCategoryRename,
+  categoryLeaf,
+  categoryTree,
+  inCategory,
+  moveSubCategory,
+  moveTopCategory,
+  planCategoryRename,
+  removeCategory,
+  renamedCategory,
+  subCategoryParts,
+  topCategory,
 } from "./wardrobe";
 
 describe("quantity", () => {
@@ -204,5 +216,62 @@ describe("weather", () => {
   it("returns null when the API fails", async () => {
     const fail = (async () => new Response("nope", { status: 500 })) as unknown as typeof fetch;
     expect(await fetchDayWeather("2026-10-26", "America/Chicago", undefined, fail)).toBeNull();
+  });
+});
+
+describe("sub-categories", () => {
+  it("keep each sub-category under its parent, parents first", () => {
+    expect(categoriesFor(["Tops", "Golf: Polos", "Tops: Polos", "Shoes"], [{ category: "Tops:T-Shirts" }, { category: "Hats" }])).toEqual([
+      "Tops",
+      "Tops: Polos",
+      "Tops: T-Shirts",
+      "Golf",
+      "Golf: Polos",
+      "Shoes",
+      "Hats",
+    ]);
+    expect(categoryTree(["Tops: Polos"])).toEqual([{ name: "Tops", subs: ["Tops: Polos"] }]);
+  });
+  it("a parent covers its sub-categories, not look-alikes", () => {
+    expect(inCategory("Tops: Polos", "Tops")).toBe(true);
+    expect(inCategory("tops: polos", "Tops: Polos")).toBe(true);
+    expect(inCategory("Topsoil", "Tops")).toBe(false);
+    expect(inCategory("Tops", "Tops: Polos")).toBe(false);
+    expect(topCategory("Golf: Shorts")).toBe("Golf");
+    expect(categoryLeaf("Golf: Shorts")).toBe("Shorts");
+  });
+  it("renames a parent with its sub-categories, and moves one under another", () => {
+    expect(renamedCategory("Pants: Jeans", "Pants", "Bottoms")).toBe("Bottoms: Jeans");
+    expect(renamedCategory("Overshirts", "Overshirts", "Tops: Overshirts")).toBe("Tops: Overshirts");
+    expect(renamedCategory("Overshirts: Flannel", "Overshirts", "Tops: Overshirts")).toBe("Tops: Overshirts");
+    expect(renamedCategory("Tops", "Pants", "Bottoms")).toBeNull();
+    expect(applyCategoryRename(["Tops", "Tops: Polos", "Overshirts", "Shoes"], "Overshirts", "Tops: Overshirts")).toEqual(["Tops", "Tops: Polos", "Tops: Overshirts", "Shoes"]);
+  });
+  it("edits the list the way the settings screens do", () => {
+    let list = addCategory(["Tops", "Shoes"], "Golf:Polos");
+    expect(list).toEqual(["Tops", "Shoes", "Golf", "Golf: Polos"]);
+    list = addCategory(list, "Tops: Polos");
+    list = addCategory(list, "Tops: Linen Shirts");
+    expect(moveTopCategory(list, "Golf", -1)).toEqual(["Tops", "Tops: Polos", "Tops: Linen Shirts", "Golf", "Golf: Polos", "Shoes"]);
+    expect(moveSubCategory(list, "Tops: Linen Shirts", -1).slice(0, 3)).toEqual(["Tops", "Tops: Linen Shirts", "Tops: Polos"]);
+    expect(removeCategory(list, "Tops")).toEqual(["Shoes", "Golf", "Golf: Polos"]);
+    expect(removeCategory(list, "Tops: Polos")).toEqual(["Tops", "Tops: Linen Shirts", "Shoes", "Golf", "Golf: Polos"]);
+    expect(planCategoryRename("Tops: Polos", "Knit polos")).toEqual({ to: "Tops: Knit polos" });
+    expect(planCategoryRename("Overshirts", "Tops: Overshirts")).toEqual({ to: "Tops: Overshirts" });
+    expect(planCategoryRename("Tops", "Tops: Shirts")).toEqual({ error: "Can't move Tops inside itself" });
+    expect(planCategoryRename("Tops", "tops")).toBeNull();
+  });
+  it("splits a parent's pieces by sub-category for the closet", () => {
+    const items = [
+      { id: "1", category: "Tops" },
+      { id: "2", category: "Tops: Polos" },
+      { id: "3", category: "Tops: Henleys" },
+    ];
+    const parts = subCategoryParts("Tops", items, categoryTree(["Tops", "Tops: Polos"]));
+    expect(parts.map(([sub, l]) => [sub, l.map((i) => i.id)])).toEqual([
+      [null, ["1"]],
+      ["Tops: Polos", ["2"]],
+      ["Tops: Henleys", ["3"]],
+    ]);
   });
 });

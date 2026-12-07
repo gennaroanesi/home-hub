@@ -28,7 +28,7 @@ import { getClient } from "../../lib/amplify";
 import { callOp } from "../../lib/ops";
 import { resizedImageUrl } from "../../lib/image";
 import { formStyles } from "../person-form-styles";
-import { sameIdSet } from "../../../lib/wardrobe";
+import { categoryTree, inCategory, sameIdSet } from "../../../lib/wardrobe";
 import { ACCENT, ItemThumb, Swatch, type WardrobeItem, type WardrobeLook } from "./shared";
 import { TryOnButton, type TryOnResult } from "./TryOnButton";
 
@@ -62,6 +62,8 @@ interface Props {
 const ids = (v: (string | null)[] | null | undefined) => (v ?? []).filter((x): x is string => !!x);
 
 export function LookFormModal({ visible, editing, draft, ownerPersonId, items, categories, nextSortOrder, scope, onClose, onSaved }: Props) {
+  // Chips are the top-level categories; each covers its sub-categories.
+  const tops = useMemo(() => categoryTree(categories).map((t) => t.name), [categories]);
   const [f, setF] = useState({ title: "", occasion: "", palette: "", note: "" });
   const [picked, setPicked] = useState<string[]>([]);
   const [cat, setCat] = useState("");
@@ -79,7 +81,7 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
     setF({ title: src?.title ?? "", occasion: src?.occasion ?? "", palette: src?.palette ?? "", note: src?.note ?? "" });
     setPicked(ids(src?.itemIds as (string | null)[] | null | undefined));
     const start = scope ? items.filter((i) => scope.itemIds.includes(i.id)) : items;
-    setCat(categories.find((c) => start.some((i) => i.category === c)) ?? categories[0] ?? "");
+    setCat(tops.find((c) => start.some((i) => inCategory(i.category, c))) ?? tops[0] ?? "");
     setScoped(true);
     const srcIds = ids(src?.itemIds as (string | null)[] | null | undefined);
     setPreview(src?.previewImageKey ? { key: src.previewImageKey, jobId: src.tryOnJobId ?? "", itemIds: srcIds } : null);
@@ -89,8 +91,8 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const scopeItems = scope ? items.filter((i) => scope.itemIds.includes(i.id)) : items;
   const pool = scope && scoped ? scopeItems : items;
-  const shownCategories = scope && scoped ? categories.filter((c) => pool.some((i) => i.category === c)) : categories;
-  const choices = pool.filter((i) => i.status !== "RETIRE" && (!cat || i.category === cat));
+  const shownCategories = scope && scoped ? tops.filter((c) => pool.some((i) => inCategory(i.category, c))) : tops;
+  const choices = pool.filter((i) => i.status !== "RETIRE" && (!cat || inCategory(i.category, cat)));
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const set = (k: keyof typeof f) => (v: string) => setF((p) => ({ ...p, [k]: v }));
 
@@ -237,8 +239,8 @@ export function LookFormModal({ visible, editing, draft, ownerPersonId, items, c
                   key={String(v)}
                   onPress={() => {
                     setScoped(v);
-                    if (v && !scopeItems.some((i) => i.category === cat)) {
-                      const first = categories.find((c) => scopeItems.some((i) => i.category === c));
+                    if (v && !scopeItems.some((i) => inCategory(i.category, cat))) {
+                      const first = tops.find((c) => scopeItems.some((i) => inCategory(i.category, c)));
                       if (first) setCat(first);
                     }
                   }}

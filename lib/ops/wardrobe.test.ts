@@ -133,6 +133,51 @@ describe("list_wardrobe", () => {
   });
 });
 
+describe("sub-categories", () => {
+  const closet = () => {
+    const s = setup([
+      { id: "a", category: "Tops", name: "Piqué polo" },
+      { id: "b", category: "Tops", name: "Oxford shirt" },
+      { id: "c", category: "Overshirts", name: "Wool overshirt" },
+      { id: "d", category: "Pants: Jeans", name: "501" },
+    ]);
+    s.tables.homeWardrobeProfile[0].id = "prof";
+    s.tables.homeWardrobeProfile[0].categories = ["Tops", "Overshirts", "Pants", "Pants: Jeans"];
+    return s;
+  };
+
+  it("moves pieces in bulk, adding a new sub-category to the list", async () => {
+    const { ctx, tables } = closet();
+    const out: any = await runOp(ctx, "move_wardrobe_items", { itemIds: ["a", "zzz"], category: "tops:Polos" });
+    expect(out.result).toEqual({ moved: 1, category: "Tops: Polos", missing: ["zzz"] });
+    expect(tables.homeWardrobeItem.find((i) => i.id === "a").category).toBe("Tops: Polos");
+    expect(tables.homeWardrobeProfile[0].categories).toEqual(["Tops", "Tops: Polos", "Overshirts", "Pants", "Pants: Jeans"]);
+    const tops: any = await runOp(ctx, "list_wardrobe", { category: "Tops", status: "ALL" });
+    expect(tops.result.items.map((i: any) => i.id).sort()).toEqual(["a", "b"]);
+  });
+
+  it("renames a parent with its sub-categories and moves one under another", async () => {
+    const { ctx, tables } = closet();
+    const moved: any = await runOp(ctx, "rename_wardrobe_category", { from: "overshirts", to: "Tops: Overshirts" });
+    expect(moved.result).toEqual({ moved: 1, categories: ["Tops", "Tops: Overshirts", "Pants", "Pants: Jeans"] });
+    expect(tables.homeWardrobeItem.find((i) => i.id === "c").category).toBe("Tops: Overshirts");
+    await runOp(ctx, "rename_wardrobe_category", { from: "Pants", to: "Bottoms" });
+    expect(tables.homeWardrobeItem.find((i) => i.id === "d").category).toBe("Bottoms: Jeans");
+    expect(tables.homeWardrobeProfile[0].categories).toEqual(["Tops", "Tops: Overshirts", "Bottoms", "Bottoms: Jeans"]);
+    const bad: any = await runOp(ctx, "rename_wardrobe_category", { from: "Tops", to: "Tops: Shirts" });
+    expect(bad.error).toMatch(/inside itself/);
+    const missing: any = await runOp(ctx, "rename_wardrobe_category", { from: "Hats", to: "Caps" });
+    expect(missing.error).toMatch(/isn't one of/);
+  });
+
+  it("files a saved piece under the person's own spelling", async () => {
+    const { ctx } = closet();
+    const out: any = await runOp(ctx, "save_wardrobe_item", { itemId: "b", category: "pants:jeans" });
+    expect(out.result).toMatchObject({ item: { category: "Pants: Jeans" } });
+    expect(out.result.note).toBeUndefined();
+  });
+});
+
 describe("get_trip_plan", () => {
   function tripSetup(planStatus: string | null) {
     const { ctx, tables } = setup([

@@ -34,8 +34,11 @@ import {
   SEASON_LABELS,
   WARDROBE_STATUSES,
   WARDROBE_STATUS_LABELS,
+  categoryLeaf,
+  categoryTree,
   imagesOf,
   makeMain,
+  topCategory,
 } from "../../../lib/wardrobe";
 import { ACCENT, choosePhotoSource, type WardrobeItem } from "./shared";
 
@@ -152,12 +155,13 @@ export function ItemFormModal({ visible, editing, ownerPersonId, categories, def
 
   const current = photos[Math.min(sel, photos.length - 1)];
   const cats = categories.includes(f.category) || !f.category ? categories : [...categories, f.category];
+  const tree = categoryTree(cats);
   const url = f.url?.trim() ?? "";
 
   const chips = (key: string, values: readonly string[], label: (v: string) => string, allowNone = false) => (
     <View style={s.chipRow}>
       {values.map((v) => {
-        const on = f[key] === v;
+        const on = key === "category" ? topCategory(f.category).toLowerCase() === v.toLowerCase() : f[key] === v;
         return (
           <Pressable key={v} onPress={() => set(key)(on && allowNone ? "" : v)} style={[s.chip, on && s.chipOn]} disabled={busy}>
             <Text style={[s.chipText, on && s.chipTextOn]}>{label(v)}</Text>
@@ -224,7 +228,22 @@ export function ItemFormModal({ visible, editing, ownerPersonId, categories, def
           <TextInput style={s.input} value={f.name ?? ""} onChangeText={set("name")} placeholder="Cotton piqué polo" placeholderTextColor="#888" editable={!saving} />
 
           <Text style={s.label}>Category</Text>
-          {chips("category", cats, (v) => v)}
+          {/* Top-level first, then its sub-categories (if it has any). */}
+          {chips("category", tree.map((t) => t.name), (v) => v)}
+          {tree
+            .filter((t) => t.subs.length && t.name.toLowerCase() === topCategory(f.category).toLowerCase())
+            .map((t) => (
+              <View key={t.name} style={[s.chipRow, { paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: "#e0e0e0", marginTop: 6 }]}>
+                {[t.name, ...t.subs].map((v) => {
+                  const on = f.category?.toLowerCase() === v.toLowerCase();
+                  return (
+                    <Pressable key={v} onPress={() => set("category")(v)} style={[s.chip, on && s.chipOn]} disabled={busy}>
+                      <Text style={[s.chipText, on && s.chipTextOn]}>{v === t.name ? `Just ${t.name.toLowerCase()}` : categoryLeaf(v)}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
 
           <Text style={s.label}>Status</Text>
           {chips("status", WARDROBE_STATUSES, (v) => WARDROBE_STATUS_LABELS[v as keyof typeof WARDROBE_STATUS_LABELS])}

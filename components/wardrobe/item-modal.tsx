@@ -19,7 +19,9 @@ import {
   SEASON_LABELS,
   WARDROBE_STATUSES,
   WARDROBE_STATUS_LABELS,
+  categoryLeaf,
   imagesOf,
+  isSubCategory,
   makeMain,
 } from "@/lib/wardrobe";
 import type { Schema } from "@/amplify/data/resource";
@@ -221,7 +223,9 @@ export function ItemModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Select label="Category" selectedKeys={f.category ? [f.category] : []} onChange={(e) => e.target.value && set("category")(e.target.value)}>
               {cats.map((c) => (
-                <SelectItem key={c}>{c}</SelectItem>
+                <SelectItem key={c} textValue={c.replace(": ", " › ")}>
+                  {isSubCategory(c) ? <span className="pl-3">{categoryLeaf(c)}</span> : c}
+                </SelectItem>
               ))}
             </Select>
             <Select label="Status" selectedKeys={f.status ? [f.status] : []} onChange={(e) => e.target.value && set("status")(e.target.value)}>

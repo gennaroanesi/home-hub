@@ -9,10 +9,15 @@ import { Ionicons } from "@expo/vector-icons";
 import {
   WARDROBE_STATUSES,
   WARDROBE_STATUS_LABELS,
+  categoryLeaf,
+  categoryTree,
   closetCounts,
   compareClosetItems,
   filterCloset,
+  inCategory,
   itemIdsInLooks,
+  subCategoryParts,
+  topCategory,
   type ClosetFilter,
 } from "../../../lib/wardrobe";
 import { Chip, ItemThumb, StatusChip, Swatch, wardrobeStyles as ws, type WardrobeItem, type WardrobeLook } from "./shared";
@@ -34,7 +39,10 @@ export function ClosetView({
 }) {
   const inLooks = useMemo(() => itemIdsInLooks(looks), [looks]);
   const shown = filterCloset(items, filter, inLooks);
-  const groups = categories.map((c) => [c, shown.filter((i) => i.category === c).sort(compareClosetItems)] as const).filter(([, l]) => l.length);
+  const tree = useMemo(() => categoryTree(categories), [categories]);
+  const openTop = filter.category ? (tree.find((t) => t.name.toLowerCase() === topCategory(filter.category).toLowerCase()) ?? null) : null;
+  const countIn = (c: string) => items.filter((i) => inCategory(i.category, c)).length;
+  const groups = tree.map((t) => [t.name, shown.filter((i) => inCategory(i.category, t.name))] as const).filter(([, l]) => l.length);
   const counts = closetCounts(items);
   const set = (patch: Partial<ClosetFilter>) => onFilter({ ...filter, ...patch });
 
@@ -54,10 +62,23 @@ export function ClosetView({
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ws.chipRow}>
         <Chip on={!filter.category} onPress={() => set({ category: "" })} label="All" count={items.length} />
-        {categories.map((c) => (
-          <Chip key={c} on={filter.category === c} onPress={() => set({ category: c })} label={c} count={items.filter((i) => i.category === c).length} />
+        {tree.map((t) => (
+          <Chip key={t.name} on={openTop?.name === t.name} onPress={() => set({ category: t.name })} label={t.name} count={countIn(t.name)} />
         ))}
       </ScrollView>
+      {openTop && openTop.subs.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[ws.chipRow, styles.subRow]}>
+          <Chip
+            on={filter.category.toLowerCase() === openTop.name.toLowerCase()}
+            onPress={() => set({ category: openTop.name })}
+            label={`All ${openTop.name.toLowerCase()}`}
+            count={countIn(openTop.name)}
+          />
+          {openTop.subs.map((c) => (
+            <Chip key={c} on={filter.category.toLowerCase() === c.toLowerCase()} onPress={() => set({ category: c })} label={categoryLeaf(c)} count={countIn(c)} />
+          ))}
+        </ScrollView>
+      )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ws.chipRow}>
         <Chip on={filter.status === "OWNED"} onPress={() => set({ status: "OWNED" })} label="Wearing" />
         <Chip on={filter.status === ""} onPress={() => set({ status: "" })} label="Everything" />
@@ -101,11 +122,23 @@ export function ClosetView({
             <Text style={styles.groupTitle}>
               {c} <Text style={ws.meta}>{list.length}</Text>
             </Text>
-            <View style={styles.grid}>
-              {list.map((it) => (
-                <ItemCard key={it.id} item={it} onPress={() => onOpen(it)} />
-              ))}
-            </View>
+            {subCategoryParts(c, list, tree).map(([sub, part]) => (
+              <View key={sub ?? ""} style={sub ? { marginTop: 12 } : undefined}>
+                {sub && (
+                  <Text style={styles.subTitle}>
+                    {categoryLeaf(sub)} <Text style={ws.meta}>{part.length}</Text>
+                  </Text>
+                )}
+                <View style={styles.grid}>
+                  {part
+                    .slice()
+                    .sort(compareClosetItems)
+                    .map((it) => (
+                      <ItemCard key={it.id} item={it} onPress={() => onOpen(it)} />
+                    ))}
+                </View>
+              </View>
+            ))}
           </View>
         ))
       )}
@@ -146,6 +179,8 @@ function ItemCard({ item, onPress }: { item: WardrobeItem; onPress: () => void }
 
 const styles = StyleSheet.create({
   groupTitle: { fontSize: 17, fontWeight: "600", color: "#222", marginBottom: 8 },
+  subTitle: { fontSize: 14, fontWeight: "500", color: "#555", marginBottom: 6 },
+  subRow: { paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: "#e0e0e0" },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   card: {
     width: "48.5%",

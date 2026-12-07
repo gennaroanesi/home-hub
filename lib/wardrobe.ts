@@ -80,18 +80,192 @@ export function quantityOf(item: { quantity?: number | null }): number {
   return q != null && Number.isFinite(q) && q >= 1 ? Math.floor(q) : 1;
 }
 
-/** The person's ordered categories, plus any category an item uses that the profile doesn't list. */
+/**
+ * The person's ordered categories, plus any category an item uses that the
+ * profile doesn't list. Sub-categories are "Parent: Child" (like finance's);
+ * a sub-category's parent is always in the list, ahead of it.
+ */
 export function categoriesFor(
   profileCategories: (string | null)[] | null | undefined,
   items: { category?: string | null }[],
 ): string[] {
-  const base = (profileCategories ?? []).filter((c): c is string => !!c && !!c.trim());
+  const base = (profileCategories ?? []).filter((c): c is string => !!c && !!c.trim()).map(normalizeCategory);
   const list = base.length ? [...base] : [...DEFAULT_CATEGORIES];
   for (const it of items) {
     const c = it.category?.trim();
-    if (c && !list.some((x) => x.toLowerCase() === c.toLowerCase())) list.push(c);
+    if (c && !list.some((x) => sameCategory(x, c))) list.push(normalizeCategory(c));
   }
-  return list;
+  return categoryTree(list).flatMap((t) => [t.name, ...t.subs]);
+}
+
+// ── Sub-categories: "Parent: Child" ──────────────────────────────────────
+// An item's category is the whole path ("Tops: Polos"); a plain "Tops" item
+// sits in Tops without a sub-category. One level deep.
+
+export const CATEGORY_SEP = ": ";
+
+/** "Tops:Polos" / " tops :  Polos " → "tops: Polos" (spacing only; case is kept). */
+export function normalizeCategory(c: string): string {
+  const i = c.indexOf(":");
+  if (i < 0) return c.trim();
+  const parent = c.slice(0, i).trim();
+  const child = c.slice(i + 1).trim();
+  return child ? `${parent}${CATEGORY_SEP}${child}` : parent;
+}
+
+export function sameCategory(a: string | null | undefined, b: string | null | undefined): boolean {
+  return normalizeCategory(a ?? "").toLowerCase() === normalizeCategory(b ?? "").toLowerCase();
+}
+
+/** "Tops: Polos" → "Tops"; "Tops" → "Tops". */
+export function topCategory(c: string | null | undefined): string {
+  const n = normalizeCategory(c ?? "");
+  const i = n.indexOf(CATEGORY_SEP);
+  return i < 0 ? n : n.slice(0, i);
+}
+
+/** "Tops: Polos" → "Polos"; "Tops" → "Tops". */
+export function categoryLeaf(c: string | null | undefined): string {
+  const n = normalizeCategory(c ?? "");
+  const i = n.indexOf(CATEGORY_SEP);
+  return i < 0 ? n : n.slice(i + CATEGORY_SEP.length);
+}
+
+export function isSubCategory(c: string | null | undefined): boolean {
+  return normalizeCategory(c ?? "").includes(CATEGORY_SEP);
+}
+
+/** True when an item's category is `filter` or one of its sub-categories ("Tops" covers "Tops: Polos"). */
+export function inCategory(itemCategory: string | null | undefined, filter: string | null | undefined): boolean {
+  if (!filter) return true;
+  const c = normalizeCategory(itemCategory ?? "").toLowerCase();
+  const f = normalizeCategory(filter).toLowerCase();
+  return c === f || c.startsWith(f + CATEGORY_SEP.toLowerCase());
+}
+
+export interface CategoryNode {
+  name: string; // top-level name
+  subs: string[]; // full paths, in order
+}
+
+/** A typed category in the person's own spelling: theirs when they have it, else under their parent's spelling ("tops:polos" → "Tops: polos"). */
+export function canonicalCategory(list: string[], typed: string): string {
+  const c = normalizeCategory(typed);
+  const same = list.find((x) => sameCategory(x, c));
+  if (same) return normalizeCategory(same);
+  if (!isSubCategory(c)) return c;
+  const parent = list.find((x) => sameCategory(x, topCategory(c)));
+  return parent ? `${topCategory(parent)}${CATEGORY_SEP}${categoryLeaf(c)}` : c;
+}
+
+/** Top-level categories in order of first appearance, each with its sub-categories (a sub's parent is added when missing). */
+export function categoryTree(list: string[]): CategoryNode[] {
+  const out: CategoryNode[] = [];
+  const find = (name: string) => out.find((t) => sameCategory(t.name, name));
+  for (const raw of list) {
+    const c = normalizeCategory(raw);
+    if (!c) continue;
+    const top = topCategory(c);
+    let node = find(top);
+    if (!node) out.push((node = { name: top, subs: [] }));
+    if (isSubCategory(c) && !node.subs.some((s) => sameCategory(s, c))) node.subs.push(`${node.name}${CATEGORY_SEP}${categoryLeaf(c)}`);
+  }
+  return out;
+}
+
+/**
+ * A top-level category's pieces split by sub-category, for the closet: the
+ * ones filed straight under it first (heading null), then each sub-category
+ * in order, then any the profile doesn't list. Without sub-categories, one part.
+ */
+export function subCategoryParts<T extends { category?: string | null }>(top: string, list: T[], tree: CategoryNode[]): [string | null, T[]][] {
+  const subs = tree.find((t) => sameCategory(t.name, top))?.subs ?? [];
+  const extra = Array.from(new Set(list.map((i) => normalizeCategory(i.category ?? "")).filter((c) => isSubCategory(c) && !subs.some((s) => sameCategory(s, c)))));
+  const all = [...subs, ...extra];
+  if (!all.length) return [[null, list]];
+  const plain = list.filter((i) => !all.some((sub) => sameCategory(i.category, sub)));
+  const parts: [string | null, T[]][] = plain.length ? [[null, plain]] : [];
+  for (const sub of all) {
+    const l = list.filter((i) => sameCategory(i.category, sub));
+    if (l.length) parts.push([sub, l]);
+  }
+  return parts;
+}
+
+// ── Editing the category list (closet settings, web and phone) ──────────
+
+const flattenTree = (t: CategoryNode[]) => t.flatMap((n) => [n.name, ...n.subs]);
+
+/** Adds a category ("Tops: Polos" adds the sub-category, and Tops when it's missing). */
+export function addCategory(list: string[], c: string): string[] {
+  const v = normalizeCategory(c);
+  if (!v || list.some((x) => sameCategory(x, v))) return list;
+  return flattenTree(categoryTree([...list, v]));
+}
+
+/** Removes a category; a top-level one goes with its sub-categories. */
+export function removeCategory(list: string[], c: string): string[] {
+  const sub = isSubCategory(c);
+  return list.filter((x) => (sub ? !sameCategory(x, c) : !sameCategory(topCategory(x), c)));
+}
+
+function swapAt<T>(list: T[], i: number, d: number): T[] {
+  const j = i + d;
+  if (i < 0 || j < 0 || j >= list.length) return list;
+  const n = list.slice();
+  [n[i], n[j]] = [n[j], n[i]];
+  return n;
+}
+
+/** Moves a top-level category (with its sub-categories) up (-1) or down (1). */
+export function moveTopCategory(list: string[], top: string, d: -1 | 1): string[] {
+  const tree = categoryTree(list);
+  return flattenTree(swapAt(tree, tree.findIndex((t) => sameCategory(t.name, top)), d));
+}
+
+/** Moves a sub-category up or down among its siblings. */
+export function moveSubCategory(list: string[], sub: string, d: -1 | 1): string[] {
+  return flattenTree(categoryTree(list).map((t) => (sameCategory(t.name, topCategory(sub)) ? { ...t, subs: swapAt(t.subs, t.subs.findIndex((x) => sameCategory(x, sub)), d) } : t)));
+}
+
+/**
+ * What a rename typed in the settings means. For a sub-category a plain
+ * name renames it in place ("Polos" → "Golf polos" stays under Tops); a
+ * "Parent: Child" (or, for a top-level one, any name) moves it.
+ */
+export function planCategoryRename(from: string, typed: string): { to: string } | { error: string } | null {
+  let to = normalizeCategory(typed);
+  if (!to || sameCategory(to, from)) return null;
+  if (isSubCategory(from) && !typed.includes(":")) to = `${topCategory(from)}${CATEGORY_SEP}${to}`;
+  if (!isSubCategory(from) && sameCategory(topCategory(to), from)) return { error: `Can't move ${from} inside itself` };
+  return { to };
+}
+
+/** The list after a rename, in tree order. */
+export function applyCategoryRename(list: string[], from: string, to: string): string[] {
+  return flattenTree(categoryTree(renameInList(list, from, to)));
+}
+
+/** The category after renaming `from` to `to` (moving its sub-categories with it); null when it isn't affected. */
+export function renamedCategory(c: string | null | undefined, from: string, to: string): string | null {
+  if (!c || !inCategory(c, from)) return null;
+  const n = normalizeCategory(c);
+  const rest = n.slice(normalizeCategory(from).length);
+  const target = normalizeCategory(to);
+  // A parent moved under another one ("Overshirts" → "Tops: Overshirts")
+  // can't keep sub-categories two deep: its pieces all go to the new one.
+  if (rest && isSubCategory(target)) return target;
+  return target + rest;
+}
+
+/** A profile's category list after a rename: renamed in place, duplicates dropped. */
+export function renameInList(list: string[], from: string, to: string): string[] {
+  const out: string[] = [];
+  for (const c of list) {
+    const next = renamedCategory(c, from, to) ?? c;
+    if (!out.some((x) => sameCategory(x, next))) out.push(next);
+  }
+  return out;
 }
 
 export function imagesOf(item: { imageKeys?: (string | null)[] | null }): string[] {
@@ -225,7 +399,7 @@ export function filterCloset<T extends WardrobeItemLike & { styleCode?: string |
   inLooks: Set<string>,
 ): T[] {
   return items.filter((i) => {
-    if (f.category && i.category !== f.category) return false;
+    if (f.category && !inCategory(i.category, f.category)) return false;
     const s = i.status ?? "KEEP";
     if (f.status === "OWNED" && (s === "WISHLIST" || s === "RETIRE")) return false;
     if (f.status && f.status !== "OWNED" && s !== f.status) return false;

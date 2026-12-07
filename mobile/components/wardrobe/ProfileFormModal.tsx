@@ -23,7 +23,20 @@ import { Image } from "expo-image";
 import { getClient } from "../../lib/amplify";
 import { resizedImageUrl } from "../../lib/image";
 import { formStyles } from "../person-form-styles";
-import { CATEGORY_PRESETS } from "../../../lib/wardrobe";
+import {
+  CATEGORY_PRESETS,
+  CATEGORY_SEP,
+  addCategory,
+  applyCategoryRename,
+  categoryLeaf,
+  categoryTree,
+  moveSubCategory,
+  moveTopCategory,
+  planCategoryRename,
+  removeCategory,
+  sameCategory,
+} from "../../../lib/wardrobe";
+import { callOp } from "../../lib/ops";
 import { ACCENT, choosePhotoSource, type WardrobeProfile } from "./shared";
 
 interface Props {
@@ -38,6 +51,9 @@ interface Props {
 
 export function ProfileFormModal({ visible, personId, personName, profile, categories, onClose, onSaved }: Props) {
   const [cats, setCats] = useState<string[]>([]);
+  // Renames / moves made here, applied to the pieces on save (rename_wardrobe_category).
+  const [renames, setRenames] = useState<[string, string][]>([]);
+  const [editing, setEditing] = useState<{ from: string; value: string } | null>(null);
   const [notes, setNotes] = useState("");
   const [fitNotes, setFitNotes] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
@@ -47,30 +63,49 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
 
   useEffect(() => {
     if (!visible) return;
-    setCats(categories);
+    setCats(categoryTree(categories).flatMap((t) => [t.name, ...t.subs]));
+    setRenames([]);
+    setEditing(null);
     setNotes(profile?.styleNotes ?? "");
     setFitNotes(profile?.fitNotes ?? "");
     setPhotos((profile?.referenceImageKeys ?? []).filter((k): k is string => !!k));
     setCustom("");
   }, [visible, profile, categories]);
 
-  const add = (c: string) => {
-    const v = c.trim();
-    if (v && !cats.some((x) => x.toLowerCase() === v.toLowerCase())) setCats((p) => [...p, v]);
-  };
-  const move = (i: number, d: number) =>
-    setCats((p) => {
-      const j = i + d;
-      if (j < 0 || j >= p.length) return p;
-      const n = p.slice();
-      [n[i], n[j]] = [n[j], n[i]];
-      return n;
-    });
+  const tree = categoryTree(cats);
+  const add = (c: string) => setCats((p) => addCategory(p, c));
+  function commitRename() {
+    if (!editing) return;
+    const plan = planCategoryRename(editing.from, editing.value);
+    setEditing(null);
+    if (!plan) return;
+    if ("error" in plan) {
+      Alert.alert(plan.error);
+      return;
+    }
+    setCats((p) => applyCategoryRename(p, editing.from, plan.to));
+    setRenames((r) => [...r, [editing.from, plan.to]]);
+  }
 
   async function save() {
     setSaving(true);
     try {
       const client = getClient();
+      // Pieces follow the renames. One made on a category added here (not
+      // saved yet, nothing in it) needs nothing more than the list.
+      let saved = categories.slice();
+      let prof = profile;
+      for (const [from, to] of renames) {
+        if (!saved.some((c) => sameCategory(c, from))) continue;
+        const r = await callOp("rename_wardrobe_category", { personId, from, to });
+        if ("error" in r) throw new Error(r.error);
+        saved = r.result.categories;
+      }
+      if (renames.length && !prof) {
+        // The rename made the profile; update it rather than add a second one.
+        const { data } = await client.models.homeWardrobeProfile.list({ filter: { personId: { eq: personId } } });
+        prof = (data?.[0] as WardrobeProfile | undefined) ?? null;
+      }
       const body = {
         personId,
         categories: cats,
@@ -78,8 +113,8 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
         referenceImageKeys: photos,
         fitNotes: fitNotes.trim() || null,
       };
-      const r = profile
-        ? await client.models.homeWardrobeProfile.update({ id: profile.id, ...body })
+      const r = prof
+        ? await client.models.homeWardrobeProfile.update({ id: prof.id, ...body })
         : await client.models.homeWardrobeProfile.create(body);
       if (r.errors?.length) throw new Error(r.errors[0].message);
       onSaved();
@@ -124,18 +159,33 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
 
           <Text style={s.label}>Categories</Text>
           <View style={local.catList}>
-            {cats.map((c, i) => (
-              <View key={c} style={local.catRow}>
-                <Text style={local.catName}>{c}</Text>
-                <Pressable onPress={() => move(i, -1)} hitSlop={6} style={local.catBtn}>
-                  <Ionicons name="arrow-up" size={16} color="#777" />
-                </Pressable>
-                <Pressable onPress={() => move(i, 1)} hitSlop={6} style={local.catBtn}>
-                  <Ionicons name="arrow-down" size={16} color="#777" />
-                </Pressable>
-                <Pressable onPress={() => setCats((p) => p.filter((x) => x !== c))} hitSlop={6} style={local.catBtn}>
-                  <Ionicons name="close" size={16} color="#c44" />
-                </Pressable>
+            {tree.map((t) => (
+              <View key={t.name} style={local.catList}>
+                <CategoryRow
+                  label={t.name}
+                  editing={editing?.from === t.name ? editing.value : null}
+                  onEdit={(value) => setEditing({ from: t.name, value })}
+                  onCommit={commitRename}
+                  onCancel={() => setEditing(null)}
+                  onUp={() => setCats((p) => moveTopCategory(p, t.name, -1))}
+                  onDown={() => setCats((p) => moveTopCategory(p, t.name, 1))}
+                  onRemove={() => setCats((p) => removeCategory(p, t.name))}
+                  onAddSub={() => setCustom(`${t.name}${CATEGORY_SEP}`)}
+                />
+                {t.subs.map((c) => (
+                  <View key={c} style={{ paddingLeft: 20 }}>
+                    <CategoryRow
+                      label={categoryLeaf(c)}
+                      editing={editing?.from === c ? editing.value : null}
+                      onEdit={(value) => setEditing({ from: c, value })}
+                      onCommit={commitRename}
+                      onCancel={() => setEditing(null)}
+                      onUp={() => setCats((p) => moveSubCategory(p, c, -1))}
+                      onDown={() => setCats((p) => moveSubCategory(p, c, 1))}
+                      onRemove={() => setCats((p) => removeCategory(p, c))}
+                    />
+                  </View>
+                ))}
               </View>
             ))}
           </View>
@@ -151,7 +201,7 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
               style={[s.input, { flex: 1 }]}
               value={custom}
               onChangeText={setCustom}
-              placeholder="Custom category"
+              placeholder="Custom, or Parent: Child for a sub-category"
               placeholderTextColor="#888"
               returnKeyType="done"
               onSubmitEditing={() => {
@@ -169,7 +219,10 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
               <Text style={{ color: ACCENT, fontWeight: "600" }}>Add</Text>
             </Pressable>
           </View>
-          <Text style={s.hint}>Removing a category doesn&apos;t delete its items; they still show under their old category.</Text>
+          <Text style={s.hint}>
+            Rename with the pencil; type &quot;Parent: Child&quot; there to move a category under another (&quot;Tops: Overshirts&quot;), and its pieces move
+            with it when you save. Removing a category doesn&apos;t delete its pieces; they still show under their old category.
+          </Text>
 
           <Text style={s.label}>Try-on reference photos</Text>
           <Text style={s.hint}>
@@ -224,6 +277,72 @@ export function ProfileFormModal({ visible, personId, personName, profile, categ
   );
 }
 
+function CategoryRow({
+  label,
+  editing,
+  onEdit,
+  onCommit,
+  onCancel,
+  onUp,
+  onDown,
+  onRemove,
+  onAddSub,
+}: {
+  label: string;
+  editing: string | null;
+  onEdit: (value: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+  onUp: () => void;
+  onDown: () => void;
+  onRemove: () => void;
+  onAddSub?: () => void;
+}) {
+  if (editing !== null) {
+    return (
+      <View style={local.catRow}>
+        <TextInput
+          style={[local.catName, local.catInput]}
+          value={editing}
+          onChangeText={onEdit}
+          autoFocus
+          autoCorrect={false}
+          returnKeyType="done"
+          onSubmitEditing={onCommit}
+        />
+        <Pressable onPress={onCommit} hitSlop={6} style={local.catBtn}>
+          <Text style={{ color: ACCENT, fontWeight: "600" }}>Rename</Text>
+        </Pressable>
+        <Pressable onPress={onCancel} hitSlop={6} style={local.catBtn}>
+          <Ionicons name="close" size={16} color="#777" />
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <View style={local.catRow}>
+      <Text style={local.catName}>{label}</Text>
+      {onAddSub && (
+        <Pressable onPress={onAddSub} hitSlop={6} style={local.catBtn}>
+          <Text style={{ color: ACCENT, fontSize: 13 }}>+ Sub</Text>
+        </Pressable>
+      )}
+      <Pressable onPress={() => onEdit(label)} hitSlop={6} style={local.catBtn} accessibilityLabel={`Rename ${label}`}>
+        <Ionicons name="pencil" size={15} color="#777" />
+      </Pressable>
+      <Pressable onPress={onUp} hitSlop={6} style={local.catBtn} accessibilityLabel="Move up">
+        <Ionicons name="arrow-up" size={16} color="#777" />
+      </Pressable>
+      <Pressable onPress={onDown} hitSlop={6} style={local.catBtn} accessibilityLabel="Move down">
+        <Ionicons name="arrow-down" size={16} color="#777" />
+      </Pressable>
+      <Pressable onPress={onRemove} hitSlop={6} style={local.catBtn} accessibilityLabel={`Remove ${label}`}>
+        <Ionicons name="close" size={16} color="#c44" />
+      </Pressable>
+    </View>
+  );
+}
+
 const s = formStyles;
 
 const local = StyleSheet.create({
@@ -231,6 +350,7 @@ const local = StyleSheet.create({
   catRow: { flexDirection: "row", alignItems: "center", backgroundColor: "#fff", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6, gap: 6 },
   catName: { flex: 1, fontSize: 15, color: "#222" },
   catBtn: { padding: 4 },
+  catInput: { paddingVertical: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "#ccc" },
   customRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   addBtn: { paddingHorizontal: 14, paddingVertical: 10, backgroundColor: "#fff", borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: "#ccc" },
   refRow: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 6 },

@@ -5,6 +5,7 @@
 // client can't run secondary-index queries for our lowercase model names).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { inCategory } from "./wardrobe";
 type Client = any;
 
 const ITEM_FIELDS = `id ownerPersonId category name brand color colorHex size fabric fit styleCode status season formality notes url price quantity
@@ -29,17 +30,23 @@ async function run(client: Client, field: string, query: string, variables: Reco
   }
 }
 
-/** One page of a person's pieces in one category. */
-export function categoryPage<T = any>(client: Client, ownerPersonId: string, category: string, nextToken: string | null = null, limit = CATEGORY_PAGE): Promise<Page<T>> {
+/**
+ * One page of a person's pieces in one top-level category, its
+ * sub-categories included ("Tops" brings "Tops: Polos" too: the sort key
+ * begins with it). Another category that merely starts the same way
+ * ("Topsoil") is dropped from the page.
+ */
+export async function categoryPage<T = any>(client: Client, ownerPersonId: string, category: string, nextToken: string | null = null, limit = CATEGORY_PAGE): Promise<Page<T>> {
   const field = "listHomeWardrobeItemByOwnerPersonIdAndCategory";
-  return run(
+  const page = await run(
     client,
     field,
     `query Q($ownerPersonId: ID!, $category: ModelStringKeyConditionInput, $limit: Int, $nextToken: String) {
       ${field}(ownerPersonId: $ownerPersonId, category: $category, limit: $limit, nextToken: $nextToken) { items { ${ITEM_FIELDS} } nextToken }
     }`,
-    { ownerPersonId, category: { eq: category }, limit, nextToken },
+    { ownerPersonId, category: { beginsWith: category }, limit, nextToken },
   );
+  return { ...page, items: page.items.filter((i: any) => inCategory(i.category, category)) };
 }
 
 async function allPages<T>(page: (next: string | null) => Promise<Page<T>>): Promise<T[]> {

@@ -8,8 +8,15 @@ import {
   FORMALITIES,
   SEASONS,
   WARDROBE_STATUSES,
+  canonicalCategory,
   categoriesFor,
+  categoryTree,
   imagesOf,
+  inCategory,
+  normalizeCategory,
+  renameInList,
+  renamedCategory,
+  sameCategory,
   wardrobeItemForApi,
   ymdInTz,
   type WardrobeItemApi,
@@ -91,7 +98,7 @@ export const listWardrobe = defineOp({
   domain: "wardrobe",
   access: "read",
   description:
-    "List items in someone's wardrobe with every field: category, brand, name, color (+hex), size, fabric, fit, style code, status, season, formality, price (USD; paid, or expected for wishlist), quantity, product link (url), notes (the description), last worn, photo URLs (photoUrl = main photo resized, photoUrls = all photos full size) and timestamps. Also returns the person's categories. Filter by itemId, category, status or a fuzzy query (name, brand, color, fabric, style code, notes). Answers 'what navy sweaters do I have?', 'what's on my wardrobe wishlist and what does it cost?', 'send me the link to the Barbour', 'show me a photo of my brown boots'.",
+    "List items in someone's wardrobe with every field: category (\"Parent: Child\" for a sub-category, e.g. \"Tops: Polos\"), brand, name, color (+hex), size, fabric, fit, style code, status, season, formality, price (USD; paid, or expected for wishlist), quantity, product link (url), notes (the description), last worn, photo URLs (photoUrl = main photo resized, photoUrls = all photos full size) and timestamps. Also returns the person's categories. Filter by itemId, category (a parent includes its sub-categories), status or a fuzzy query (name, brand, color, fabric, style code, notes). Answers 'what navy sweaters do I have?', 'what's on my wardrobe wishlist and what does it cost?', 'send me the link to the Barbour', 'show me a photo of my brown boots'.",
   input: z.object({
     ...person,
     itemId: z.string().optional().describe("Return just this item."),
@@ -119,7 +126,7 @@ export const listWardrobe = defineOp({
       const st = i.status ?? "KEEP";
       if (status === "OWNED" && !OWNED.includes(st)) return false;
       if (status !== "OWNED" && status !== "ALL" && st !== status) return false;
-      if (input.category && (i.category ?? "").toLowerCase() !== input.category.toLowerCase()) return false;
+      if (input.category && !inCategory(i.category, input.category)) return false;
       if (words.length) {
         const hay = [i.name, i.brand, i.color, i.fabric, i.category, i.styleCode, i.notes].filter(Boolean).join(" ").toLowerCase();
         if (!words.every((w) => hay.includes(w))) return false;
@@ -206,7 +213,7 @@ export const saveWardrobeItem = defineOp({
   domain: "wardrobe",
   access: "write",
   description:
-    "The wardrobe holds everything a person wears: clothes, shoes and accessories (sunglasses, watches, belts, bags, caps), for adults and for the baby / kids alike (baby clothes by size, e.g. size '0-3M'); never put these in inventory. Add a wardrobe item or change one. Without itemId it creates a new item (name and category required; status defaults to WISHLIST, so 'add this to my wishlist' needs nothing more). With itemId it updates only the fields given, e.g. { itemId, status: 'KEEP' } when a wishlist piece arrives, or status RETIRE to let something go. Send null or \"\" to clear an optional field. Photos: imageUrls (https links to product images) or s3Keys (from POST /uploads), added after the existing photos; photoMode 'main' puts them first, 'replace' drops the old ones. On create it refuses an item whose url or style code is already in the wardrobe and returns that item instead; pass allowDuplicate to add it anyway. Returns the saved item with every field. Use list_wardrobe first to find itemId and the person's categories.",
+    "The wardrobe holds everything a person wears: clothes, shoes and accessories (sunglasses, watches, belts, bags, caps), for adults and for the baby / kids alike (baby clothes by size, e.g. size '0-3M'); never put these in inventory. Add a wardrobe item or change one. Without itemId it creates a new item (name and category required; status defaults to WISHLIST, so 'add this to my wishlist' needs nothing more). With itemId it updates only the fields given, e.g. { itemId, status: 'KEEP' } when a wishlist piece arrives, or status RETIRE to let something go. Send null or \"\" to clear an optional field. Photos: imageUrls (https links to product images) or s3Keys (from POST /uploads), added after the existing photos; photoMode 'main' puts them first, 'replace' drops the old ones. On create it refuses an item whose url or style code is already in the wardrobe and returns that item instead; pass allowDuplicate to add it anyway. Returns the saved item with every field. Use list_wardrobe first to find itemId and the person's categories; a sub-category is \"Parent: Child\" (\"Tops: Polos\"). To move many pieces at once use move_wardrobe_items; to rename or move a category, rename_wardrobe_category.",
   input: SaveWardrobeItemInput,
   output: z.object({
     action: z.enum(["created", "updated"]),
@@ -221,6 +228,11 @@ export const saveWardrobeItem = defineOp({
 
     const patch: Record<string, unknown> = {};
     for (const k of PATCH_FIELDS) if (input[k] !== undefined) patch[k] = input[k];
+    const known = await categoriesOf(ctx, p.id, []);
+    if (typeof patch.category === "string") {
+      // "tops:polos" → the person's own spelling, "Tops: Polos".
+      patch.category = canonicalCategory(known, patch.category);
+    }
     if (!existing) {
       const missing = (["name", "category"] as const).filter((k) => !input[k]);
       if (missing.length) throw new OpError(`${missing.join(" and ")} required to add an item`);
@@ -254,13 +266,96 @@ export const saveWardrobeItem = defineOp({
       : await ctx.client.models.homeWardrobeItem.create({ status: "WISHLIST", season: "ALL", ...patch, ownerPersonId: p.id });
     if (r.errors?.length || !r.data) throw new Error(r.errors?.[0]?.message ?? "Save failed");
 
-    const known = await categoriesOf(ctx, p.id, []);
-    const newCategory = input.category && !known.some((c) => c.toLowerCase() === input.category!.toLowerCase());
+    const newCategory = typeof patch.category === "string" && !known.some((c) => sameCategory(c, patch.category as string));
     return {
       action: existing ? ("updated" as const) : ("created" as const),
-      ...(newCategory ? { note: `"${input.category}" isn't one of ${p.name}'s categories (${known.join(", ")}); it shows as an extra tab.` } : {}),
+      ...(newCategory ? { note: `"${patch.category}" isn't one of ${p.name}'s categories (${known.join(", ")}); it shows as an extra one.` } : {}),
       item: wardrobeItemForApi(r.data),
     };
+  },
+});
+
+// ── move_wardrobe_items / rename_wardrobe_category ─────────────────────────
+
+/** Saves the person's category list (creating their profile when they have none). */
+async function saveCategories(ctx: OpContext, personId: string, categories: string[]) {
+  const { data } = await ctx.client.models.homeWardrobeProfile.list({ filter: { personId: { eq: personId } }, limit: 500 });
+  const prof = data?.[0];
+  const r = prof
+    ? await ctx.client.models.homeWardrobeProfile.update({ id: prof.id, categories })
+    : await ctx.client.models.homeWardrobeProfile.create({ personId, categories });
+  if (r.errors?.length) throw new Error(r.errors[0].message);
+}
+
+export const moveWardrobeItems = defineOp({
+  name: "move_wardrobe_items",
+  domain: "wardrobe",
+  access: "write",
+  description:
+    "Move several wardrobe pieces to one category at once, e.g. every polo to \"Tops: Polos\". The category can be a sub-category (\"Parent: Child\"); one the person doesn't have yet is added to their list. Use list_wardrobe to find the ids.",
+  input: z.object({
+    ...person,
+    itemIds: z.array(z.string()).min(1).max(500),
+    category: z.string().trim().min(1),
+  }),
+  output: z.object({ moved: z.number(), category: z.string(), missing: z.array(z.string()).describe("Ids not in this person's wardrobe") }),
+  async run(ctx, input) {
+    const p = await resolvePerson(ctx, input);
+    const rows = await itemsOf(ctx, p.id);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const { data } = await ctx.client.models.homeWardrobeProfile.list({ filter: { personId: { eq: p.id } }, limit: 500 });
+    const list = categoriesFor(data?.[0]?.categories, rows);
+    const category = canonicalCategory(list, input.category);
+    if (!list.some((c) => sameCategory(c, category))) await saveCategories(ctx, p.id, categoriesFor([...list, category], []));
+    let moved = 0;
+    const missing: string[] = [];
+    for (const id of new Set(input.itemIds)) {
+      const it = byId.get(id);
+      if (!it) {
+        missing.push(id);
+        continue;
+      }
+      if (it.category === category) continue;
+      const r = await ctx.client.models.homeWardrobeItem.update({ id, category });
+      if (r.errors?.length) throw new Error(r.errors[0].message);
+      moved++;
+    }
+    return { moved, category, missing };
+  },
+});
+
+export const renameWardrobeCategory = defineOp({
+  name: "rename_wardrobe_category",
+  domain: "wardrobe",
+  access: "write",
+  description:
+    "Rename a wardrobe category or move it under another one, for every piece in it and in the person's category list. A parent's sub-categories go with it (\"Pants\" → \"Bottoms\" makes \"Pants: Jeans\" \"Bottoms: Jeans\"). To make a category a sub-category, give the full path: \"Overshirts\" → \"Tops: Overshirts\" (any sub-categories of Overshirts fold into it). Renaming onto an existing category merges them.",
+  input: z.object({
+    ...person,
+    from: z.string().trim().min(1),
+    to: z.string().trim().min(1),
+  }),
+  output: z.object({ moved: z.number().describe("Pieces whose category changed"), categories: z.array(z.string()) }),
+  async run(ctx, input) {
+    const p = await resolvePerson(ctx, input);
+    const rows = await itemsOf(ctx, p.id);
+    const { data } = await ctx.client.models.homeWardrobeProfile.list({ filter: { personId: { eq: p.id } }, limit: 500 });
+    const list = categoriesFor(data?.[0]?.categories, rows);
+    const from = list.find((c) => sameCategory(c, input.from));
+    if (!from) throw new OpError(`"${input.from}" isn't one of ${p.name}'s categories (${list.join(", ")}).`);
+    const to = canonicalCategory(list, input.to);
+    if (renamedCategory(to, from, to) !== null && !sameCategory(to, from)) throw new OpError(`Can't move "${from}" inside itself.`);
+    let moved = 0;
+    for (const it of rows) {
+      const next = renamedCategory(it.category, from, to);
+      if (next === null || next === it.category) continue;
+      const r = await ctx.client.models.homeWardrobeItem.update({ id: it.id, category: next });
+      if (r.errors?.length) throw new Error(r.errors[0].message);
+      moved++;
+    }
+    const categories = categoryTree(renameInList(list, from, to)).flatMap((t) => [t.name, ...t.subs]);
+    await saveCategories(ctx, p.id, categories);
+    return { moved, categories };
   },
 });
 
@@ -667,4 +762,4 @@ export const planTripLooks = defineOp({
   },
 });
 
-export const wardrobeOps = [listWardrobe, saveWardrobeItem, listWardrobeLooks, saveWardrobeLook, getTripPlan, planTripLooks, addTripPackToChecklist];
+export const wardrobeOps = [listWardrobe, saveWardrobeItem, moveWardrobeItems, renameWardrobeCategory, listWardrobeLooks, saveWardrobeLook, getTripPlan, planTripLooks, addTripPackToChecklist];

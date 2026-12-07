@@ -29,13 +29,19 @@ import {
   WARDROBE_STATUSES,
   WARDROBE_STATUS_LABELS,
   categoriesFor,
+  categoryLeaf,
+  categoryTree,
   closetCounts,
   compareClosetItems,
   filterCloset,
   filterLooks,
+  inCategory,
   itemIdsInLooks,
   lookOccasions,
+  subCategoryParts,
+  topCategory,
 } from "@/lib/wardrobe";
+import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import {
   PhotoCarousel,
@@ -219,7 +225,8 @@ export default function WardrobePage() {
     setCatNext({});
     setClosetLoading(true);
     const prof = profiles.find((p) => p.personId === pid);
-    const cats = categoriesFor(prof?.categories, []);
+    // One query per top-level category brings its sub-categories too.
+    const cats = categoryTree(categoriesFor(prof?.categories, [])).map((t) => t.name);
     personLooks<WardrobeLook>(client, pid)
       .then((lk) => closetFor.current === pid && setLooks(lk))
       .catch((err) => console.error("Failed to load looks:", err));
@@ -319,6 +326,8 @@ export default function WardrobePage() {
     [looks, personId],
   );
   const categories = useMemo(() => categoriesFor(profile?.categories, mine), [profile, mine]);
+  const tree = useMemo(() => categoryTree(categories), [categories]);
+  const openTop = category ? tree.find((t) => t.name.toLowerCase() === topCategory(category).toLowerCase()) ?? null : null;
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   // Pieces used by at least one of this person's saved looks.
@@ -332,11 +341,46 @@ export default function WardrobePage() {
 
   const shownLooks = filterLooks(myLooks, { occasion: lookOccasion, tryOn: lookTryOn, search: lookSearch }, byId);
   // A category with more to load stays listed (with its Load more) even when the loaded pieces are all filtered out.
-  const groups = categories.map((c) => [c, shown.filter((i) => i.category === c)] as const).filter(([c, l]) => l.length || (!complete && catNext[c]));
+  const groups = tree.map((t) => [t.name, shown.filter((i) => inCategory(i.category, t.name))] as const).filter(([c, l]) => l.length || (!complete && catNext[c]));
+  const countIn = (c: string) => mine.filter((i) => inCategory(i.category, c)).length;
+
+  // Picking pieces to move them to another category together.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moveTo, setMoveTo] = useState("");
+  const [moving, setMoving] = useState(false);
+  const toggleSelected = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  function stopSelecting() {
+    setSelecting(false);
+    setSelected(new Set());
+    setMoveTo("");
+  }
+  async function moveSelected() {
+    if (!person || !moveTo || !selected.size) return;
+    setMoving(true);
+    try {
+      const r = await callOp(client, "move_wardrobe_items", { personId: person.id, itemIds: [...selected], category: moveTo });
+      if ("error" in r) throw new Error(r.error);
+      addToast({ title: `Moved ${r.result.moved} to ${r.result.category}`, color: "success" });
+      stopSelecting();
+      await loadAll();
+    } catch (err: any) {
+      addToast({ title: "Couldn't move them", description: err?.message, color: "danger" });
+    } finally {
+      setMoving(false);
+    }
+  }
 
   function pickPerson(id: string) {
     setPersonId(id);
     setCategory("");
+    stopSelecting();
     setInLook("");
     setLookOccasion("");
   }
@@ -494,10 +538,18 @@ export default function WardrobePage() {
             </div>
             <div className="flex flex-wrap gap-1.5 mb-2">
               <Chip on={!category} onClick={() => setCategory("")} label="All" count={complete ? mine.length : undefined} />
-              {categories.map((c) => (
-                <Chip key={c} on={category === c} onClick={() => setCategory(c)} label={c} count={complete || !catNext[c] ? mine.filter((i) => i.category === c).length : undefined} />
+              {tree.map((t) => (
+                <Chip key={t.name} on={openTop?.name === t.name} onClick={() => setCategory(t.name)} label={t.name} count={complete || !catNext[t.name] ? countIn(t.name) : undefined} />
               ))}
             </div>
+            {openTop && openTop.subs.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mb-2 pl-3 border-l-2 border-default-200">
+                <Chip on={category.toLowerCase() === openTop.name.toLowerCase()} onClick={() => setCategory(openTop.name)} label={`All ${openTop.name.toLowerCase()}`} count={complete ? countIn(openTop.name) : undefined} />
+                {openTop.subs.map((c) => (
+                  <Chip key={c} on={category.toLowerCase() === c.toLowerCase()} onClick={() => setCategory(c)} label={categoryLeaf(c)} count={complete ? countIn(c) : undefined} />
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap gap-1.5 mb-2">
               <Chip on={status === "OWNED"} onClick={() => setStatus("OWNED")} label="Wearing" />
               <Chip on={status === ""} onClick={() => setStatus("")} label="Everything" />
@@ -510,9 +562,16 @@ export default function WardrobePage() {
               <Chip on={inLook === "NO"} onClick={() => setInLook(inLook === "NO" ? "" : "NO")} label="Not in a look" count={complete ? mine.filter((i) => !inLooks.has(i.id)).length : undefined} />
             </div>
             {complete ? (
-              <p className="text-xs text-default-400 mb-4">
-                {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {mine.length} have photos
-              </p>
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                <p className="text-xs text-default-400 flex-1">
+                  {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {mine.length} have photos
+                </p>
+                {!selecting && (
+                  <Button size="sm" variant="flat" onPress={() => setSelecting(true)} isDisabled={!shown.length}>
+                    Select to move
+                  </Button>
+                )}
+              </div>
             ) : (
               <div className="flex items-center gap-2 mb-4">
                 <p className="text-xs text-default-400">
@@ -523,6 +582,39 @@ export default function WardrobePage() {
                     Load all
                   </Button>
                 )}
+              </div>
+            )}
+
+            {selecting && (
+              <div className="sticky top-2 z-20 flex flex-wrap items-center gap-2 mb-4 p-2 rounded-lg border border-primary-200 bg-primary-50 dark:bg-primary-50/20">
+                <span className="text-sm font-medium px-1">{selected.size} selected</span>
+                <Button size="sm" variant="light" onPress={() => setSelected(new Set(shown.map((i) => i.id)))}>
+                  All shown ({shown.length})
+                </Button>
+                <select
+                  aria-label="Move to category"
+                  value={moveTo}
+                  onChange={(e) => setMoveTo(e.target.value)}
+                  className="h-8 rounded-md border border-default-300 bg-content1 px-2 text-sm min-w-0 flex-1 sm:flex-none"
+                >
+                  <option value="">Move to…</option>
+                  {tree.map((t) => (
+                    <optgroup key={t.name} label={t.name}>
+                      <option value={t.name}>{t.name}</option>
+                      {t.subs.map((c) => (
+                        <option key={c} value={c}>
+                          {t.name} › {categoryLeaf(c)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <Button size="sm" color="primary" onPress={moveSelected} isLoading={moving} isDisabled={!moveTo || !selected.size}>
+                  Move
+                </Button>
+                <Button size="sm" variant="light" onPress={stopSelecting}>
+                  Cancel
+                </Button>
               </div>
             )}
 
@@ -542,14 +634,28 @@ export default function WardrobePage() {
                   <h2 className="text-lg font-semibold mb-3">
                     {c} <span className="text-xs text-default-400 font-normal">{list.length}{!complete && catNext[c] ? "+" : ""}</span>
                   </h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                    {list
-                      .slice()
-                      .sort(compareClosetItems)
-                      .map((it) => (
-                        <ItemCard key={it.id} item={it} onOpen={() => openItem(it)} />
-                      ))}
-                  </div>
+                  {subCategoryParts(c, list, tree).map(([sub, part]) => (
+                    <div key={sub ?? ""} className={sub ? "mt-4" : ""}>
+                      {sub && (
+                        <h3 className="text-sm font-medium text-default-600 mb-2">
+                          {categoryLeaf(sub)} <span className="text-xs text-default-400 font-normal">{part.length}</span>
+                        </h3>
+                      )}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        {part
+                          .slice()
+                          .sort(compareClosetItems)
+                          .map((it) => (
+                            <ItemCard
+                              key={it.id}
+                              item={it}
+                              selected={selecting ? selected.has(it.id) : undefined}
+                              onOpen={() => (selecting ? toggleSelected(it.id) : openItem(it))}
+                            />
+                          ))}
+                      </div>
+                    </div>
+                  ))}
                   {!complete && catNext[c] && (
                     <div className="mt-3">
                       <Button size="sm" variant="flat" onPress={() => loadMore(c)} isLoading={catBusy === c}>
@@ -714,13 +820,22 @@ function Chip({ on, onClick, label, count }: { on: boolean; onClick: () => void;
   );
 }
 
-function ItemCard({ item, onOpen }: { item: WardrobeItem; onOpen: () => void }) {
+function ItemCard({ item, onOpen, selected }: { item: WardrobeItem; onOpen: () => void; selected?: boolean }) {
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="h-full text-left rounded-lg border border-default-200 bg-content1 overflow-hidden hover:border-primary transition-colors flex flex-col"
+      aria-pressed={selected}
+      className={`relative h-full text-left rounded-lg border bg-content1 overflow-hidden hover:border-primary transition-colors flex flex-col ${selected ? "border-primary ring-2 ring-primary" : "border-default-200"}`}
     >
+      {selected !== undefined && (
+        <span
+          aria-hidden
+          className={`absolute top-2 left-2 z-10 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] ${selected ? "bg-primary border-primary text-primary-foreground" : "bg-content1/90 border-default-400"}`}
+        >
+          {selected ? "✓" : ""}
+        </span>
+      )}
       {/* The whole photo, scaled to fit and centered (product shots vary in shape). */}
       <PhotoCarousel item={item} className="aspect-[4/3] p-2" width={480} fit="contain" />
       {/* Every line reserves its space (brand, two name lines, footer) so all

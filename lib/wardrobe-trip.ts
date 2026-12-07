@@ -17,7 +17,7 @@
 // mix-and-match looks instead of one per day.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { addDaysYmd, isWearable, quantityOf, ymdInTz, type WardrobeItemLike } from "./wardrobe";
+import { addDaysYmd, categoryLeaf, isWearable, normalizeCategory, quantityOf, ymdInTz, type WardrobeItemLike } from "./wardrobe";
 import { listAllPages } from "./list-all";
 import { getHouseholdTimezone } from "./household-settings";
 import { SUGGEST_MODEL, fetchDayWeather, type DayWeather } from "./wardrobe-suggest";
@@ -423,7 +423,7 @@ export function buildTripPrompt(ctx: TripPlanContext, opts: TripPlanOptions): { 
     "- Maximise reuse: each bottom, shoe and layer should appear in several looks. Repeat looks rather than over-pack.",
     "- An item with several identical copies can be worn on as many days as there are copies (a fresh one each day). Each copy packed counts as a piece toward the luggage limit.",
     "- Match formality to the activity and the trip type.",
-    "- Golf-category items are only for golf.",
+    "- Golf-category items (Golf and its sub-categories, e.g. \"Golf: Polos\") are only for golf.",
     picked ? "- If the picks break the luggage limit, say so in `review` (and what to drop) rather than dropping them yourself." : "- Respect the luggage limit.",
     picked
       ? "- The request says what the trip needs (places, occasions, counts like '3-4 t-shirts', pieces they'd like to bring). Check the picks against it. Where it asks for something the picks don't cover, don't use unpicked pieces: say so in `review.concerns` and put the closest closet pieces in `review.add`. Build the looks from the picks anyway, as well as they allow."
@@ -676,15 +676,21 @@ export function pickedCopies(item: { id: string; quantity?: number | null }, pic
 
 /**
  * How the pieces add up by category, counting copies: [["T-Shirts", 4],
- * ["Jeans", 3]], in the order categories first appear.
+ * ["Jeans", 3]], in the order categories first appear. A sub-category is
+ * named by its own name ("Polos" for "Tops: Polos") unless another one in
+ * the list has the same name ("Golf: Polos" next to "Tops: Polos").
  */
 export function categoryCounts<T extends { id: string; category?: string | null }>(items: T[], copies: (item: T) => number = () => 1): [string, number][] {
   const m = new Map<string, number>();
   for (const it of items) {
-    const c = it.category?.trim() || "Other";
+    const c = normalizeCategory(it.category ?? "") || "Other";
     m.set(c, (m.get(c) ?? 0) + copies(it));
   }
-  return Array.from(m.entries());
+  const leaves = [...m.keys()].map((c) => categoryLeaf(c).toLowerCase());
+  return Array.from(m.entries()).map(([c, n]) => {
+    const leaf = categoryLeaf(c);
+    return [leaves.filter((l) => l === leaf.toLowerCase()).length > 1 ? c : leaf, n];
+  });
 }
 
 /** "4 T-Shirts · 3 Jeans · 2 Shoes". */

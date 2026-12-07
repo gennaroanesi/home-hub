@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { categoryPage, mergeItems, personItems } from "./wardrobe-data";
 
 describe("wardrobe-data", () => {
-  it("asks for one category's first page through the owner + category index", async () => {
-    const graphql = vi.fn(async () => ({ data: { listHomeWardrobeItemByOwnerPersonIdAndCategory: { items: [{ id: "a" }, null], nextToken: "n1" } } }));
+  it("asks for one category's first page, sub-categories included, through the owner + category index", async () => {
+    const items = [{ id: "a", category: "Tops" }, null, { id: "b", category: "Tops: Polos" }, { id: "c", category: "Topsoil" }];
+    const graphql = vi.fn(async () => ({ data: { listHomeWardrobeItemByOwnerPersonIdAndCategory: { items, nextToken: "n1" } } }));
     const page = await categoryPage({ graphql }, "p1", "Tops");
-    expect(page).toEqual({ items: [{ id: "a" }], nextToken: "n1" });
-    expect((graphql.mock.calls[0] as any)[0].variables).toEqual({ ownerPersonId: "p1", category: { eq: "Tops" }, limit: 20, nextToken: null });
+    expect(page).toEqual({ items: [{ id: "a", category: "Tops" }, { id: "b", category: "Tops: Polos" }], nextToken: "n1" });
+    expect((graphql.mock.calls[0] as any)[0].variables).toEqual({ ownerPersonId: "p1", category: { beginsWith: "Tops" }, limit: 20, nextToken: null });
   });
 
   it("walks every page of a closet, and reports GraphQL errors", async () => {
