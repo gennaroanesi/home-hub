@@ -67,6 +67,8 @@ doorbell). Unifi Protect usually names them like these; the doorbell ring
 is an `event.` entity, detections are `binary_sensor.…_detected`, and a G4
 Doorbell Pro has a separate package camera.
 
+In `configuration.yaml` (REST commands can't go in automations.yaml):
+
 ```yaml
 rest_command:
   home_hub_camera_event:
@@ -77,37 +79,52 @@ rest_command:
     content_type: "application/json"
     payload: '{"camera": "{{ camera }}", "kind": "{{ kind }}", "name": "{{ name }}"}'
     timeout: 30
-
-automation:
-  - alias: "Home Hub: doorbell events"
-    mode: queued
-    max: 10
-    trigger:
-      - platform: state
-        entity_id: event.front_door_doorbell
-        id: ring
-      - platform: state
-        entity_id: binary_sensor.front_door_person_detected
-        to: "on"
-        id: person
-      - platform: state
-        entity_id: binary_sensor.front_door_package_detected
-        to: "on"
-        id: package
-      - platform: state
-        entity_id: binary_sensor.front_door_vehicle_detected
-        to: "on"
-        id: vehicle
-    condition:
-      # The ring entity also changes when it comes back from unavailable.
-      - "{{ trigger.id != 'ring' or (trigger.from_state.state not in ['unavailable', 'unknown'] and trigger.to_state.attributes.event_type == 'ring') }}"
-    action:
-      - service: rest_command.home_hub_camera_event
-        data:
-          camera: "{{ 'camera.front_door_package_camera' if trigger.id == 'package' else 'camera.front_door_high_resolution_channel' }}"
-          kind: "{{ trigger.id }}"
-          name: "Front door"
 ```
+
+At the end of `automations.yaml` (the list format the automation editor
+writes; `id` just has to be unique):
+
+```yaml
+- id: 'home_hub_doorbell_events'
+  alias: 'Home Hub: doorbell events'
+  description: 'Sends doorbell rings and detections to Home Hub (Cameras)'
+  triggers:
+  - trigger: state
+    entity_id: event.front_door_doorbell
+    id: ring
+  - trigger: state
+    entity_id: binary_sensor.front_door_person_detected
+    to: 'on'
+    id: person
+  - trigger: state
+    entity_id: binary_sensor.front_door_package_detected
+    to: 'on'
+    id: package
+  - trigger: state
+    entity_id: binary_sensor.front_door_vehicle_detected
+    to: 'on'
+    id: vehicle
+  conditions:
+  # The ring entity also changes when it comes back from unavailable.
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'ring' or (trigger.from_state is not none
+         and trigger.from_state.state != 'unavailable'
+         and trigger.to_state.attributes.event_type == 'ring') }}
+  actions:
+  - action: rest_command.home_hub_camera_event
+    metadata: {}
+    data:
+      camera: "{{ 'camera.front_door_package_camera' if trigger.id == 'package' else 'camera.front_door_high_resolution_channel' }}"
+      kind: '{{ trigger.id }}'
+      name: Front door
+  mode: queued
+  max: 10
+```
+
+Then Developer tools → YAML → Check configuration, and restart Home
+Assistant (a new `rest_command` needs a restart; the automation alone only
+needs Reload automations).
 
 Without a package camera, use the main camera for every kind. More cameras:
 add their triggers and pick the camera by trigger (or one automation per
