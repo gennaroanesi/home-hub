@@ -2,8 +2,8 @@
 // (config/nav.ts), and every finance page shows its group's pages as tabs
 // under the title (components/finance/finance-shell.tsx). Page addresses
 // never change, so links, bookmarks and the phone's deep links keep working.
-// The phone's Finance home lists its screens in the same groups (GROUPS in
-// mobile/app/(tabs)/finance/index.tsx); keep the two in step.
+// The phone lists its screens in the same groups (FINANCE_SCREEN_GROUPS in
+// mobile/lib/finance-groups.ts); keep the two in step.
 
 import type { IconType } from "react-icons";
 import { FaChartLine, FaExchangeAlt, FaMoneyCheckAlt, FaSlidersH, FaWallet, FaWater } from "react-icons/fa";

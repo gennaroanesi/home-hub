@@ -1,5 +1,5 @@
 // "More" tab. A launcher, in the web sidebar's sections (To-do, Events, People,
-// Home, Finance, Files, Media), for features that don't earn their own bottom-tab
+// Home, Finance by the web's finance groups, Files, Media), for features that don't earn their own bottom-tab
 // slot, the web sidebar's settings pages (Settings, Calendar feeds,
 // Security, Usage), and sign-out.
 
@@ -14,6 +14,7 @@ import { getClient } from "../../../lib/amplify";
 import { signOut } from "../../../lib/auth";
 import { SPECIES_EMOJI, type PetSpecies } from "../../../lib/pets";
 import { usePerson } from "../../../lib/use-person";
+import { FINANCE_SCREEN_GROUPS } from "../../../lib/finance-groups";
 
 interface FeatureRow {
   label: string;
@@ -79,21 +80,17 @@ const FEATURE_SECTIONS: { label: string; rows: FeatureRow[] }[] = [
     ],
   },
   {
+    // The web's finance groups (mobile/lib/finance-groups.ts): Overview, then
+    // one row per group with a chevron that opens its screens.
     label: "Finance",
     rows: [
-      {
-        label: "Finance",
-        icon: "wallet-outline",
-        route: "/finance",
-        sub: [
-          { label: "Overview", route: "/finance" },
-          { label: "Transactions", route: "/finance/transactions" },
-          { label: "Budget", route: "/finance/budget" },
-          { label: "Scheduled", route: "/finance/scheduled" },
-          { label: "Goals", route: "/finance/goals" },
-          { label: "Accounts", route: "/finance/accounts" },
-        ],
-      },
+      { label: "Overview", icon: "wallet-outline", route: "/finance" },
+      ...FINANCE_SCREEN_GROUPS.map((g) => ({
+        label: g.name,
+        icon: g.icon,
+        route: `/finance#${g.key}`,
+        sub: g.items.map((it) => ({ label: it.label, route: `/finance/${it.route}` })),
+      })),
     ],
   },
   {
@@ -199,7 +196,7 @@ export default function More() {
                 return (
                   <Fragment key={r.route}>
                     <Pressable
-                      onPress={() => (r.sub ? toggle(r.route) : router.push(r.route as any))}
+                      onPress={() => (r.sub ? toggle(r.route) : r.route === "/finance" ? goFinanceHome(navigation.getParent() as any) : router.push(r.route as any))}
                       style={({ pressed }) => [
                         styles.row,
                         (!last || expanded) && styles.rowDivider,

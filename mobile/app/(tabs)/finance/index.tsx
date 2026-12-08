@@ -16,65 +16,9 @@ import { fmtCurrency, fmtDate } from "../../../../lib/finance/dates";
 import { groupAccountsByType } from "../../../../lib/finance/accounts";
 import { CASH_FLOW_SCOPES, CASH_FLOW_SCOPE_LABELS, type CashFlowScope } from "../../../../lib/finance/ledger";
 import { useHideAmounts } from "../../../components/finance/hide-amounts";
+import { FINANCE_SCREEN_GROUPS as GROUPS } from "../../../lib/finance-groups";
 
 type Summary = OpResultOf<"get_finance_summary">;
-
-// The finance screens in the same groups as the web's sidebar
-// (config/finance-nav.ts: Overview is this screen, then Spending, Planning,
-// Net worth, Income & tax, Setup), with the web's names. Each group is a row
-// with a chevron that opens its screens; which ones are open is kept on the
-// phone. Categories is phone-only (the web manages them from Transactions).
-const GROUPS = [
-  {
-    key: "spending",
-    name: "Spending",
-    icon: "swap-horizontal-outline",
-    items: [
-      { label: "Review", icon: "checkmark-done-outline", route: "review" },
-      { label: "Transactions", icon: "list-outline", route: "transactions" },
-      { label: "Groups", icon: "albums-outline", route: "groups" },
-    ],
-  },
-  {
-    key: "planning",
-    name: "Planning",
-    icon: "water-outline",
-    items: [
-      { label: "Budget", icon: "pie-chart-outline", route: "budget" },
-      { label: "Cash flow", icon: "water-outline", route: "cash-flow" },
-      { label: "Scheduled", icon: "calendar-outline", route: "scheduled" },
-      { label: "Goals", icon: "flag-outline", route: "goals" },
-    ],
-  },
-  {
-    key: "worth",
-    name: "Net worth",
-    icon: "trending-up-outline",
-    items: [
-      { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
-      { label: "Investment changes", icon: "swap-vertical-outline", route: "investment-changes" },
-    ],
-  },
-  {
-    key: "income",
-    name: "Income & tax",
-    icon: "cash-outline",
-    items: [
-      { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
-      { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
-    ],
-  },
-  {
-    key: "setup",
-    name: "Setup",
-    icon: "options-outline",
-    items: [
-      { label: "Accounts", icon: "wallet-outline", route: "accounts" },
-      { label: "Rules", icon: "git-branch-outline", route: "rules" },
-      { label: "Categories", icon: "pricetags-outline", route: "categories" },
-    ],
-  },
-] as const;
 
 const OPEN_GROUPS_KEY = "finance.menu.open";
 
