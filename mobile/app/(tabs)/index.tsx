@@ -48,6 +48,7 @@ import {
 } from "../../../lib/dashboard";
 import type { Schema } from "../../../amplify/data/resource";
 import { listAllPages } from "../../../lib/list-all";
+import { compareDayTitle } from "../../../lib/task-order";
 
 type Task = Schema["homeTask"]["type"];
 type Event = Schema["homeCalendarEvent"]["type"];
@@ -135,12 +136,8 @@ export default function Today() {
       todayTasks.push(t);
     }
 
-    const taskCmp = (a: Task, b: Task) => {
-      const ad = effectiveTaskDate(a)?.getTime() ?? Number.POSITIVE_INFINITY;
-      const bd = effectiveTaskDate(b)?.getTime() ?? Number.POSITIVE_INFINITY;
-      if (ad !== bd) return ad - bd;
-      return a.title.localeCompare(b.title);
-    };
+    // Due day, then title, like the Tasks screen (lib/task-order.ts).
+    const taskCmp = (a: Task, b: Task) => compareDayTitle({ when: effectiveTaskDate(a), title: a.title }, { when: effectiveTaskDate(b), title: b.title });
     todayTasks.sort(taskCmp);
     laterTasks.sort(taskCmp);
 

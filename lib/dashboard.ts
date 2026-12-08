@@ -8,6 +8,7 @@
 // date-only (YYYY-MM-DD) and compared as strings.
 
 import { RRule } from "rrule";
+import { compareDayTitle } from "./task-order";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -93,9 +94,8 @@ export function bucketTasks<T extends TaskLike>(
     else if (date < windowEnd) out.upcoming.push({ task, date });
   }
 
-  const byDate = (a: DatedTask<T>, b: DatedTask<T>) =>
-    (a.date?.getTime() ?? Infinity) - (b.date?.getTime() ?? Infinity) ||
-    a.task.title.localeCompare(b.task.title);
+  // Due day, then title, like the Tasks page (lib/task-order.ts).
+  const byDate = (a: DatedTask<T>, b: DatedTask<T>) => compareDayTitle({ when: a.date, title: a.task.title }, { when: b.date, title: b.task.title });
   out.overdue.sort(byDate);
   out.today.sort(byDate);
   out.upcoming.sort(byDate);

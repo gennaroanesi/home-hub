@@ -6,6 +6,7 @@
 //
 // Pure: lib/ops/week.ts loads the rows and passes them in.
 
+import { compareDayTitle } from "./task-order";
 import { gestationalAge, careUrgency } from "./pregnancy";
 import { parseLegIso } from "./trip";
 import { type ReminderLike, nextTimedFire } from "./reminders";
@@ -210,7 +211,7 @@ export function buildWeekSections(
     if (date > weekEnd) continue;
     tasks.push({ id: t.id, occurrenceId: o.id, title: t.title, date, overdue: date < today, personIds: (t.assignedPersonIds ?? []).filter(Boolean), recurring: true });
   }
-  tasks.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title));
+  tasks.sort((a, b) => compareDayTitle({ when: a.date, title: a.title }, { when: b.date, title: b.title }));
   const overdue = tasks.filter((t) => t.overdue);
   if (overdue.length) {
     attention.push({ kind: "overdue", detail: `${overdue.length} overdue task${overdue.length === 1 ? "" : "s"}: ${overdue.slice(0, 3).map((t) => t.title).join(", ")}${overdue.length > 3 ? "…" : ""}` });
