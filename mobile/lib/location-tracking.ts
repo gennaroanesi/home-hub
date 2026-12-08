@@ -37,6 +37,11 @@ export const POSITION_TASK = "home-hub-position";
 const PENDING_KEY = "location.pendingCrossings";
 const LAST_SENT_KEY = "location.lastSent";
 const ENABLED_KEY = "location.enabled";
+/** The trail kept on the server, in days, as the last report said (0 = don't collect). */
+const TRAIL_DAYS_KEY = "location.trailDays";
+/** Positions waiting to go up as the trail. */
+const TRAIL_KEY = "location.trail";
+const MAX_TRAIL_BUFFER = 1000;
 /** Positions are sent at most this often, unless the phone moved far. */
 const SEND_EVERY_MS = 5 * 60 * 1000;
 const SEND_AFTER_METERS = 1000;
@@ -75,18 +80,32 @@ function metersBetween(a: { latitude: number; longitude: number }, b: { latitude
 
 let sending: Promise<void> | null = null;
 
-/** Sends waiting crossings and the position (if any). Crossings stay queued when it fails. */
+/** Holds positions for the trail until the next report (only while a trail is kept). */
+async function bufferTrail(points: Pos[]): Promise<void> {
+  if (!points.length || Number((await AsyncStorage.getItem(TRAIL_DAYS_KEY)) ?? 0) <= 0) return;
+  const held = await readJson<Pos[]>(TRAIL_KEY, []);
+  await AsyncStorage.setItem(TRAIL_KEY, JSON.stringify([...held, ...points].slice(-MAX_TRAIL_BUFFER)));
+}
+
+/** Sends waiting crossings, the held trail and the position (if any). Crossings and trail stay held when it fails. */
 async function send(position: Pos | null, newCrossings: Crossing[] = []): Promise<void> {
   const queued = await readJson<Crossing[]>(PENDING_KEY, []);
   const crossings = [...queued, ...newCrossings].slice(-50);
   if (newCrossings.length) await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(crossings));
-  if (!crossings.length && !position) return;
-  const r = await callOp("report_location", { crossings, position });
+  const trail = await readJson<Pos[]>(TRAIL_KEY, []);
+  if (!crossings.length && !position && !trail.length) return;
+  const r = await callOp("report_location", { crossings, position, ...(trail.length ? { trail } : {}) });
   if ("error" in r) {
     console.warn("[location] report failed:", r.error);
     return;
   }
   await AsyncStorage.removeItem(PENDING_KEY);
+  // Points held while this report was on its way stay for the next one.
+  const held = await readJson<Pos[]>(TRAIL_KEY, []);
+  const sentUpTo = trail.length ? trail[trail.length - 1].at : null;
+  const rest = r.result.trailDays > 0 && sentUpTo ? held.filter((p) => p.at > sentUpTo) : [];
+  await AsyncStorage.setItem(TRAIL_KEY, JSON.stringify(rest));
+  await AsyncStorage.setItem(TRAIL_DAYS_KEY, String(r.result.trailDays));
   if (position) await AsyncStorage.setItem(LAST_SENT_KEY, JSON.stringify(position));
   // Sharing was paused from another device: stop asking iOS for updates.
   if (!r.result.sharing) await stopTracking({ tellServer: false });
@@ -112,6 +131,7 @@ if (Location && TaskManager) {
   TaskManager.defineTask(POSITION_TASK, async ({ data, error }: any) => {
     const locations: LocationNS.LocationObject[] | undefined = data?.locations;
     if (error || !locations?.length) return;
+    await bufferTrail(locations.map(posOf));
     const pos = posOf(locations[locations.length - 1]);
     const last = await readJson<Pos | null>(LAST_SENT_KEY, null);
     const due = !last || Date.parse(pos.at) - Date.parse(last.at) >= SEND_EVERY_MS || metersBetween(last, pos) >= SEND_AFTER_METERS;
@@ -186,7 +206,7 @@ export async function startTracking(): Promise<string | null> {
 
 /** Turns sharing off on this phone; by default also tells the server (which forgets where you are). */
 export async function stopTracking({ tellServer = true }: { tellServer?: boolean } = {}): Promise<string | null> {
-  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY].map((k) => AsyncStorage.removeItem(k)));
+  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY, TRAIL_KEY].map((k) => AsyncStorage.removeItem(k)));
   if (Location) {
     if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
     if (await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(POSITION_TASK);
@@ -239,4 +259,13 @@ export async function knownPosition(): Promise<{ latitude: number; longitude: nu
   } catch {
     return null;
   }
+}
+
+/** Sets how long this person's trail is kept (0 = none: the kept trail is deleted). Returns a problem, or null. */
+export async function setTrailDays(days: 0 | 7 | 30 | 90): Promise<string | null> {
+  const r = await callOp("set_location_trail", { days });
+  if ("error" in r) return r.error;
+  await AsyncStorage.setItem(TRAIL_DAYS_KEY, String(days));
+  if (!days) await AsyncStorage.removeItem(TRAIL_KEY);
+  return null;
 }

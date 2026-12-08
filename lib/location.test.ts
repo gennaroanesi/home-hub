@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_STATE, applyReport, clockText, distanceMeters, placeAt, placesToWatch, whereText } from "./location";
+import { EMPTY_STATE, applyReport, clockText, distanceMeters, placeAt, placesToWatch, pointNear, trailKm, trailToKeep, whereText } from "./location";
 
 const home = { id: "home", name: "Home", latitude: 30.2672, longitude: -97.7431, radiusMeters: 150 };
 // ~2.2 km north of home.
@@ -78,5 +78,25 @@ describe("whereText", () => {
   });
   it("names the day when it isn't today", () => {
     expect(clockText(new Date(Date.parse(at(0)) - 86400000).toISOString(), now, "America/Chicago")).toBe("yesterday 9:00 AM");
+  });
+});
+
+describe("trail", () => {
+  it("keeps precise, new, non-repeated points in order", () => {
+    const pts = [
+      { latitude: 30.28, longitude: -97.74, accuracy: 10, at: at(10) },
+      { latitude: 30.27, longitude: -97.74, accuracy: 10, at: at(0) },
+      { latitude: 30.27001, longitude: -97.74, accuracy: 10, at: at(0) },
+      { latitude: 30.29, longitude: -97.74, accuracy: 900, at: at(20) },
+      { latitude: 30.26, longitude: -97.74, accuracy: 10, at: at(30) },
+    ];
+    expect(trailToKeep(pts, null).map((p) => p.at)).toEqual([at(0), at(10), at(30)]);
+    expect(trailToKeep(pts, at(10)).map((p) => p.at)).toEqual([at(30)]);
+  });
+  it("measures distance and finds the point nearest a time", () => {
+    expect(trailKm([home, work])).toBeCloseTo(2.2, 1);
+    const pts = [{ at: at(0) }, { at: at(40) }];
+    expect(pointNear(pts, at(25))?.at).toBe(at(40));
+    expect(pointNear(pts, new Date(Date.parse(at(40)) + 3600000).toISOString())).toBeNull();
   });
 });

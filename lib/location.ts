@@ -198,3 +198,47 @@ export function mapsLink(p: { latitude: number; longitude: number }, label?: str
   const q = label ? `&q=${encodeURIComponent(label)}` : "";
   return `https://maps.apple.com/?ll=${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}${q}`;
 }
+
+// ── Trail (opt-in, homeLocationPoint) ───────────────────────────────────────
+
+/** How long a trail can be kept, in days; 0 = no trail. */
+export const TRAIL_DAYS = [0, 7, 30, 90] as const;
+export type TrailDays = (typeof TRAIL_DAYS)[number];
+/** Fixes worse than this aren't worth drawing. */
+const MAX_TRAIL_ACCURACY = 200;
+
+/**
+ * The points of a report worth keeping: precise enough, newer than the
+ * newest kept (`after`), oldest first, and not a repeat of the one before
+ * (within 20 m and a minute).
+ */
+export function trailToKeep(points: Position[], after: string | null): Position[] {
+  const sorted = points
+    .filter((p) => (p.accuracy == null || p.accuracy <= MAX_TRAIL_ACCURACY) && (!after || p.at > after))
+    .sort((a, b) => a.at.localeCompare(b.at));
+  const out: Position[] = [];
+  for (const p of sorted) {
+    const prev = out[out.length - 1];
+    if (prev && (p.at === prev.at || (distanceMeters(prev, p) < 20 && Date.parse(p.at) - Date.parse(prev.at) < 60000))) continue;
+    out.push(p);
+  }
+  return out;
+}
+
+/** Kilometers along a trail, ignoring jumps a fuzzy fix makes (under 30 m). */
+export function trailKm(points: { latitude: number; longitude: number }[]): number {
+  let m = 0;
+  for (let i = 1; i < points.length; i++) {
+    const d = distanceMeters(points[i - 1], points[i]);
+    if (d >= 30) m += d;
+  }
+  return Math.round(m / 100) / 10;
+}
+
+/** The point closest in time to `at` (null when none is within `withinMin` minutes). */
+export function pointNear<P extends { at: string }>(points: P[], at: string, withinMin = 30): P | null {
+  const t = Date.parse(at);
+  let best: P | null = null;
+  for (const p of points) if (!best || Math.abs(Date.parse(p.at) - t) < Math.abs(Date.parse(best.at) - t)) best = p;
+  return best && Math.abs(Date.parse(best.at) - t) <= withinMin * 60000 ? best : null;
+}

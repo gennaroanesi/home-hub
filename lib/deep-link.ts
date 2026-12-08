@@ -78,7 +78,7 @@ export function appRouteForWebPath(pathAndQuery: string): string | null {
     case "cameras":
       return withQuery("/more/cameras", { event: q("event"), tab: q("tab") });
     case "places":
-      return "/more/places";
+      return withQuery("/more/places", { trail: q("trail"), day: q("day") });
     case "inventory":
       return q("item") ? `/more/inventory/${enc(q("item")!)}` : "/more/inventory";
     case "documents":

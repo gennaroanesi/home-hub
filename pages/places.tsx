@@ -13,16 +13,17 @@ import { Input } from "@heroui/input";
 import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@heroui/modal";
 import { Spinner } from "@heroui/spinner";
 import { addToast } from "@heroui/react";
-import { FaEyeSlash, FaLocationArrow, FaMapMarkerAlt, FaMapPin, FaPlus, FaSync, FaTrash } from "react-icons/fa";
+import { FaChevronLeft, FaChevronRight, FaEyeSlash, FaLocationArrow, FaMapMarkerAlt, FaMapPin, FaPlus, FaRoute, FaSync, FaTrash } from "react-icons/fa";
 
 import DefaultLayout from "@/layouts/default";
 import type { Schema } from "@/amplify/data/resource";
 import { callOp } from "@/lib/ops-client";
 import type { OpOutput } from "@/lib/ops/registry";
-import { useUrlDetail } from "@/components/use-url-state";
+import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 import { ShareLinkButton } from "@/components/share-link";
 import { DEFAULT_RADIUS_METERS, PLACE_KINDS, PLACE_KIND_LABELS, mapsLink, type PlaceKind } from "@/lib/location";
 import { searchPlaces, shortLabel, type GeocodeResult } from "@/lib/geocode";
+import { trailMapHtml } from "@/lib/trail-map";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -56,6 +57,9 @@ export default function PlacesPage() {
   }, [load]);
 
   const setPlaceParam = useUrlDetail("place", places, !loading, (p) => setEditing(p));
+  // The day view of someone's trail: ?trail=<personId>&day=YYYY-MM-DD.
+  const [trailFor, setTrailFor] = useUrlState("trail");
+  const [trailDay, setTrailDay] = useUrlState("day");
   const open = (p: Place | "new" | null) => {
     setEditing(p);
     setPlaceParam(p && p !== "new" ? p.id : null);
@@ -103,6 +107,11 @@ export default function PlacesPage() {
                     <p className="font-semibold">{p.name}</p>
                     <p className="text-sm text-default-500">{p.text}</p>
                   </div>
+                  {p.trailDays > 0 && (
+                    <Button size="sm" variant="flat" startContent={<FaRoute size={11} />} onPress={() => setTrailFor(p.personId, { push: true })}>
+                      Day
+                    </Button>
+                  )}
                   {p.position && (
                     <Button as="a" href={p.position.mapsUrl} target="_blank" rel="noreferrer" size="sm" variant="flat">
                       Map
@@ -139,6 +148,16 @@ export default function PlacesPage() {
       </div>
 
       <PlaceModal place={editing === "new" ? null : editing} isOpen={editing !== null} onClose={() => open(null)} onSaved={load} />
+      <TrailDayModal
+        personId={trailFor || null}
+        name={people.find((p) => p.personId === trailFor)?.name ?? ""}
+        day={trailDay || null}
+        onDay={(d) => setTrailDay(d)}
+        onClose={() => {
+          setTrailFor(null);
+          setTrailDay(null);
+        }}
+      />
     </DefaultLayout>
   );
 }
@@ -302,6 +321,93 @@ function PlaceModal({ place, isOpen, onClose, onSaved }: { place: Place | null; 
             </Button>
           </div>
         </ModalFooter>
+      </ModalContent>
+    </Modal>
+  );
+}
+
+function shiftDay(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+}
+
+/** One person's day: the trail on a map, the places they arrived at / left, the distance. */
+function TrailDayModal({ personId, name, day, onDay, onClose }: { personId: string | null; name: string; day: string | null; onDay: (day: string) => void; onClose: () => void }) {
+  const [data, setData] = useState<OpOutput<"get_location_trail"> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!personId) return;
+    let cancelled = false;
+    setLoading(true);
+    void callOp(client, "get_location_trail", { personName: personId, ...(day ? { day } : {}) }).then((r) => {
+      if (cancelled) return;
+      setLoading(false);
+      if ("error" in r) setError(r.error);
+      else {
+        setError(null);
+        setData(r.result);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personId, day]);
+
+  const shown = data?.personId === personId ? data : null;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: shown?.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const current = shown?.day ?? day ?? today;
+  const pins = (shown?.visits ?? [])
+    .filter((v) => v.kind === "ENTER" && v.latitude != null && v.longitude != null)
+    .map((v) => ({ latitude: v.latitude!, longitude: v.longitude!, label: `${v.placeName} · ${v.time}` }));
+
+  return (
+    <Modal isOpen={!!personId} onClose={onClose} size="3xl" scrollBehavior="inside">
+      <ModalContent>
+        <ModalHeader className="flex items-center gap-2 pr-10">
+          <span className="flex-1">{name || shown?.name || "Trail"}</span>
+          <Button size="sm" isIconOnly variant="light" aria-label="Day before" onPress={() => onDay(shiftDay(current, -1))}>
+            <FaChevronLeft />
+          </Button>
+          <input type="date" className="text-sm bg-transparent border border-default-200 rounded px-2 py-1" value={current} max={today} onChange={(e) => e.target.value && onDay(e.target.value)} />
+          <Button size="sm" isIconOnly variant="light" aria-label="Day after" isDisabled={current >= today} onPress={() => onDay(shiftDay(current, 1))}>
+            <FaChevronRight />
+          </Button>
+          {personId && <ShareLinkButton path={`/places?trail=${personId}&day=${current}`} />}
+        </ModalHeader>
+        <ModalBody className="gap-3 pb-5">
+          {error && <p className="text-danger text-sm">{error}</p>}
+          {loading && !shown ? (
+            <Spinner />
+          ) : shown ? (
+            <>
+              {shown.trailDays === 0 && <p className="text-sm text-default-500">{shown.name} doesn't keep a trail: only arrivals and departures are known.</p>}
+              <iframe
+                title="Trail map"
+                sandbox="allow-scripts"
+                className="w-full h-[420px] rounded-lg border border-default-200"
+                srcDoc={trailMapHtml(shown.points, pins, shown.timeZone)}
+              />
+              <p className="text-xs text-default-500">
+                {shown.points.length} position{shown.points.length === 1 ? "" : "s"} · {shown.km} km
+              </p>
+              {shown.visits.length > 0 ? (
+                <ul className="text-sm divide-y divide-default-100">
+                  {shown.visits.map((v) => (
+                    <li key={`${v.at}-${v.kind}`} className="py-1.5 flex gap-3">
+                      <span className="text-default-500 w-28 shrink-0">{v.time}</span>
+                      <span>
+                        {v.kind === "ENTER" ? "Arrived at" : "Left"} {v.placeName}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-default-400">No arrivals or departures this day.</p>
+              )}
+            </>
+          ) : null}
+        </ModalBody>
       </ModalContent>
     </Modal>
   );

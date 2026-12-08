@@ -1863,7 +1863,26 @@ const schema = a
         accuracyMeters: a.float(),
         positionAt: a.datetime(),
         reportedAt: a.datetime(),
+        // Opt-in trail: keep every position for this many days
+        // (homeLocationPoint); null / 0 = no trail.
+        trailDays: a.integer(),
+        trailAt: a.datetime(), // the newest point kept
       })
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
+    // A person's trail, only when they opted in (homePersonLocation.trailDays):
+    // every position the phone got, kept that many days (DynamoDB TTL on
+    // expiresAt, backend.ts). Turning the trail off deletes it.
+    homeLocationPoint: a
+      .model({
+        personId: a.string().required(),
+        at: a.datetime().required(),
+        latitude: a.float().required(),
+        longitude: a.float().required(),
+        accuracyMeters: a.float(),
+        expiresAt: a.integer(),
+      })
+      .secondaryIndexes((index) => [index("personId").sortKeys(["at"])])
       .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
 
     // Arrivals at and departures from places, kept 30 days (DynamoDB TTL on

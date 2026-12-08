@@ -41,6 +41,7 @@ function setup(actor: OpContext["actor"]) {
     homePlace: table([work]),
     homePersonLocation: table([]),
     homeLocationEvent: table([]),
+    homeLocationPoint: table([]),
     homeSettings: table([{ id: "main", timezone: "America/Chicago" }]),
   };
   const ctx: OpContext = {
@@ -101,5 +102,35 @@ describe("location ops", () => {
     await runOp(ctx, "report_location", { crossings: [{ placeId: "work", kind: "ENTER", at: "2026-12-08T15:00:00Z" }] });
     await runOp(ctx, "delete_place", { id: "work" });
     expect(t.homePersonLocation.rows[0]).toMatchObject({ placeId: null, lastPlaceName: "Work" });
+  });
+
+  it("keeps a trail only when the person opts in, and deletes it when they stop", async () => {
+    const { ctx, t } = setup({ via: "mobile", username: "gen" });
+    const trail = [
+      { latitude: 30.2672, longitude: -97.7431, accuracy: 10, at: "2026-12-08T15:00:00Z" },
+      { latitude: 30.2772, longitude: -97.7431, accuracy: 10, at: "2026-12-08T15:05:00Z" },
+      { latitude: 30.2872, longitude: -97.7431, accuracy: 10, at: "2026-12-08T15:10:00Z" },
+    ];
+    const off: any = await runOp(ctx, "report_location", { trail, position: trail[2] });
+    expect(off.result.trailDays).toBe(0);
+    expect(t.homeLocationPoint.rows).toHaveLength(0);
+
+    await runOp(ctx, "set_location_trail", { days: 30 });
+    const on: any = await runOp(ctx, "report_location", { trail, position: trail[2] });
+    expect(on.result.trailDays).toBe(30);
+    expect(t.homeLocationPoint.rows).toHaveLength(3);
+    expect(t.homeLocationPoint.rows[0].expiresAt).toBe(Date.parse("2026-12-08T15:00:00Z") / 1000 + 30 * 86400);
+    // Resending the same points adds nothing.
+    await runOp(ctx, "report_location", { trail, position: trail[2] });
+    expect(t.homeLocationPoint.rows).toHaveLength(3);
+
+    const day: any = await runOp({ ...ctx, actor: { via: "web", username: "cris" } }, "get_location_trail", { personName: "Gennaro", day: "2026-12-08", at: "2026-12-08T15:06:00Z" });
+    expect(day.result.points).toHaveLength(3);
+    expect(day.result.km).toBeCloseTo(2.2, 1);
+    expect(day.result.near.text).toMatch(/^At Work|^Away/);
+
+    const stop: any = await runOp(ctx, "set_location_trail", { days: 0 });
+    expect(stop.result.deleted).toBe(3);
+    expect(t.homeLocationPoint.rows).toHaveLength(0);
   });
 });

@@ -9,13 +9,18 @@ import { z } from "zod/v4";
 import { getHouseholdTimezone } from "../household-settings";
 import { isHouseholdMember } from "../household";
 import { listAllPages } from "../list-all";
+import { zonedMidnight } from "../week-sections";
 import {
   EMPTY_STATE,
   MAX_RADIUS_METERS,
   MIN_RADIUS_METERS,
   PLACE_KINDS,
+  TRAIL_DAYS,
   VISIT_DAYS,
   applyReport,
+  pointNear,
+  trailKm,
+  trailToKeep,
   clockText,
   mapsLink,
   placeRadius,
@@ -132,6 +137,41 @@ async function saveVisits(ctx: OpContext, personId: string, visits: Visit[]) {
   }
 }
 
+type TrailPoint = { id?: string; at: string; latitude: number; longitude: number; accuracyMeters: number | null };
+
+/** A person's trail points in [fromIso, toIso), oldest first (the personId + at index). */
+async function loadTrail(ctx: OpContext, personId: string, fromIso: string, toIso: string): Promise<TrailPoint[]> {
+  const client = ctx.client;
+  let rows: any[] = [];
+  if (typeof client.graphql !== "function") {
+    rows = (await listAllPages<any>(client.models.homeLocationPoint)).filter((r) => r.personId === personId && r.at >= fromIso && r.at < toIso);
+  } else {
+    const query = `query Q($personId: String!, $at: ModelStringKeyConditionInput, $nextToken: String) {
+      listHomeLocationPointByPersonIdAndAt(personId: $personId, at: $at, sortDirection: ASC, limit: 1000, nextToken: $nextToken) { items { id at latitude longitude accuracyMeters } nextToken }
+    }`;
+    let nextToken: string | null = null;
+    do {
+      const res: any = await client.graphql({ query, variables: { personId, at: { between: [fromIso, toIso] }, nextToken } });
+      const conn = res?.data?.listHomeLocationPointByPersonIdAndAt;
+      rows.push(...(conn?.items ?? []));
+      nextToken = conn?.nextToken ?? null;
+    } while (nextToken && rows.length < 20000);
+    rows = rows.filter((r) => r.at < toIso);
+  }
+  return rows
+    .map((r) => ({ id: r.id, at: r.at, latitude: r.latitude, longitude: r.longitude, accuracyMeters: r.accuracyMeters ?? null }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** Deletes a person's whole trail. */
+async function deleteTrail(ctx: OpContext, personId: string): Promise<number> {
+  const points = await loadTrail(ctx, personId, "2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z");
+  for (let i = 0; i < points.length; i += 25) {
+    await Promise.all(points.slice(i, i + 25).map((p) => ctx.client.models.homeLocationPoint.delete({ id: p.id })));
+  }
+  return points.length;
+}
+
 // ── Places ──────────────────────────────────────────────────────────────────
 
 export const listPlaces = defineOp({
@@ -214,10 +254,15 @@ export const reportLocation = defineOp({
   domain: "location",
   access: "write",
   description:
-    "The Home Hub phone app reporting the caller's own location: geofence crossings and/or the latest position. Only for the app; nobody can report someone else's location.",
-  input: z.object({ crossings: z.array(Crossing).max(50).optional(), position: PositionIn.nullable().optional() }),
+    "The Home Hub phone app reporting the caller's own location: geofence crossings, the latest position and, when they keep a trail, every position since the last report. Only for the app; nobody can report someone else's location.",
+  input: z.object({
+    crossings: z.array(Crossing).max(50).optional(),
+    position: PositionIn.nullable().optional(),
+    trail: z.array(PositionIn).max(1000).optional().describe("Every position since the last report, kept only when the person keeps a trail"),
+  }),
   output: z.object({
     sharing: z.boolean(),
+    trailDays: z.number().describe("How long the person's trail is kept; 0 = no trail (the phone stops collecting it)"),
     placeId: z.string().nullable(),
     placeName: z.string().nullable(),
     visits: z.array(z.object({ placeId: z.string(), placeName: z.string(), kind: z.string(), at: z.string() })),
@@ -228,7 +273,8 @@ export const reportLocation = defineOp({
     const me = callerOf(ctx, people);
     if (!me) throw new OpError("Your login isn't linked to a person in the household.");
     const row = await getLocationRow(ctx, me.id);
-    if (row?.sharing === "PAUSED") return { sharing: false, placeId: null, placeName: null, visits: [] };
+    if (row?.sharing === "PAUSED") return { sharing: false, trailDays: 0, placeId: null, placeName: null, visits: [] };
+    const trailDays = row?.trailDays ?? 0;
 
     const nowIso = new Date().toISOString();
     // A phone's clock can run ahead: nothing is later than now.
@@ -238,14 +284,30 @@ export const reportLocation = defineOp({
 
     const { state, visits } = applyReport(stateOf(row), { crossings, position }, places);
     const newer = position && (!row?.positionAt || position.at >= row.positionAt);
+    const keep = trailDays > 0 ? trailToKeep([...(input.trail ?? []), ...(position ? [position] : [])].map((p) => ({ ...p, at: clamp(p.at) })), row?.trailAt ?? null) : [];
     await putLocationRow(ctx, me.id, !!row, {
       sharing: "ON",
       ...state,
       ...(newer ? { latitude: position.latitude, longitude: position.longitude, accuracyMeters: position.accuracy ?? null, positionAt: position.at } : {}),
+      ...(keep.length ? { trailAt: keep[keep.length - 1].at } : {}),
       reportedAt: nowIso,
     });
     await saveVisits(ctx, me.id, visits);
-    return { sharing: true, placeId: state.placeId, placeName: state.placeName, visits };
+    for (let i = 0; i < keep.length; i += 25) {
+      await Promise.all(
+        keep.slice(i, i + 25).map((p) =>
+          ctx.client.models.homeLocationPoint.create({
+            personId: me.id,
+            at: p.at,
+            latitude: p.latitude,
+            longitude: p.longitude,
+            accuracyMeters: p.accuracy ?? null,
+            expiresAt: Math.floor(Date.parse(p.at) / 1000) + trailDays * 86400,
+          }),
+        ),
+      );
+    }
+    return { sharing: true, trailDays, placeId: state.placeId, placeName: state.placeName, visits };
   },
 });
 
@@ -254,7 +316,7 @@ export const setLocationSharing = defineOp({
   domain: "location",
   access: "write",
   description:
-    "Turns the caller's own location sharing on or off. Off (paused) forgets where they are now and their last position; their past visits expire on their own.",
+    "Turns the caller's own location sharing on or off. Off (paused) forgets where they are now, their last position and their trail; their past visits expire on their own.",
   input: z.object({ sharing: z.boolean() }),
   output: z.object({ sharing: z.boolean() }),
   async run(ctx, { sharing }) {
@@ -265,8 +327,9 @@ export const setLocationSharing = defineOp({
     const row = await getLocationRow(ctx, me.id);
     const fields = sharing
       ? { sharing: "ON" }
-      : { sharing: "PAUSED", ...EMPTY_STATE, latitude: null, longitude: null, accuracyMeters: null, positionAt: null };
+      : { sharing: "PAUSED", ...EMPTY_STATE, latitude: null, longitude: null, accuracyMeters: null, positionAt: null, trailAt: null };
     await putLocationRow(ctx, me.id, !!row, fields);
+    if (!sharing) await deleteTrail(ctx, me.id);
     return { sharing };
   },
 });
@@ -287,6 +350,7 @@ const PersonWhere = z.object({
     .object({ latitude: z.number(), longitude: z.number(), accuracyMeters: z.number().nullable(), at: z.string(), mapsUrl: z.string() })
     .nullable(),
   reportedAt: z.string().nullable(),
+  trailDays: z.number().describe("How long their trail is kept (get_location_trail); 0 = no trail"),
   visits: z
     .array(z.object({ placeName: z.string(), kind: z.string(), at: z.string(), time: z.string() }))
     .optional()
@@ -337,6 +401,7 @@ export const whereIs = defineOp({
           leftAt: state.leftAt,
           position,
           reportedAt: row?.reportedAt ?? null,
+          trailDays: sharing === "ON" ? (row?.trailDays ?? 0) : 0,
         };
         if (!input.personName || sharing !== "ON") return base;
         const since = new Date(now.getTime() - (input.days ?? 1) * 86400000).toISOString();
@@ -348,4 +413,106 @@ export const whereIs = defineOp({
   },
 });
 
-export const locationOps = [listPlaces, savePlace, deletePlace, reportLocation, setLocationSharing, whereIs] as const;
+export const setLocationTrail = defineOp({
+  name: "set_location_trail",
+  domain: "location",
+  access: "write",
+  description:
+    "Sets how long the caller's own location trail (every position their phone reports) is kept: 7, 30 or 90 days, or 0 for no trail, which deletes the trail kept so far. Only for the caller; it's off until they turn it on.",
+  input: z.object({ days: z.union([z.literal(0), z.literal(7), z.literal(30), z.literal(90)]).describe(`One of ${TRAIL_DAYS.join(", ")}`) }),
+  output: z.object({ trailDays: z.number(), deleted: z.number() }),
+  async run(ctx, { days }) {
+    noGroupChat(ctx);
+    const people = await loadPeople(ctx);
+    const me = callerOf(ctx, people);
+    if (!me) throw new OpError("I can't tell who's asking.");
+    const row = await getLocationRow(ctx, me.id);
+    await putLocationRow(ctx, me.id, !!row, { trailDays: days, ...(days ? {} : { trailAt: null }), ...(row ? {} : { sharing: "ON" }) });
+    const deleted = days ? 0 : await deleteTrail(ctx, me.id);
+    return { trailDays: days, deleted };
+  },
+});
+
+const Near = z.object({
+  placeName: z.string().nullable(),
+  at: z.string().nullable(),
+  time: z.string().nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  mapsUrl: z.string().nullable(),
+  text: z.string(),
+});
+
+export const getLocationTrail = defineOp({
+  name: "get_location_trail",
+  domain: "location",
+  access: "read",
+  description:
+    "One person's day from their location trail (only if they keep one): the route as positions, the places they arrived at / left, and the distance covered. With `at`, also where they were around that moment ('where was Gennaro at 3pm?': the place they were at, else the closest position with a maps link). Private to the household: never in a group chat.",
+  input: z.object({
+    personName: z.string().describe("Name or first name"),
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD in the household's time zone; default today (or the day of `at`)"),
+    at: z.string().optional().describe("An ISO time to answer 'where were they at …'"),
+  }),
+  output: z.object({
+    personId: z.string(),
+    name: z.string(),
+    day: z.string(),
+    trailDays: z.number().describe("0 = they don't keep a trail: only visits are known"),
+    points: z.array(z.object({ at: z.string(), latitude: z.number(), longitude: z.number(), accuracyMeters: z.number().nullable() })),
+    visits: z.array(z.object({ placeName: z.string(), kind: z.string(), at: z.string(), time: z.string(), latitude: z.number().nullable(), longitude: z.number().nullable() })),
+    km: z.number(),
+    timeZone: z.string(),
+    near: Near.nullable(),
+  }),
+  async run(ctx, input) {
+    noGroupChat(ctx);
+    const [people, rows, timeZone, places] = await Promise.all([loadPeople(ctx), listAllPages<any>(ctx.client.models.homePersonLocation), getHouseholdTimezone(ctx.client), loadPlaces(ctx)]);
+    const placeById = new Map(places.map((pl) => [pl.id, pl]));
+    const p = personByName(people, input.personName);
+    if (!p) throw new OpError(`I don't know who ${input.personName} is.`);
+    const row = rows.find((r) => (r.personId ?? r.id) === p.id) ?? null;
+    const now = new Date();
+    const localDay = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+    const day = input.day ?? localDay(input.at && !Number.isNaN(Date.parse(input.at)) ? new Date(input.at) : now);
+    const next = new Date(Date.parse(`${day}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    const from = zonedMidnight(day, timeZone).toISOString();
+    const to = zonedMidnight(next, timeZone).toISOString();
+    const sharing = !!row && row.sharing !== "PAUSED";
+    const trailDays = sharing ? (row?.trailDays ?? 0) : 0;
+    const points = trailDays ? (await loadTrail(ctx, p.id, from, to)).map(({ id, ...rest }) => (void id, rest)) : [];
+    // Visits from the day before too, to know where they were at its start.
+    const allVisits = sharing ? await loadVisits(ctx, p.id, new Date(Date.parse(from) - 86400000).toISOString()) : [];
+    const visits = allVisits
+      .filter((v) => v.at >= from && v.at < to)
+      .reverse()
+      .map((v) => ({
+        placeName: v.placeName,
+        kind: v.kind,
+        at: v.at,
+        time: clockText(v.at, now, timeZone),
+        latitude: placeById.get(v.placeId)?.latitude ?? null,
+        longitude: placeById.get(v.placeId)?.longitude ?? null,
+      }));
+
+    let near: z.input<typeof Near> | null = null;
+    if (input.at && !Number.isNaN(Date.parse(input.at)) && sharing) {
+      const at = new Date(input.at).toISOString();
+      // The latest crossing at or before then says whether they were at a place.
+      const last = allVisits.find((v) => v.at <= at);
+      const pt = pointNear(points, at);
+      if (last?.kind === "ENTER") {
+        near = { placeName: last.placeName, at: last.at, time: clockText(last.at, now, timeZone), latitude: null, longitude: null, mapsUrl: null, text: `At ${last.placeName} (arrived ${clockText(last.at, now, timeZone)})` };
+      } else if (pt) {
+        near = { placeName: null, at: pt.at, time: clockText(pt.at, now, timeZone), latitude: pt.latitude, longitude: pt.longitude, mapsUrl: mapsLink(pt, p.name), text: `Away from saved places; position at ${clockText(pt.at, now, timeZone)}` };
+      } else if (last) {
+        near = { placeName: null, at: last.at, time: clockText(last.at, now, timeZone), latitude: null, longitude: null, mapsUrl: null, text: `Away: had left ${last.placeName} at ${clockText(last.at, now, timeZone)}` };
+      } else {
+        near = { placeName: null, at: null, time: null, latitude: null, longitude: null, mapsUrl: null, text: "Nothing recorded around then" };
+      }
+    }
+    return { personId: p.id, name: p.name ?? "", day, trailDays, points, visits, km: trailKm(points), timeZone, near };
+  },
+});
+
+export const locationOps = [listPlaces, savePlace, deletePlace, reportLocation, setLocationSharing, setLocationTrail, getLocationTrail, whereIs] as const;

@@ -13,8 +13,16 @@ phone More → Places, Janet's `where_is`.
   at a deleted place becomes "away").
 - **Where each person is** (`homePersonLocation`, id = the person's id): the
   place they're at and since when, else the last place they left and when,
-  their latest position (overwritten every report: no trail is kept) and
-  whether they share. `set_location_sharing` off forgets all of it.
+  their latest position (overwritten every report) and whether they share. `set_location_sharing` off forgets all of it.
+- **Trail** (opt-in, `homeLocationPoint`): only when the person picks
+  "Keep my trail" 7 / 30 / 90 days on their phone (`set_location_trail`;
+  `homePersonLocation.trailDays`, off by default). Every position the phone
+  gets is kept that many days (TTL on `expiresAt`); Off or pausing sharing
+  deletes it. Read with `get_location_trail` (one person's day: points,
+  visits, km, and with `at` where they were then), drawn on a map by
+  `lib/trail-map.ts` (Leaflet + OpenStreetMap tiles from CDNs, an iframe on
+  the web, a WebView on the phone): web /places "Day" (`?trail=<personId>&day=`),
+  phone More → Places.
 - **Visits** (`homeLocationEvent`): ENTER / EXIT a place, kept 30 days
   (DynamoDB TTL on `expiresAt`), read by person + time
   (`listHomeLocationEventByPersonIdAndAt`).
@@ -31,7 +39,10 @@ Nothing polls. Sharing on asks iOS for "Always" location, then:
    wake-ups). The app sends one at most every 5 minutes unless it moved 1 km.
 
 Both go through `report_location` (only for the signed-in person, from the
-app). The server applies them with `applyReport` (lib/location.ts):
+app). With a trail, the position task holds every fix (AsyncStorage, up to
+1000) and sends them with the next report (`trail`); the server keeps the
+precise, new, non-repeated ones (`trailToKeep`) and the reply's `trailDays`
+tells the phone whether to keep collecting. The server applies them with `applyReport` (lib/location.ts):
 crossings oldest first, stale and repeated ones ignored (so a report can be
 resent; unsent crossings wait in AsyncStorage), arriving somewhere leaves the
 previous place, and the position catches a crossing iOS missed (inside a

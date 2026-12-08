@@ -641,6 +641,11 @@ backend.data.resources.cfnResources.amplifyDynamoDbTables["homeUsageEvent"].time
   attributeName: "expiresAt",
   enabled: true,
 };
+// Trail points expire after their owner's trail length (homeLocationPoint.expiresAt).
+backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationPoint"].timeToLiveAttribute = {
+  attributeName: "expiresAt",
+  enabled: true,
+};
 // Place visits expire 30 days after they happen (homeLocationEvent.expiresAt).
 backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationEvent"].timeToLiveAttribute = {
   attributeName: "expiresAt",
