@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
+import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameShowsEnough, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
 
 describe("cameraKind / cameraLabel", () => {
   it("reads Home Assistant's words", () => {
@@ -132,6 +132,13 @@ describe("picking the best frame", () => {
       ]),
     ).toBe(1);
     expect(pickFrame([])).toBe(-1);
+  });
+  it("stops at a frame with a face for people, with what Unifi saw for the rest", () => {
+    expect(frameShowsEnough("PERSON", { score: 1.5, faceFound: false })).toBe(false);
+    expect(frameShowsEnough("RING", { score: 0, faceFound: true })).toBe(true);
+    expect(frameShowsEnough("PACKAGE", { score: 0.8, faceFound: false })).toBe(true);
+    expect(frameShowsEnough("VEHICLE", { score: 0, faceFound: false })).toBe(false);
+    expect(frameShowsEnough("MOTION", { score: 0, faceFound: false })).toBe(true);
   });
   it("searches faces on the best few frames, else the ones closest to the event", () => {
     const f = (score: number, offsetMs: number) => ({ score, offsetMs });

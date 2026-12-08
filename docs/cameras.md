@@ -102,16 +102,19 @@ rest_command:
 
 `occurredAt` is when Home Assistant saw the detection (without it, the
 time the call reaches Home Hub, a second or two later). The picture is
-picked from Unifi Protect's recording around that moment: 12 frames from
-5 seconds before to 5 seconds after, through HA's
+picked from Unifi Protect's recording through HA's
 `/api/unifiprotect/snapshot/…` view (the UniFi Protect config entry is
 looked up once with the HA token, which must be an admin's; else set
-`HASS_PROTECT_NVR_ID` in the Amplify build env to the entry id). Each frame
-gets Rekognition labels (people / rings / packages all 12; vehicles and
-animals stop at the first that shows one), the best 3 a face search, and
-the one kept is an enrolled face first, then the biggest face, then the
-clearest and biggest person (box, car), then the closest to the event
-(`pickFrame`, lib/cameras.ts). The API answers HA as soon as the event is
+`HASS_PROTECT_NVR_ID` in the Amplify build env to the entry id). First the
+frame `EVENT_DELAY_MS` (2 s) before HA's report, when Unifi saw it: if it
+shows a face (people, rings) or what Unifi saw (packages, vehicles,
+animals), that's the picture. Else 12 frames from 5 seconds before that
+moment to 5 after get Rekognition labels (vehicles and animals stop at the
+first that shows one), the best 3 a face search, and the one kept is an
+enrolled face first, then the biggest face, then the clearest and biggest
+person (box, car), then the closest to the moment (`pickFrame`,
+lib/cameras.ts). `sample_camera_frames` (API / `hh`) scores every frame
+around an event, to tune `EVENT_DELAY_MS`. The API answers HA as soon as the event is
 saved; the frames are read in a second, asynchronous run of the agent
 Lambda (`analyzeCameraEvent`), so the notification comes about 10 seconds
 after the event. When the recording can't be read, the live frame is used

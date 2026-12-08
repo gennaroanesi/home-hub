@@ -26,10 +26,12 @@ import {
   eventCutoff,
   eventSummary,
   faceCandidates,
+  EVENT_DELAY_MS,
   FRAME_COUNT,
   frameScore,
   frameTimes,
   framesReadyIn,
+  frameShowsEnough,
   FREQUENT_DAYS,
   pickFrame,
   scansAllFrames,
@@ -352,46 +354,119 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
   return out;
 }
 
-type Frame = { data: Buffer; contentType: string; offsetMs: number };
+type Frame = { data: Buffer; contentType: string };
+/** A frame and what it showed. `offsetMs` is from the moment Unifi saw it (HA's report − EVENT_DELAY_MS). */
+type Looked = ScoredFrame & { frame: Frame; labels: ImageLabel[] | null; search: FaceSearch | null };
+
+const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const once = (problems: string[], prefix: string, err: unknown) => {
+  if (!problems.some((p) => p.startsWith(prefix))) problems.push(`${prefix}: ${why(err)}`);
+};
+
+/** Rekognition labels (where the kind scores frames) and, with `face`, a face search on one frame. */
+async function lookAt(ctx: OpContext, kind: CameraKind, frame: Frame, offsetMs: number, problems: string[], face: boolean): Promise<Looked> {
+  const cams = ctx.cameras!;
+  const out: Looked = { frame, offsetMs, score: 0, labels: null, search: null };
+  if (cams.detectLabels && scoresFrames(kind)) {
+    try {
+      out.labels = await cams.detectLabels(frame.data);
+      out.score = frameScore(kind, out.labels);
+    } catch (err) {
+      console.warn("[cameras] labels:", err);
+      once(problems, "Checking the picture", err);
+    }
+  }
+  if (face) await searchFace(ctx, out, problems);
+  return out;
+}
+
+async function searchFace(ctx: OpContext, f: Looked, problems: string[]): Promise<void> {
+  const cams = ctx.cameras!;
+  if (f.search || !cams.searchEnrolled) return;
+  try {
+    f.search = await cams.searchEnrolled(f.frame.data);
+    f.face = { faceFound: f.search.faceFound, enrolledSimilarity: f.search.matches[0]?.similarity ?? null, faceArea: f.search.faceArea ?? 0 };
+  } catch (err) {
+    console.warn("[cameras] face search:", err);
+    once(problems, "Face search", err);
+  }
+}
+
+/** Frames from the recording at these times (4 at a time), the ones that couldn't be read dropped; the first error. */
+async function recordedFrames(ctx: OpContext, camera: string, times: string[]): Promise<{ frames: (Frame & { at: string })[]; error: unknown }> {
+  let error: unknown = null;
+  const got = await mapLimit(times, 4, async (t) => {
+    try {
+      const f = await ctx.cameras!.frameAt!(camera, t);
+      return f.data.length ? { ...f, at: t } : null;
+    } catch (err) {
+      error ??= err;
+      return null;
+    }
+  });
+  return { frames: got.filter((f): f is Frame & { at: string } => !!f), error };
+}
+
+const frameKey = (f: Frame) => `${f.data.length}:${f.data.subarray(0, 64).toString("base64")}:${f.data.subarray(-64).toString("base64")}`;
 
 /**
- * The frames around the event from Unifi Protect's recording (FRAME_BEFORE_MS
- * before to FRAME_AFTER_MS after, once the recording has them), identical
- * ones dropped; else the camera's live frame.
+ * The frames looked at for an event (lib/cameras.ts, "Picking the best
+ * frame"): the one at the moment Unifi saw it, and when that doesn't show
+ * enough, the recording around it; else the camera's live frame.
  */
-async function eventFrames(ctx: OpContext, camera: string, at: string, problems: string[]): Promise<Frame[]> {
+async function lookAtEvent(ctx: OpContext, camera: string, kind: CameraKind, at: string, problems: string[]): Promise<Looked[]> {
   const cams = ctx.cameras!;
-  const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+  const faces = looksForFaces(kind);
   if (cams.frameAt) {
-    const wait = framesReadyIn(at);
-    if (wait > 0) await sleep(wait);
-    const times = frameTimes(at, FRAME_COUNT);
-    let firstError: unknown = null;
-    const got = await mapLimit(times, 4, async (t) => {
-      try {
-        return { ...(await cams.frameAt!(camera, t)), offsetMs: Date.parse(t) - Date.parse(at) };
-      } catch (err) {
-        firstError ??= err;
-        return null;
-      }
-    });
+    const moment = new Date(Date.parse(at) - EVENT_DELAY_MS).toISOString();
+    const looked: Looked[] = [];
     const seen = new Set<string>();
-    const frames = got.filter((f): f is Frame => {
-      if (!f?.data.length) return false;
-      const key = `${f.data.length}:${f.data.subarray(0, 64).toString("base64")}:${f.data.subarray(-64).toString("base64")}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
+    let error: unknown = null;
+    const wait1 = framesReadyIn(moment, Date.now(), 0);
+    if (wait1 > 0) await sleep(wait1);
+    const first = await recordedFrames(ctx, camera, [moment]);
+    error = first.error;
+    if (first.frames.length) {
+      const f = await lookAt(ctx, kind, first.frames[0], 0, problems, faces);
+      looked.push(f);
+      seen.add(frameKey(f.frame));
+      if (frameShowsEnough(kind, { score: f.score, faceFound: !!f.face?.faceFound })) return looked;
+    }
+    // Not enough on that one: the recording around it.
+    const wait = framesReadyIn(moment);
+    if (wait > 0) await sleep(wait);
+    const times = frameTimes(moment, FRAME_COUNT).filter((t) => Math.abs(Date.parse(t) - Date.parse(moment)) > 300);
+    const more = await recordedFrames(ctx, camera, times);
+    error ??= more.error;
+    const fresh = more.frames.filter((f) => {
+      const k = frameKey(f);
+      if (seen.has(k)) return false;
+      seen.add(k);
       return true;
     });
-    if (frames.length) return frames;
-    console.warn(`[cameras] Protect frames of ${camera}:`, firstError);
-    problems.push(`Recording: ${why(firstError)} (used the live picture)`);
+    const offset = (f: { at: string }) => Date.parse(f.at) - Date.parse(moment);
+    if (scansAllFrames(kind)) {
+      looked.push(...(await mapLimit(fresh, 4, (f) => lookAt(ctx, kind, f, offset(f), problems, false))));
+      // Faces on the best few frames (the first one already has its search).
+      await Promise.all(faceCandidates(looked).map((i) => (faces ? searchFace(ctx, looked[i], problems) : undefined)));
+    } else {
+      // Vehicles / animals: the first frame (closest to the moment) that shows one.
+      const byCloseness = [...fresh].sort((x, y) => Math.abs(offset(x)) - Math.abs(offset(y)));
+      for (const f of byCloseness) {
+        const l = await lookAt(ctx, kind, f, offset(f), problems, false);
+        looked.push(l);
+        if (l.score > 0) break;
+      }
+    }
+    if (looked.length) return looked;
+    console.warn(`[cameras] Protect frames of ${camera}:`, error);
+    problems.push(`Recording: ${why(error)} (used the live picture)`);
   }
   if (!cams.snapshot) return [];
   try {
     const image = await cams.snapshot(camera);
     if (!image.data.length) throw new Error(`Home Assistant sent an empty picture for ${camera}`);
-    return [{ ...image, offsetMs: 0 }];
+    return [await lookAt(ctx, kind, image, 0, problems, faces)];
   } catch (err) {
     console.warn(`[cameras] snapshot of ${camera}:`, err);
     problems.push(`Snapshot: ${why(err)}`);
@@ -400,11 +475,11 @@ async function eventFrames(ctx: OpContext, camera: string, at: string, problems:
 }
 
 /**
- * Looks at a recorded event (record_camera_event saved it): samples its
- * frames, keeps the one that shows best what Unifi saw (lib/cameras.ts,
- * pickFrame), recognizes the face on it, checks the detection, and pushes
- * a notification when it's worth one. The agent Lambda runs it in the
- * background (ctx.startCameraAnalysis); elsewhere record_camera_event does.
+ * Looks at a recorded event (record_camera_event saved it): finds the frame
+ * that shows best what Unifi saw (lookAtEvent, pickFrame), recognizes the
+ * face on it, checks the detection, and pushes a notification when it's
+ * worth one. The agent Lambda runs it in the background
+ * (ctx.startCameraAnalysis); elsewhere record_camera_event does.
  */
 export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promise<{ event: z.infer<typeof EventOut>; newFrequentVisitor: boolean }> {
   const cams = ctx.cameras;
@@ -419,49 +494,10 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
 
   // Why there's no picture, kept on the event so the page can say (a wrong camera name, storage refused it…).
   const problems: string[] = [];
-  const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
-  const frames = await eventFrames(ctx, event.camera, at, problems);
-
-  // Score the frames on what Unifi saw. Vehicles / animals stop at the first
-  // frame (closest to the event) that shows one; people look at them all.
-  const scored: (ScoredFrame & { labels: ImageLabel[] | null })[] = frames.map((f) => ({ offsetMs: f.offsetMs, score: 0, labels: null }));
-  if (frames.length && cams.detectLabels && scoresFrames(kind)) {
-    const labelsOf = async (i: number) => {
-      try {
-        scored[i].labels = await cams.detectLabels!(frames[i].data);
-        scored[i].score = frameScore(kind, scored[i].labels!);
-      } catch (err) {
-        console.warn("[cameras] labels:", err);
-        if (!problems.some((p) => p.startsWith("Checking the picture"))) problems.push(`Checking the picture: ${why(err)}`);
-      }
-    };
-    if (scansAllFrames(kind)) await mapLimit(frames.map((_, i) => i), 4, labelsOf);
-    else {
-      const byCloseness = frames.map((_, i) => i).sort((a, b) => Math.abs(frames[a].offsetMs) - Math.abs(frames[b].offsetMs));
-      for (const i of byCloseness) {
-        await labelsOf(i);
-        if (scored[i].score > 0) break;
-      }
-    }
-  }
-  // Faces on the best few frames; an enrolled match or the biggest face wins.
-  const searches = new Map<number, FaceSearch>();
-  if (frames.length && looksForFaces(kind) && cams.searchEnrolled) {
-    await Promise.all(
-      faceCandidates(scored).map(async (i) => {
-        try {
-          const s = await cams.searchEnrolled!(frames[i].data);
-          searches.set(i, s);
-          scored[i].face = { faceFound: s.faceFound, enrolledSimilarity: s.matches[0]?.similarity ?? null, faceArea: s.faceArea ?? 0 };
-        } catch (err) {
-          console.warn("[cameras] face search:", err);
-          if (!problems.some((p) => p.startsWith("Face search"))) problems.push(`Face search: ${why(err)}`);
-        }
-      }),
-    );
-  }
-  const pick = pickFrame(scored);
-  const image = pick >= 0 ? frames[pick] : null;
+  const looked = await lookAtEvent(ctx, event.camera, kind, at, problems);
+  const pick = pickFrame(looked);
+  const chosen = pick >= 0 ? looked[pick] : null;
+  const image = chosen?.frame ?? null;
 
   let snapshotKey: string | null = null;
   if (image && ctx.storage.storeBytes) {
@@ -474,16 +510,16 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
   }
 
   let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
-  if (image && looksForFaces(kind) && (searches.has(pick) || !problems.some((p) => p.startsWith("Face search")))) {
+  if (image && looksForFaces(kind) && (chosen?.search || !problems.some((p) => p.startsWith("Face search")))) {
     try {
-      found = await identify(ctx, image.data, localDay(at, tz), at, searches.get(pick));
+      found = await identify(ctx, image.data, localDay(at, tz), at, chosen?.search ?? undefined);
     } catch (err) {
       console.warn("[cameras] face search:", err);
       problems.push(`Face search: ${why(err)}`);
     }
   }
   // Does the picture show what Unifi saw? (Rings and packages aren't second-guessed.)
-  let labels: ImageLabel[] | null = pick >= 0 ? scored[pick].labels : null;
+  let labels: ImageLabel[] | null = chosen?.labels ?? null;
   if (image && !labels && cams.detectLabels && confirmDetection(kind, [], false) !== null && !problems.some((p) => p.startsWith("Checking the picture"))) {
     try {
       labels = await cams.detectLabels(image.data);
@@ -527,10 +563,103 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
     }
     if (notified) await ctx.client.models.homeCameraEvent.update({ id: eventId, notified: true });
   }
-  console.log(`[cameras] ${eventId} ${kind}: ${frames.length} frame(s), kept ${pick >= 0 ? `${scored[pick].offsetMs}ms` : "none"} — ${summary}`);
+  console.log(`[cameras] ${eventId} ${kind}: ${looked.length} frame(s), kept ${chosen ? `${chosen.offsetMs - EVENT_DELAY_MS}ms from HA's report` : "none"} — ${summary}`);
   await purgeOldCameraData(ctx);
   return { event: await eventView(ctx, { ...event, ...(updated ?? patch), notified }, folks, visitors), newFrequentVisitor: found.newlyFrequent };
 }
+
+const SAMPLES_PREFIX = "home/cameras/samples/";
+
+export const sampleCameraFrames = defineOp({
+  name: "sample_camera_frames",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Diagnostics for camera events: reads a camera's frames from Unifi Protect's recording around a moment (an event's, by default) and says what Rekognition sees on each (labels, a face, an enrolled match), to tune how long after the real moment Home Assistant's report comes. Changes no event; with keepFrames, saves the frames under home/cameras/samples/ with signed links.",
+  input: z.object({
+    eventId: z.string().optional().describe("A camera event: its camera and time"),
+    camera: z.string().regex(/^camera\.[a-z0-9_]+$/).optional().describe("Else a camera entity…"),
+    at: z.string().optional().describe("…and an ISO time"),
+    fromSec: z.number().min(-30).max(0).default(-10).describe("First frame, seconds from the moment"),
+    toSec: z.number().min(0).max(15).default(4).describe("Last frame, seconds from the moment"),
+    stepSec: z.number().min(0.25).max(5).default(1),
+    kind: z.string().optional().describe("What to score frames on (default the event's, else person)"),
+    keepFrames: z.boolean().default(false),
+  }),
+  output: z.object({
+    camera: z.string(),
+    at: z.string(),
+    kind: z.string(),
+    frames: z.array(
+      z.object({
+        offsetSec: z.number(),
+        at: z.string(),
+        error: z.string().nullable(),
+        labels: z.string().nullable(),
+        score: z.number(),
+        faceFound: z.boolean(),
+        faceArea: z.number(),
+        enrolledSimilarity: z.number().nullable(),
+        link: z.string().nullable(),
+      }),
+    ),
+    best: z.object({ offsetSec: z.number(), firstFaceSec: z.number().nullable(), firstSeenSec: z.number().nullable() }).nullable(),
+  }),
+  async run(ctx, input) {
+    const cams = ctx.cameras;
+    if (!cams?.frameAt) throw new OpError("Frames from the recording can only be read through the Home Hub API (Home Assistant).");
+    let camera = input.camera;
+    let at = input.at;
+    let kindRaw = input.kind;
+    if (input.eventId) {
+      const { data: e } = await ctx.client.models.homeCameraEvent.get({ id: input.eventId });
+      if (!e) throw new OpError(`No camera event ${input.eventId}`);
+      camera ??= e.camera;
+      at ??= e.occurredAt;
+      kindRaw ??= e.kind;
+    }
+    if (!camera || !at || !Number.isFinite(Date.parse(at))) throw new OpError("Give an eventId, or a camera and an ISO time");
+    const kind = cameraKind(kindRaw ?? "person");
+    const base = Date.parse(at);
+    const times: string[] = [];
+    for (let s = input.fromSec; s <= input.toSec + 1e-9; s += input.stepSec) times.push(new Date(Math.round(base + s * 1000)).toISOString());
+    const problems: string[] = [];
+    const tz = await getHouseholdTimezone(ctx.client);
+    const frames = await mapLimit(times, 4, async (t) => {
+      const offsetSec = Math.round((Date.parse(t) - base) / 10) / 100;
+      const row = { offsetSec, at: t, error: null as string | null, labels: null as string | null, score: 0, faceFound: false, faceArea: 0, enrolledSimilarity: null as number | null, link: null as string | null };
+      try {
+        const f = await cams.frameAt!(camera!, t);
+        const l = await lookAt(ctx, kind, f, 0, problems, looksForFaces(kind));
+        row.labels = l.labels ? labelsText(l.labels) : null;
+        row.score = Math.round(l.score * 1000) / 1000;
+        row.faceFound = !!l.face?.faceFound;
+        row.faceArea = Math.round((l.face?.faceArea ?? 0) * 10000) / 10000;
+        row.enrolledSimilarity = l.face?.enrolledSimilarity ?? null;
+        if (input.keepFrames && ctx.storage.storeBytes) {
+          const key = await ctx.storage.storeBytes(f, `${SAMPLES_PREFIX}${localDay(at!, tz)}/`);
+          row.link = ctx.fileLink ? await ctx.fileLink(key).catch(() => null) : null;
+        }
+      } catch (err) {
+        row.error = why(err);
+      }
+      return row;
+    });
+    if (problems.length) console.warn("[cameras] sample:", problems.join(" · "));
+    const ok = frames.filter((f) => !f.error);
+    const i = pickFrame(ok.map((f) => ({ offsetMs: f.offsetSec * 1000, score: f.score, face: { faceFound: f.faceFound, enrolledSimilarity: f.enrolledSimilarity, faceArea: f.faceArea } })));
+    return {
+      camera,
+      at: new Date(base).toISOString(),
+      kind,
+      frames,
+      best:
+        i >= 0
+          ? { offsetSec: ok[i].offsetSec, firstFaceSec: ok.find((f) => f.faceFound)?.offsetSec ?? null, firstSeenSec: ok.find((f) => f.score > 0)?.offsetSec ?? null }
+          : null,
+    };
+  },
+});
 
 export const listCameraEvents = defineOp({
   name: "list_camera_events",
@@ -701,4 +830,4 @@ export const updateCameraVisitor = defineOp({
   },
 });
 
-export const cameraOps = [recordCameraEvent, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;
+export const cameraOps = [recordCameraEvent, sampleCameraFrames, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;

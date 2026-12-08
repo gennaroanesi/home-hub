@@ -257,14 +257,19 @@ export function keepFaces(faceIds: (string | null)[] | null | undefined, added: 
 }
 
 // ── Picking the best frame ──────────────────────────────────────────────────
-// Home Assistant reports a detection a few seconds late (the person may be
-// walking away by then), so the picture isn't the live frame: Unifi
-// Protect's recording is sampled from FRAME_BEFORE_MS before the event to
-// FRAME_AFTER_MS after it (HA's /api/unifiprotect/snapshot/… view), each
-// frame is scored on what Unifi said it saw, and the best one is kept: an
-// enrolled face first, then the biggest face, then the clearest / biggest
-// person (box, car…), then the frame closest to the event.
+// Home Assistant reports a detection a moment late (the person may be
+// walking away by then), so the picture comes from Unifi Protect's
+// recording (HA's /api/unifiprotect/snapshot/… view), not the live frame.
+// First the frame EVENT_DELAY_MS before HA's report: when it shows what's
+// wanted (a face for people and rings, the box / car / animal Unifi saw),
+// that's it. Else the recording is sampled from FRAME_BEFORE_MS before
+// that moment to FRAME_AFTER_MS after, each frame scored on what Unifi
+// said it saw, and the best one kept: an enrolled face first, then the
+// biggest face, then the clearest / biggest person (box, car…), then the
+// frame closest to the moment.
 
+/** How long after the moment Unifi detected something Home Assistant's report reaches us (measured with sample_camera_frames). */
+export const EVENT_DELAY_MS = 2_000;
 export const FRAME_BEFORE_MS = 5_000;
 export const FRAME_AFTER_MS = 5_000;
 export const FRAME_COUNT = 12;
@@ -347,6 +352,13 @@ export function pickFrame(frames: ScoredFrame[]): number {
     }
   });
   return best;
+}
+
+/** Whether a frame shows enough to stop looking: a face where one is wanted, else what Unifi saw. */
+export function frameShowsEnough(kind: CameraKind, f: { score: number; faceFound: boolean }): boolean {
+  if (kind === "RING" || kind === "PERSON") return f.faceFound;
+  if (!scoresFrames(kind)) return true;
+  return f.score > 0;
 }
 
 /** Which frames get a face search: the best few by score, else the few closest to the event. */

@@ -166,6 +166,28 @@ describe("record_camera_event", () => {
     expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor", notified: true, problem: null });
   });
 
+  it("looks no further when the frame at the moment Unifi saw it shows a face", async () => {
+    const f = fakeCtx(seed());
+    const asked: string[] = [];
+    f.ctx.cameras!.frameAt = async (_cam, t) => (asked.push(t), { data: Buffer.from(t), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Person", confidence: 99, area: 0.2 }];
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(asked).toEqual(["2026-12-06T15:00:08.000Z"]);
+    expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor" });
+  });
+
+  it("samples the frames around an event for tuning, without touching it", async () => {
+    const f = fakeCtx(seed());
+    const at = Date.parse("2026-12-06T15:00:10Z");
+    f.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(String((Date.parse(t) - at) / 1000)), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectLabels = async (img) => (Number(img.toString()) <= -2 && Number(img.toString()) >= -4 ? [{ name: "Person", confidence: 95, area: 0.1 }] : []);
+    f.ctx.cameras!.searchEnrolled = async (img) => (img.toString() === "-3" ? { faceFound: true, matches: [], faceArea: 0.02 } : { faceFound: false, matches: [] });
+    const out: any = await runOp(f.ctx, "sample_camera_frames", { camera: "camera.front_door_high", at: "2026-12-06T15:00:10Z", fromSec: -5, toSec: 1 });
+    expect(out.result.frames.map((x: any) => x.offsetSec)).toEqual([-5, -4, -3, -2, -1, 0, 1]);
+    expect(out.result.best).toEqual({ offsetSec: -3, firstFaceSec: -3, firstSeenSec: -4 });
+    expect(f.table("homeCameraEvent").size).toBe(0);
+  });
+
   it("uses the live picture when the recording can't be read, and says so", async () => {
     const f = fakeCtx(seed());
     f.ctx.cameras!.frameAt = async () => {
