@@ -143,8 +143,11 @@ describe("two-way calendar sync", () => {
         },
       },
     };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const r = await pullCaldavFeed(refusesUrl, creds, feed, feeds);
     expect(r).toMatchObject({ created: 1, failed: 0 });
+    expect(warn.mock.calls.flat().join(" ")).toContain(`"Dance Class" (2026-12-01T15:00:00.000Z) saved without its link, refused as a URL: "https://example.com/book"`);
+    warn.mockRestore();
     expect([...table.values()][0]).toMatchObject({ title: "Dance Class", url: null });
     stream = [];
     const again = await pullCaldavFeed(refusesUrl, creds, feed, feeds);

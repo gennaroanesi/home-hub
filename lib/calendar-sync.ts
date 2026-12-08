@@ -357,7 +357,10 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
   ) => {
     let out = await write({});
     // Its hash is of what was saved (no link), so it isn't taken for an app edit and pushed back without it.
-    if (out?.errors?.some((e) => /'url'/.test(e.message))) out = await write({ url: null, syncHash: syncHashOf({ ...payload, url: null } as never) });
+    if (out?.errors?.some((e) => /'url'/.test(e.message))) {
+      console.warn(`calendar-sync: ${feed.name ?? feed.id}: "${payload.title}" (${payload.startAt}) saved without its link, refused as a URL: ${JSON.stringify((payload as { url?: unknown }).url)}`);
+      out = await write({ url: null, syncHash: syncHashOf({ ...payload, url: null } as never) });
+    }
     if (!out?.errors?.length) return true;
     r.failed!++;
     console.warn(`calendar-sync: ${feed.name ?? feed.id}: couldn't ${what} "${payload.title}" (${payload.startAt}): ${out.errors.map((e) => e.message).join("; ")}`);
