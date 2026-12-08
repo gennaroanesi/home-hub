@@ -702,6 +702,23 @@ export const sampleCameraFrames = defineOp({
   },
 });
 
+export const deleteCameraSamples = defineOp({
+  name: "delete_camera_samples",
+  domain: "cameras",
+  access: "write",
+  description: "Deletes frames sample_camera_frames saved (keepFrames), by their keys under home/cameras/samples/. Nothing else can be deleted with it.",
+  input: z.object({ keys: z.array(z.string()).min(1).max(1000) }),
+  output: z.object({ deleted: z.number(), refused: z.array(z.string()) }),
+  async run(ctx, input) {
+    if (!ctx.storage.deleteObject) throw new OpError("Files can't be deleted here.");
+    const ok = (k: string) => k.startsWith(SAMPLES_PREFIX) && !k.includes("..");
+    const keys = [...new Set(input.keys)];
+    const refused = keys.filter((k) => !ok(k));
+    await mapLimit(keys.filter(ok), 8, (k) => ctx.storage.deleteObject!(k));
+    return { deleted: keys.length - refused.length, refused };
+  },
+});
+
 export const listCameraEvents = defineOp({
   name: "list_camera_events",
   domain: "cameras",
@@ -871,4 +888,4 @@ export const updateCameraVisitor = defineOp({
   },
 });
 
-export const cameraOps = [recordCameraEvent, reanalyzeCameraEvent, sampleCameraFrames, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;
+export const cameraOps = [recordCameraEvent, reanalyzeCameraEvent, sampleCameraFrames, deleteCameraSamples, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;

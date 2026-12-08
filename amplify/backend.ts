@@ -96,7 +96,7 @@ const lambdaDescriptions: Record<string, string> = {
   retroactiveFaceMatch: "Home Hub — Bulk-assign existing unmatched faces after new enrollment (AppSync mutation)",
   hassSync: "Home Hub — Home Assistant device state sync (scheduled + on-demand)",
   reminderSweep: "Home Hub — Every-5-minute reminder sweep (WhatsApp, push, email)",
-  icsSync: "Home Hub — Every-15-minute calendar feed sync (ICS subscriptions, two-way CalDAV pull)",
+  icsSync: "Home Hub — Every-minute calendar feed sync (ICS subscriptions, two-way CalDAV pull)",
   calendarPush: "Home Hub — Calendar event changes → two-way CalDAV calendars (DDB stream)",
   setPersonGroups: "Home Hub — Admin mutation: sync homePerson.groups + Cognito groups",
   mergePeople: "Home Hub — Admin mutation: rewrite personId references and delete source",
@@ -593,8 +593,12 @@ new scheduler.CfnSchedule(recurringStack, "icsSyncSchedule", {
   target: {
     arn: icsSyncLambda.functionArn,
     roleArn: icsSyncScheduleRole.roleArn,
+    // No re-runs of a run that timed out: the next minute's run does it, and a
+    // retry would overlap it (see ics-sync's timeout).
+    retryPolicy: { maximumRetryAttempts: 0 },
   },
 });
+icsSyncLambda.configureAsyncInvoke({ retryAttempts: 0 });
 
 // ── Two-way calendars (CalDAV) ─────────────────────────────────────────────
 // A feed with caldavUrl (the iCloud family calendar) is read over CalDAV by

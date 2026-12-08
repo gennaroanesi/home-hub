@@ -264,6 +264,13 @@ describe("record_camera_event", () => {
     expect(gone.result).toMatchObject({ replaced: false, event: { snapshotKey: old.snapshotKey, confirmed: false } });
   });
 
+  it("deletes saved sample frames, and nothing outside their folder", async () => {
+    const f = fakeCtx(seed());
+    const out: any = await runOp(f.ctx, "delete_camera_samples", { keys: ["home/cameras/samples/2026-12-07/a.jpg", "home/cameras/events/2026-12-07/b.jpg", "home/cameras/samples/../x.jpg"] });
+    expect(out.result).toEqual({ deleted: 1, refused: ["home/cameras/events/2026-12-07/b.jpg", "home/cameras/samples/../x.jpg"] });
+    expect(f.log.deletedFiles).toEqual(["home/cameras/samples/2026-12-07/a.jpg"]);
+  });
+
   it("purges old events and forgotten visitors", async () => {
     const old = new Date(Date.now() - 100 * 86_400_000).toISOString();
     const f = fakeCtx({
