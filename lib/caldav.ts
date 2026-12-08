@@ -117,6 +117,17 @@ export async function listCalendars(c: CaldavCreds, root = ICLOUD_CALDAV_ROOT): 
   return out;
 }
 
+/**
+ * The calendar's change tag (CalendarServer getctag): it changes whenever
+ * anything in the calendar does, so an unchanged one means there's nothing
+ * new to pull. Null when the server doesn't report one.
+ */
+export async function calendarCtag(c: CaldavCreds, calendarUrl: string): Promise<string | null> {
+  const { entries } = await propfind(c, calendarUrl, "0", "<cs:getctag/>");
+  const tag = entries.map((e) => first(e.props, "getctag")).find(Boolean);
+  return tag ? decodeXml(tag.trim()) : null;
+}
+
 /** Every event object in a calendar, with its etag. */
 export async function fetchCalendarObjects(c: CaldavCreds, calendarUrl: string): Promise<CaldavObject[]> {
   const body =

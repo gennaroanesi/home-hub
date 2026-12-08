@@ -102,11 +102,35 @@ describe("event ops", () => {
     const f = fakeCtx({
       homePerson: household,
       homeCalendarFeed: [{ id: "f1", name: "School" }],
-      homeCalendarEvent: [{ id: "e1", title: "Holiday", startAt: "2026-12-21T00:00:00.000Z", isAllDay: true, feedId: "f1" }],
+      homeCalendarEvent: [{ id: "e1", title: "Holiday", startAt: "2026-12-21T00:00:00.000Z", isAllDay: true, feedId: "f1", externalUid: "h@school" }],
     });
-    expect(((await runOp(f.ctx, "update_event", { eventId: "e1", title: "Break" })) as any).error).toMatch(/read-only calendar "School"/);
+    expect(((await runOp(f.ctx, "update_event", { eventId: "e1", startAt: "2026-12-22T00:00:00.000Z" })) as any).error).toMatch(/read-only calendar "School"/);
     const ok: any = await runOp(f.ctx, "update_event", { eventId: "e1", title: "Holiday", assignedPersonIds: ["g"] });
     expect(ok.result.event).toMatchObject({ title: "Holiday", assignedPersonIds: ["g"] });
+  });
+
+  it("renaming a read-only feed's event renames its meeting, all occurrences, and keeps it on the feed", async () => {
+    const uid = "abc_R20261130T193000@google.com";
+    const f = fakeCtx({
+      homePerson: household,
+      homeCalendarFeed: [{ id: "w", name: "Work" }],
+      homeCalendarEvent: [
+        { id: "e1", title: "Busy", startAt: "2026-12-07T19:30:00.000Z", feedId: "w", externalUid: `${uid}#2026-12-07T19:30:00.000Z` },
+        { id: "e2", title: "Busy", startAt: "2026-12-14T19:30:00.000Z", feedId: "w", externalUid: `${uid}#2026-12-14T19:30:00.000Z` },
+        { id: "e3", title: "Busy", startAt: "2026-12-08T16:00:00.000Z", feedId: "w", externalUid: "other@google.com" },
+      ],
+    });
+    const ok: any = await runOp(f.ctx, "update_event", { eventId: "e1", title: "1:1 with Ana" });
+    expect(ok.error).toBeUndefined();
+    expect(f.rows("homeCalendarEvent").map((r: any) => r.title)).toEqual(["1:1 with Ana", "1:1 with Ana", "Busy"]);
+    expect(JSON.parse(f.rows("homeCalendarFeed")[0].titleOverrides)).toEqual({ "abc@google.com": "1:1 with Ana" });
+    await runOp(f.ctx, "update_event", { eventId: "e2", title: "" });
+    expect(JSON.parse(f.rows("homeCalendarFeed")[0].titleOverrides)).toEqual({});
+  });
+
+  it("refuses an empty title on an app event", async () => {
+    const f = fakeCtx({ homeCalendarEvent: [{ id: "e1", title: "Dinner", startAt: "2026-12-10T19:00:00.000Z" }] });
+    expect(((await runOp(f.ctx, "update_event", { eventId: "e1", title: "" })) as any).error).toMatch(/needs a title/);
   });
 
   it("reminderMinutes makes, moves and removes one reminder", async () => {

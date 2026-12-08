@@ -142,7 +142,7 @@ export default function CalendarFeedsPage() {
         title: editing ? "Feed updated" : "Feed added",
         description: editing
           ? "Owner and where it's used apply right away; URL changes on the next sync"
-          : "First sync runs within 15 minutes",
+          : "First sync runs within a minute",
         color: "success",
       });
       onClose();
@@ -245,7 +245,7 @@ export default function CalendarFeedsPage() {
                 Calendar feeds
               </h1>
               <p className="text-xs text-default-500">
-                External calendars, synced every 15 minutes. ICS / webcal subscriptions are
+                External calendars, synced every minute. ICS / webcal subscriptions are
                 read-only; &quot;Make two-way&quot; links one to an iCloud calendar so it also
                 gets the app&apos;s edits.
               </p>

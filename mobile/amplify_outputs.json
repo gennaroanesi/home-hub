@@ -10591,6 +10591,27 @@
               "attributes": [],
               "isArrayNullable": true
             },
+            "titleOverrides": {
+              "name": "titleOverrides",
+              "isArray": false,
+              "type": "AWSJSON",
+              "isRequired": false,
+              "attributes": []
+            },
+            "contentHash": {
+              "name": "contentHash",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
+            "caldavCtag": {
+              "name": "caldavCtag",
+              "isArray": false,
+              "type": "String",
+              "isRequired": false,
+              "attributes": []
+            },
             "createdAt": {
               "name": "createdAt",
               "isArray": false,

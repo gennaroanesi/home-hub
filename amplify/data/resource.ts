@@ -1884,6 +1884,15 @@ const schema = a
         // calendar is picked (the Baby calendar: the baby). newEventsFeedFor,
         // lib/calendar-feeds.ts.
         newEventPersonIds: a.id().array(),
+        // Read-only feeds: names given here to the calendar's meetings,
+        // { seriesKey: title } (a busy-only work calendar calls everything
+        // "Busy"); the sync keeps them (titleOverridesOf, lib/calendar-feeds.ts).
+        titleOverrides: a.json(),
+        // ics-sync's change checks: the file + renames last applied
+        // (pullIcsFeed) and a two-way calendar's CalDAV ctag, so a run with
+        // nothing new skips the feed.
+        contentHash: a.string(),
+        caldavCtag: a.string(),
       })
       .authorization((allow) => [
         allow.group("home-users"),

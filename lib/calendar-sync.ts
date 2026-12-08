@@ -1,5 +1,5 @@
-// Two-way calendar sync (server-side): the pull that ics-sync runs every 15
-// minutes for a CalDAV feed, and the push that calendar-push runs on every
+// Calendar feed sync (server-side): the pulls ics-sync runs every minute (a
+// read-only ICS feed, and a two-way CalDAV feed) and the push calendar-push runs on every
 // homeCalendarEvent change. Shared so the pull also re-sends any edit
 // whose push failed.
 //
@@ -11,10 +11,11 @@
 // the pull sets syncHash to PULL_DELETE_MARK so the push doesn't delete
 // the calendar's copy too.
 
+import { createHash } from "node:crypto";
 import ical from "node-ical";
 import { listAllPages } from "./list-all";
 import { cascadeDeleteRemindersFor } from "./reminder-parent";
-import { duplicateFeedRows, isTwoWayFeed, newEventTarget, writableFeeds, type TwoWayFeed } from "./calendar-feeds";
+import { duplicateFeedRows, importedTitle, isTwoWayFeed, newEventTarget, titleOverridesOf, writableFeeds, type TwoWayFeed } from "./calendar-feeds";
 import { buildEventIcs, patchEventIcs, PULL_DELETE_MARK, syncHashOf, type SyncedFields } from "./calendar-ics";
 import { CaldavError, deleteObject, fetchCalendarObjects, getObject, objectUrl, putObject, type CaldavCreds } from "./caldav";
 
@@ -81,6 +82,154 @@ export function vevents(icsText: string): Record<string, unknown>[] {
   return Object.values(parsed).filter(
     (v: unknown) => typeof v === "object" && v !== null && (v as { type?: string }).type === "VEVENT",
   ) as Record<string, unknown>[];
+}
+
+/** One event to store from a read-only feed: its key (`externalUid`) and fields. */
+export interface IcsEntry {
+  key: string;
+  payload: NonNullable<ReturnType<typeof eventPayloadFromVevent>>;
+}
+
+/**
+ * What a read-only feed holds, one entry per row to store. A repeating
+ * event with its rule (RRULE) is one row that repeats, as before. Occurrences
+ * sent without the rule (Google's busy-only work calendar sends each one as
+ * an edited occurrence, RECURRENCE-ID, under the meeting's UID) are one row
+ * each, keyed "uid#<occurrence>": node-ical groups them under the UID, and
+ * keeping only that one lost the rest and switched between them each run.
+ */
+export function icsEntries(icsText: string): IcsEntry[] {
+  const out: IcsEntry[] = [];
+  const seen = new Set<string>();
+  const add = (key: string, v: Record<string, unknown>) => {
+    if (seen.has(key) || v.status === "CANCELLED") return;
+    const payload = eventPayloadFromVevent(v);
+    if (!payload) return;
+    seen.add(key);
+    out.push({ key, payload });
+  };
+  for (const v of vevents(icsText)) {
+    const uid = typeof v.uid === "string" ? v.uid : "";
+    if (!uid) continue;
+    const occurrences = Object.values((v.recurrences ?? {}) as Record<string, Record<string, unknown>>);
+    if (v.rrule || !occurrences.length) {
+      add(uid, v);
+      continue;
+    }
+    for (const o of occurrences) {
+      const at = toIsoOrNull(o.recurrenceid ?? o.start);
+      if (at) add(`${uid}#${at}`, o);
+    }
+  }
+  return out;
+}
+
+const EVENT_FIELDS =
+  "id title description startAt endAt isAllDay recurrence url feedId externalUid externalHref externalEtag syncHash pushToFeedId assignedPersonIds tripId createdAt location { city country latitude longitude timezone airportCode }";
+
+/**
+ * A feed's rows, through the feedId index (raw GraphQL: the model client
+ * can't query our lowercase models' indexes). A plain list with a filter
+ * reads the whole event table for every feed.
+ */
+export async function feedEventRows<T = SyncEvent>(c: Client & { graphql?: (o: unknown) => Promise<any> }, feedId: string): Promise<T[]> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  if (typeof c.graphql !== "function") return listAllPages<T>(c.models.homeCalendarEvent, { filter: { feedId: { eq: feedId } }, limit: 1000 });
+  const query = `query Q($feedId: ID!, $limit: Int, $nextToken: String) { listHomeCalendarEventByFeedId(feedId: $feedId, limit: $limit, nextToken: $nextToken) { items { ${EVENT_FIELDS} } nextToken } }`;
+  const out: T[] = [];
+  let nextToken: string | null = null;
+  do {
+    const res: any = await c.graphql({ query, variables: { feedId, limit: 1000, nextToken } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (res?.errors?.length) throw new Error(res.errors[0].message);
+    const conn = res?.data?.listHomeCalendarEventByFeedId;
+    out.push(...(conn?.items ?? []));
+    nextToken = conn?.nextToken ?? null;
+  } while (nextToken);
+  return out;
+}
+
+/** A write that failed comes back as errors on the result, not a throw. */
+async function must<R extends { errors?: Array<{ message: string }> | null }>(p: Promise<R>, what: string): Promise<R> {
+  const r = await p;
+  if (r?.errors?.length) throw new Error(`${what}: ${r.errors[0].message}`);
+  return r;
+}
+
+/** What a read-only feed's run did; `skipped` when its file and renames were the same as last time. */
+export interface IcsPullResult {
+  total: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  deleted: number;
+  duplicatesRemoved: number;
+  skipped?: boolean;
+  /** Saved on the feed (`contentHash`): the file and the renames it was applied with. */
+  contentHash: string;
+}
+
+/** The fields a read-only feed sets; a row is rewritten only when one differs. */
+function sameImported(row: SyncEvent, p: IcsEntry["payload"], title: string): boolean {
+  return (
+    row.title === title &&
+    row.startAt === p.startAt &&
+    (row.endAt ?? null) === (p.endAt ?? null) &&
+    (row.isAllDay ?? false) === p.isAllDay &&
+    (row.recurrence ?? null) === (p.recurrence ?? null) &&
+    (row.description ?? null) === (p.description ?? null) &&
+    (row.location?.city ?? null) === (p.location?.city ?? null) &&
+    (row.url ?? null) === (p.url ?? null)
+  );
+}
+
+/**
+ * Mirror a read-only (ICS) feed into homeCalendarEvent: one row per entry
+ * (`icsEntries`), titles from the meeting's rename when it has one
+ * (`titleOverrides`). Skipped when the file and the renames are what the
+ * last run applied (`contentHash`), unless `force`.
+ */
+export async function pullIcsFeed(
+  c: Client,
+  feed: { id: string; contentHash?: string | null; titleOverrides?: unknown },
+  icsText: string,
+  opts: { force?: boolean } = {},
+): Promise<IcsPullResult> {
+  const overrides = titleOverridesOf(feed);
+  const contentHash = createHash("sha256").update(icsText).update("\n").update(JSON.stringify(Object.entries(overrides).sort())).digest("hex");
+  const r: IcsPullResult = { total: 0, created: 0, updated: 0, unchanged: 0, deleted: 0, duplicatesRemoved: 0, contentHash };
+  if (!opts.force && feed.contentHash === contentHash) return { ...r, skipped: true };
+
+  const entries = icsEntries(icsText);
+  const existing = await feedEventRows(c, feed.id);
+  const { keep: byUid, extra } = duplicateFeedRows(existing);
+  for (const e of extra) {
+    await cascadeDeleteRemindersFor(c, e.id);
+    await must(c.models.homeCalendarEvent.delete({ id: e.id }), `delete ${e.id}`);
+  }
+  r.duplicatesRemoved = extra.length;
+
+  const seen = new Set<string>();
+  for (const { key, payload } of entries) {
+    seen.add(key);
+    const title = importedTitle(overrides, key, payload.title);
+    const hit = byUid.get(key);
+    if (hit && sameImported(hit, payload, title)) {
+      r.unchanged++;
+    } else if (hit) {
+      await must(c.models.homeCalendarEvent.update({ id: hit.id, ...payload, title }), `update ${key}`);
+      r.updated++;
+    } else {
+      await must(c.models.homeCalendarEvent.create({ ...payload, title, feedId: feed.id, externalUid: key }), `create ${key}`);
+      r.created++;
+    }
+  }
+  for (const [uid, e] of byUid) {
+    if (seen.has(uid)) continue;
+    await cascadeDeleteRemindersFor(c, e.id);
+    await must(c.models.homeCalendarEvent.delete({ id: e.id }), `delete ${e.id}`);
+    r.deleted++;
+  }
+  r.total = seen.size;
+  return r;
 }
 
 /** A row with an app edit the calendar hasn't got yet. */
@@ -189,7 +338,7 @@ export interface PullResult {
 /** Mirror a CalDAV calendar into homeCalendarEvent, and re-send pending app edits. */
 export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWayFeed & { id: string }, feeds: TwoWayFeed[]): Promise<PullResult> {
   const objects = await fetchCalendarObjects(creds, feed.caldavUrl!);
-  const existing = await listAllPages<SyncEvent>(c.models.homeCalendarEvent, { filter: { feedId: { eq: feed.id } }, limit: 1000 });
+  const existing = await feedEventRows(c, feed.id);
   const { keep: byUid, extra } = duplicateFeedRows(existing);
   for (const e of extra) await deleteRowFromPull(c, e);
 

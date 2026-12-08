@@ -222,6 +222,11 @@ export function EventFormModal({
     try {
       const r = await callOp("assign_event_people", { eventId: event.id, personIds: assignedIds });
       if ("error" in r) throw new Error(r.error);
+      // A new name renames that meeting here, all its occurrences (update_event).
+      if (title.trim() !== (event.title ?? "")) {
+        const n = await callOp("update_event", { eventId: event.id, title: title.trim() });
+        if ("error" in n) throw new Error(n.error);
+      }
       onSaved();
       onClose();
     } catch (err: any) {
@@ -329,8 +334,9 @@ export function EventFormModal({
           {isImported && (
             <View style={styles.importedBanner}>
               <Text style={styles.importedText}>
-                This event comes from an external calendar and is read-only
-                here; edit it in that calendar. You can still say who it&apos;s for.
+                This event comes from an external calendar; its details change
+                there. You can rename it here (all of that meeting&apos;s
+                occurrences) and say who it&apos;s for.
               </Text>
             </View>
           )}
@@ -356,11 +362,12 @@ export function EventFormModal({
             style={styles.input}
             value={title}
             onChangeText={setTitle}
-            placeholder="Dentist"
+            placeholder={isImported ? "The calendar's name" : "Dentist"}
             placeholderTextColor="#888"
-            editable={!formDisabled}
+            editable={!busy}
             autoFocus={!event}
           />
+          {isImported && <Text style={styles.sharedHint}>Renames this meeting here, all its occurrences. Empty brings back the calendar&apos;s name.</Text>}
 
           <Text style={styles.label}>Description</Text>
           <TextInput

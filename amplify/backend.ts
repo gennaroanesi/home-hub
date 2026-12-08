@@ -560,12 +560,13 @@ new scheduler.CfnSchedule(recurringStack, "reminderSweepSchedule", {
   },
 });
 
-// ── ICS feed sync — every 15 min ───────────────────────────────────────────
-// Pulls each active homeCalendarFeed (currently just a published iCloud
-// shared calendar), parses VEVENTs, and upserts into homeCalendarEvent
-// keyed on (feedId, externalUid). One-way: source → app. Events that
-// disappear from the feed are removed here too, cascading any linked
-// reminders so we don't page for cancelled meetings.
+// ── Calendar feed sync — every minute ─────────────────────────────────────
+// Pulls each active homeCalendarFeed into homeCalendarEvent keyed on
+// (feedId, externalUid): read-only ICS feeds (pullIcsFeed) and two-way
+// CalDAV calendars (pullCaldavFeed). Most runs only check whether a feed
+// changed (its file + renames, or the calendar's ctag) and stop; every 15
+// minutes each feed is read in full. Events that disappear from a feed are
+// removed here too, cascading any linked reminders.
 
 const icsSyncLambda = backend.icsSync.resources.lambda as LambdaFunction;
 
@@ -585,7 +586,7 @@ const icsSyncScheduleRole = new iam.Role(recurringStack, "icsSyncSchedulerRole",
 });
 
 new scheduler.CfnSchedule(recurringStack, "icsSyncSchedule", {
-  scheduleExpression: "rate(15 minutes)",
+  scheduleExpression: "rate(1 minute)",
   flexibleTimeWindow: { mode: "OFF" },
   target: {
     arn: icsSyncLambda.functionArn,

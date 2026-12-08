@@ -1,5 +1,5 @@
 // Calendar feeds, the native twin of /admin/calendar-feeds: the external
-// calendars (homeCalendarFeed) the ics-sync Lambda pulls every 15 minutes,
+// calendars (homeCalendarFeed) the ics-sync Lambda pulls every minute,
 // with their sync status, last error and event count. Pause / resume, edit
 // (name, URL, colour, whose events, where they're used), delete, Sync now,
 // and for two-way (iCloud CalDAV) feeds "Add them here" (writeNewEvents) and
@@ -173,7 +173,7 @@ export default function CalendarFeeds() {
       ) : (
         <ScrollView contentContainerStyle={fs.body} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} />}>
           <Text style={fs.muted}>
-            External calendars, synced every 15 minutes. ICS / webcal subscriptions are read-only; "Make two-way" links one to an iCloud calendar so it also gets
+            External calendars, synced every minute. ICS / webcal subscriptions are read-only; "Make two-way" links one to an iCloud calendar so it also gets
             the app's edits.
           </Text>
           {feeds.length === 0 && (
@@ -334,7 +334,7 @@ function FeedFormModal({ feed, visible, people, onClose, onSaved }: { feed: Feed
       onClose();
       Alert.alert(
         feed ? "Feed updated" : "Feed added",
-        feed ? "Owner and where it's used apply right away; URL changes on the next sync." : "The first sync runs within 15 minutes.",
+        feed ? "Owner and where it's used apply right away; URL changes on the next sync." : "The first sync runs within a minute.",
       );
     } catch (err: any) {
       Alert.alert("Save failed", err?.message ?? String(err));

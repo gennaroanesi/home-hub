@@ -216,6 +216,19 @@ export function EventModal({
     onSaved();
   }
 
+  // An event from a read-only calendar: only its name can change here, and
+  // that renames the meeting for all its occurrences (update_event).
+  const originalTitle = (event?.title ?? "") as string;
+  async function renameImported(onClose: () => void) {
+    const res = await callOp(client, "update_event", { eventId: eventForm.id, title: eventForm.title.trim() });
+    if ("error" in res) {
+      alert(`Couldn't rename it: ${res.error}`);
+      return;
+    }
+    onClose();
+    onSaved();
+  }
+
   async function deleteEventById(id: string) {
     if (!confirm("Delete this event?")) return;
     const res = await callOp(client, "delete_event", { eventId: id });
@@ -266,10 +279,10 @@ export function EventModal({
             <ModalBody>
               {readOnly && (
                 <div className="text-xs text-default-500 bg-default-50 border border-default-200 rounded-md px-3 py-2">
-                  This event comes from an external calendar feed.
-                  Edits made here would be overwritten on the next
-                  sync, so the fields are read-only. You can still
-                  attach reminders below.
+                  This event comes from an external calendar feed, so
+                  its details change there. You can rename it here (all
+                  of that meeting&apos;s occurrences) and attach reminders
+                  below.
                 </div>
               )}
               {sharedFeed && (
@@ -294,8 +307,8 @@ export function EventModal({
                 label="Title"
                 value={eventForm.title}
                 onValueChange={(v) => setEventForm((f) => ({ ...f, title: v }))}
-                isRequired
-                isReadOnly={readOnly}
+                isRequired={!readOnly}
+                description={readOnly ? "Renames this meeting here, all its occurrences. Empty brings back the calendar's name." : undefined}
               />
               <Textarea
                 label="Description"
@@ -441,6 +454,11 @@ export function EventModal({
               {!readOnly && (
                 <Button color="primary" onPress={() => saveEvent(onClose)}>
                   {eventForm.id ? "Save" : "Create"}
+                </Button>
+              )}
+              {readOnly && eventForm.id && eventForm.title.trim() !== originalTitle && (
+                <Button color="primary" onPress={() => renameImported(onClose)}>
+                  Rename
                 </Button>
               )}
             </ModalFooter>

@@ -243,3 +243,37 @@ export function describeFeedSync(data: FeedSyncData | null | undefined, gqlError
     detail: `${data?.feedCount ?? 0} feed(s); ${data?.created ?? 0} new, ${data?.updated ?? 0} updated, ${data?.deleted ?? 0} removed`,
   };
 }
+
+// ── Read-only feeds: renaming a meeting on our side ──────────────────────
+
+/**
+ * The meeting an imported event belongs to, for renames: its UID without
+ * the occurrence the sync adds ("uid#2026-12-07T19:30:00.000Z") and without
+ * the "_R20261130T193000" Google appends when a repeating meeting is split,
+ * so a rename keeps covering it after a reschedule.
+ */
+export function seriesKey(externalUid: string | null | undefined): string {
+  const uid = (externalUid ?? "").split("#")[0];
+  return uid.replace(/_R\d{8}T\d{6}(?=@|$)/, "");
+}
+
+/** A read-only feed's renames: seriesKey → the name shown here (`homeCalendarFeed.titleOverrides`). */
+export function titleOverridesOf(feed: { titleOverrides?: unknown } | null | undefined): Record<string, string> {
+  let raw = feed?.titleOverrides;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string" && v.trim()) out[k] = v.trim();
+  return out;
+}
+
+/** The title an imported event shows: its meeting's rename, else the calendar's own. */
+export function importedTitle(overrides: Record<string, string>, externalUid: string | null | undefined, feedTitle: string): string {
+  return overrides[seriesKey(externalUid)] ?? feedTitle;
+}

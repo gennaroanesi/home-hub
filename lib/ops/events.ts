@@ -10,7 +10,8 @@
 //   "before it starts" reminder, a homeReminder like any other.
 
 import { z } from "zod/v4";
-import { APP_ONLY, eventEditable, isTwoWayFeed } from "../calendar-feeds";
+import { APP_ONLY, eventEditable, isTwoWayFeed, seriesKey, titleOverridesOf } from "../calendar-feeds";
+import { feedEventRows } from "../calendar-sync";
 import { listAllPages } from "../list-all";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -32,7 +33,7 @@ const Location = z.union([
 ]);
 
 const Fields = {
-  title: z.string().min(1).optional(),
+  title: z.string().optional().describe("On an event from a read-only calendar: renames that meeting here, all its occurrences; '' goes back to the calendar's name"),
   description: z.string().nullable().optional(),
   startAt: z.string().optional().describe("ISO 8601 datetime"),
   endAt: z.string().nullable().optional().describe("ISO 8601 datetime; null or '' clears"),
@@ -99,6 +100,29 @@ async function syncLeadReminder(ctx: OpContext, event: any, minutes: number | nu
   return reminder.id;
 }
 
+/**
+ * Rename a read-only calendar's meeting on our side (a work calendar that
+ * only says "Busy"): saved on the feed by seriesKey, so the sync keeps it,
+ * and put on its rows now. "" clears it; the next sync (a minute at most)
+ * brings the calendar's own name back.
+ */
+async function renameImportedSeries(ctx: OpContext, feed: { id: string; titleOverrides?: unknown }, externalUid: string | null | undefined, title: string): Promise<void> {
+  const M = ctx.client.models;
+  const key = seriesKey(externalUid);
+  if (!key) throw new OpError("This event can't be renamed: its calendar gives it no id");
+  const overrides = titleOverridesOf(feed);
+  if (title) overrides[key] = title;
+  else delete overrides[key];
+  const r = await M.homeCalendarFeed.update({ id: feed.id, titleOverrides: JSON.stringify(overrides) });
+  if (r.errors?.length) throw new Error(r.errors[0].message);
+  if (!title) return;
+  for (const row of await feedEventRows<{ id: string; externalUid?: string | null; title?: string | null }>(ctx.client, feed.id)) {
+    if (seriesKey(row.externalUid) !== key || row.title === title) continue;
+    const u = await M.homeCalendarEvent.update({ id: row.id, title });
+    if (u.errors?.length) throw new Error(u.errors[0].message);
+  }
+}
+
 async function saveEventRow(ctx: OpContext, input: Input): Promise<z.infer<typeof Out>> {
   const M = ctx.client.models;
   const before = input.eventId ? (await M.homeCalendarEvent.get({ id: input.eventId })).data : null;
@@ -107,6 +131,8 @@ async function saveEventRow(ctx: OpContext, input: Input): Promise<z.infer<typeo
 
   const patch: Record<string, unknown> = {};
   if (input.title !== undefined) patch.title = input.title.trim();
+  const before0 = before as { feedId?: string | null } | null;
+  if (!before0?.feedId && patch.title === "") throw new OpError("An event needs a title");
   if (input.description !== undefined) patch.description = input.description?.trim() || null;
   if (input.startAt !== undefined) patch.startAt = iso(input.startAt, "Start");
   if (input.endAt !== undefined) patch.endAt = input.endAt ? iso(input.endAt, "End") : null;
@@ -129,6 +155,15 @@ async function saveEventRow(ctx: OpContext, input: Input): Promise<z.infer<typeo
   if (feedId && SYNCED.some((k) => k in patch)) {
     const { data: feed } = await M.homeCalendarFeed.get({ id: feedId });
     if (feed && !eventEditable({ feedId }, [feed])) {
+      // A new title renames the meeting here, for all its occurrences: the
+      // feed keeps it (titleOverrides, by seriesKey) and the sync shows it
+      // from then on. An empty one goes back to the calendar's name.
+      if ("title" in patch && patch.title !== before.title) {
+        await renameImportedSeries(ctx, feed, before.externalUid, patch.title as string);
+        const renamed = (await M.homeCalendarEvent.get({ id: before.id })).data;
+        if (renamed) before.title = renamed.title;
+      }
+      delete patch.title;
       // Unchanged values sent back by a form are fine; a real change isn't.
       const changed = SYNCED.filter((k) => k in patch && JSON.stringify(patch[k] ?? null) !== JSON.stringify(before[k] ?? null));
       if (changed.length) throw new OpError(`"${before.title}" comes from the read-only calendar "${feed.name}": change its ${changed.join(", ")} there`);
@@ -192,7 +227,8 @@ export const updateEvent = defineOp({
   access: "write",
   description:
     "Change a calendar event by its ID; only the fields given change ('' or null clears). Events from a read-only calendar keep their " +
-    "own details (change them there); who they're for, their trip and their reminder can still change. reminderMinutes null removes " +
+    "own details (change them there), except the title: a new one renames that meeting here for all its occurrences (a work calendar that only " +
+    "says \"Busy\"), '' brings the calendar's name back. Who they're for, their trip and their reminder can still change. reminderMinutes null removes " +
     "the before-it-starts reminder.",
   input: z.object({ eventId: z.string(), ...Fields }),
   output: Out,
