@@ -20,7 +20,12 @@ export interface OpImageStorage {
 }
 
 /** A face search on a camera snapshot: whether it has a face, and the faces its largest one matched (best first). */
-export type FaceSearch = { faceFound: boolean; matches: { faceId: string; similarity: number }[] };
+export type FaceSearch = {
+  faceFound: boolean;
+  matches: { faceId: string; similarity: number }[];
+  /** Share of the picture (0-1) the searched face takes. */
+  faceArea?: number;
+};
 
 /**
  * Cameras (lib/ops/cameras.ts, lib/camera-services.ts): snapshots from Home
@@ -30,6 +35,8 @@ export type FaceSearch = { faceFound: boolean; matches: { faceId: string; simila
 export interface OpCameras {
   /** The camera's current frame from Home Assistant. */
   snapshot?(camera: string): Promise<{ data: Buffer; contentType: string }>;
+  /** The camera's frame at a past moment, from Unifi Protect's recording (through Home Assistant). */
+  frameAt?(camera: string, atIso: string): Promise<{ data: Buffer; contentType: string }>;
   /** The household's enrolled faces (the photos collection). */
   searchEnrolled?(image: Buffer): Promise<FaceSearch>;
   /** Visitors' faces (their own collection). */
@@ -38,7 +45,7 @@ export interface OpCameras {
   indexVisitor?(image: Buffer): Promise<string | null>;
   deleteVisitorFaces(faceIds: string[]): Promise<void>;
   /** Object labels on the image (Rekognition DetectLabels): "Person", "Car"… with confidence 0-100. */
-  detectLabels?(image: Buffer): Promise<{ name: string; confidence: number }[]>;
+  detectLabels?(image: Buffer): Promise<{ name: string; confidence: number; area?: number }[]>;
   /** Expo push (lib/expo-push.ts). */
   push?(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]): Promise<void>;
 }
@@ -79,6 +86,13 @@ export interface OpContext {
    * delivers it to the picked audience without marking the reminder fired.
    */
   testReminder?: (test: ReminderTestRequest) => Promise<void>;
+  /**
+   * Looks at a just-recorded camera event in the background (record_camera_event:
+   * its frames come from the recording seconds after the event), where the
+   * surface can: the agent Lambda invokes itself asynchronously. Without it the
+   * op does it before answering.
+   */
+  startCameraAnalysis?: (eventId: string) => Promise<void>;
   /** S3 keys of photos sent with the message that triggered the op (Janet). */
   messageImageKeys?: string[];
 }

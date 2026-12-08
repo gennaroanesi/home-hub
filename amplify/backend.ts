@@ -261,6 +261,8 @@ agentLambda.addEnvironment("SCHEMA_VERSION", "2026-04-12");
 // import path. Values come from .env.local / the Amplify build env.
 agentLambda.addEnvironment("HASS_BASE_URL", process.env.HASS_BASE_URL ?? "");
 agentLambda.addEnvironment("HASS_TOKEN", process.env.HASS_TOKEN ?? "");
+// UniFi Protect's config entry in HA for camera frames from the recording; looked up when unset.
+if (process.env.HASS_PROTECT_NVR_ID) agentLambda.addEnvironment("HASS_PROTECT_NVR_ID", process.env.HASS_PROTECT_NVR_ID);
 
 // ── SNS topic for notifications ─────────────────────────────────────────────
 // Topic lives in the scheduler stack (same as the lambda that publishes to it)

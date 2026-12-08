@@ -47,7 +47,8 @@ export function cameraKind(raw: string | null | undefined): CameraKind {
 // are packages (a box under a bush is easy to miss; a missed delivery
 // notification is worse than an extra one).
 
-export type ImageLabel = { name: string; confidence: number };
+/** A DetectLabels label; `area` is the share of the picture (0-1) its biggest instance takes, where it has instances. */
+export type ImageLabel = { name: string; confidence: number; area?: number };
 
 /** Confidence (0-100) a label needs to count. */
 export const LABEL_CONFIDENCE = 60;
@@ -253,4 +254,105 @@ export function keepFaces(faceIds: (string | null)[] | null | undefined, added: 
   const all = [...(faceIds ?? []).filter((f): f is string => !!f), ...(added ? [added] : [])];
   const keep = all.slice(-MAX_VISITOR_FACES);
   return { keep, drop: all.slice(0, all.length - keep.length) };
+}
+
+// ── Picking the best frame ──────────────────────────────────────────────────
+// Home Assistant reports a detection a few seconds late (the person may be
+// walking away by then), so the picture isn't the live frame: Unifi
+// Protect's recording is sampled from FRAME_BEFORE_MS before the event to
+// FRAME_AFTER_MS after it (HA's /api/unifiprotect/snapshot/… view), each
+// frame is scored on what Unifi said it saw, and the best one is kept: an
+// enrolled face first, then the biggest face, then the clearest / biggest
+// person (box, car…), then the frame closest to the event.
+
+export const FRAME_BEFORE_MS = 5_000;
+export const FRAME_AFTER_MS = 5_000;
+export const FRAME_COUNT = 12;
+/** How long after a moment Protect's recording has it. */
+export const RECORDING_DELAY_MS = 3_000;
+/** Frames (best by their labels) whose faces are searched. */
+export const FACE_FRAMES = 3;
+
+/** ISO times of the frames to sample around the event, evenly from before to after. */
+export function frameTimes(atIso: string, count = FRAME_COUNT, before = FRAME_BEFORE_MS, after = FRAME_AFTER_MS): string[] {
+  const at = Date.parse(atIso);
+  if (count <= 1) return [new Date(at).toISOString()];
+  const step = (before + after) / (count - 1);
+  return Array.from({ length: count }, (_, i) => new Date(Math.round(at - before + i * step)).toISOString());
+}
+
+/** Milliseconds to wait before the last frame is in the recording (0 when it already is). */
+export const framesReadyIn = (atIso: string, now = Date.now(), after = FRAME_AFTER_MS) =>
+  Math.max(0, Date.parse(atIso) + after + RECORDING_DELAY_MS - now);
+
+const SCORING: Partial<Record<CameraKind, string[]>> = {
+  ...CONFIRMING,
+  RING: CONFIRMING.PERSON,
+  PACKAGE: ["Package", "Box", "Cardboard", "Carton", "Parcel", "Envelope"],
+};
+
+/** Whether frames are scored by their labels at all (motion just takes the event's moment). */
+export const scoresFrames = (k: CameraKind) => !!SCORING[k];
+
+/**
+ * Whether every frame is looked at: where a face is wanted, the best frame
+ * matters; vehicles and animals stop at the first frame (closest to the
+ * event) that shows one.
+ */
+export const scansAllFrames = (k: CameraKind) => looksForFaces(k);
+
+/**
+ * How well a frame shows what Unifi saw: 0 when it doesn't; else the label's
+ * confidence (0-1) plus twice the share of the picture the biggest one
+ * takes (a person close to the camera beats one far away).
+ */
+export function frameScore(kind: CameraKind, labels: ImageLabel[]): number {
+  const want = new Set((SCORING[kind] ?? []).map((n) => n.toLowerCase()));
+  let best = 0;
+  for (const l of labels) {
+    if (l.confidence < LABEL_CONFIDENCE || !want.has(l.name.toLowerCase())) continue;
+    best = Math.max(best, l.confidence / 100 + 2 * Math.min(1, l.area ?? 0));
+  }
+  return best;
+}
+
+export type ScoredFrame = {
+  /** Distance from the event's moment, ms (ties go to the closest). */
+  offsetMs: number;
+  score: number;
+  /** The face search, where one was run on this frame. */
+  face?: { faceFound: boolean; enrolledSimilarity: number | null; faceArea: number } | null;
+};
+
+/** Index of the frame to keep (see above); -1 for none. */
+export function pickFrame(frames: ScoredFrame[]): number {
+  const rank = (f: ScoredFrame): number[] => [
+    f.face?.enrolledSimilarity ?? -1,
+    f.face?.faceFound ? 1 : 0,
+    f.face?.faceFound ? f.face.faceArea : 0,
+    f.score,
+    -Math.abs(f.offsetMs),
+  ];
+  const beats = (a: number[], b: number[]) => {
+    const k = a.findIndex((v, i) => v !== b[i]);
+    return k >= 0 && a[k] > b[k];
+  };
+  let best = -1;
+  let bestRank: number[] = [];
+  frames.forEach((f, i) => {
+    const r = rank(f);
+    if (best < 0 || beats(r, bestRank)) {
+      best = i;
+      bestRank = r;
+    }
+  });
+  return best;
+}
+
+/** Which frames get a face search: the best few by score, else the few closest to the event. */
+export function faceCandidates(frames: ScoredFrame[], n = FACE_FRAMES): number[] {
+  const idx = frames.map((_, i) => i);
+  const scored = idx.filter((i) => frames[i].score > 0).sort((a, b) => frames[b].score - frames[a].score || Math.abs(frames[a].offsetMs) - Math.abs(frames[b].offsetMs));
+  if (scored.length) return scored.slice(0, n);
+  return idx.sort((a, b) => Math.abs(frames[a].offsetMs) - Math.abs(frames[b].offsetMs)).slice(0, n);
 }

@@ -26,6 +26,8 @@ const noFaceError = (e: unknown) => (e as { name?: string })?.name === "InvalidP
 export function createCameraServices(opts: {
   hassBaseUrl?: string;
   hassToken?: string;
+  /** HA's UniFi Protect config entry (or NVR) id; looked up when missing. */
+  protectNvrId?: string;
   enrolledCollection?: string;
   visitorCollection?: string;
   rekognition?: RekognitionClient;
@@ -44,7 +46,8 @@ export function createCameraServices(opts: {
         .filter((m) => m.Face?.FaceId)
         .map((m) => ({ faceId: m.Face!.FaceId!, similarity: m.Similarity ?? 0 }))
         .sort((a, b) => b.similarity - a.similarity);
-      return { faceFound: !!out.SearchedFaceBoundingBox, matches };
+      const box = out.SearchedFaceBoundingBox;
+      return { faceFound: !!box, matches, faceArea: box ? (box.Width ?? 0) * (box.Height ?? 0) : 0 };
     } catch (e) {
       if (noFaceError(e)) return NO_FACE;
       throw e;
@@ -62,7 +65,12 @@ export function createCameraServices(opts: {
     },
     async detectLabels(image) {
       const out = await rek.send(new DetectLabelsCommand({ Image: { Bytes: new Uint8Array(image) }, MaxLabels: 30, MinConfidence: 50 }));
-      return (out.Labels ?? []).filter((l) => l.Name).map((l) => ({ name: l.Name!, confidence: l.Confidence ?? 0 }));
+      return (out.Labels ?? [])
+        .filter((l) => l.Name)
+        .map((l) => {
+          const areas = (l.Instances ?? []).map((i) => (i.BoundingBox?.Width ?? 0) * (i.BoundingBox?.Height ?? 0));
+          return { name: l.Name!, confidence: l.Confidence ?? 0, ...(areas.length ? { area: Math.max(...areas) } : {}) };
+        });
     },
     async deleteVisitorFaces(faceIds) {
       const ids = faceIds.filter(Boolean);
@@ -79,6 +87,31 @@ export function createCameraServices(opts: {
       if (!res.ok) throw new Error(`Home Assistant snapshot of ${camera}: HTTP ${res.status}`);
       const contentType = (res.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim();
       return { data: Buffer.from(await res.arrayBuffer()), contentType };
+    };
+    // Unifi Protect's NVR, as HA's unifiprotect views take it: its config
+    // entry id (looked up once; HASS_PROTECT_NVR_ID overrides).
+    let nvr: Promise<string> | null = opts.protectNvrId ? Promise.resolve(opts.protectNvrId) : null;
+    const nvrId = () =>
+      (nvr ??= (async () => {
+        const res = await fetch(`${base}/api/config/config_entries/entry?domain=unifiprotect`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) throw new Error(`Home Assistant config entries: HTTP ${res.status} (set HASS_PROTECT_NVR_ID)`);
+        const entries = (await res.json()) as { entry_id?: string; state?: string }[];
+        const entry = entries.find((e) => e.state === "loaded") ?? entries[0];
+        if (!entry?.entry_id) throw new Error("Home Assistant has no UniFi Protect integration");
+        return entry.entry_id;
+      })().catch((err) => {
+        nvr = null;
+        throw err;
+      }));
+    services.frameAt = async (camera, atIso) => {
+      if (!/^camera\.[a-z0-9_]+$/.test(camera)) throw new Error(`"${camera}" isn't a camera entity`);
+      const at = new Date(atIso).toISOString();
+      const url = `${base}/api/unifiprotect/snapshot/${encodeURIComponent(await nvrId())}/${camera}/${encodeURIComponent(at)}`;
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`Protect frame of ${camera} at ${at}: HTTP ${res.status}`);
+      const data = Buffer.from(await res.arrayBuffer());
+      if (!data.length) throw new Error(`Protect sent an empty frame of ${camera} at ${at}`);
+      return { data, contentType: (res.headers.get("content-type") ?? "image/jpeg").split(";")[0].trim() };
     };
   }
   if (opts.withPush) {

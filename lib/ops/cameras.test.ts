@@ -144,6 +144,64 @@ describe("record_camera_event", () => {
     expect(b.result).toMatchObject({ duplicate: true, event: { id: a.result.event.id } });
   });
 
+  it("keeps the frame around the event that shows them best, not the late live one", async () => {
+    const f = fakeCtx(seed());
+    const stored: string[] = [];
+    f.ctx.storage.storeBytes = async (img, prefix) => (stored.push(img.data.toString()), `${prefix}snap.jpg`);
+    const at = Date.parse("2026-12-06T15:00:10Z");
+    // A frame's picture is its offset from the event: the person is at the door 3 s before, gone after.
+    f.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(`f${Math.round((Date.parse(t) - at) / 1000)}`), contentType: "image/jpeg" });
+    f.ctx.cameras!.snapshot = async () => ({ data: Buffer.from("live"), contentType: "image/jpeg" });
+    const person = (area: number) => [{ name: "Person", confidence: 95, area }];
+    const shows: Record<string, ReturnType<typeof person>> = { "f-4": person(0.05), "f-3": person(0.3), "f-2": person(0.2), f0: person(0.02) };
+    f.ctx.cameras!.detectLabels = async (img) => shows[img.toString()] ?? [{ name: "Porch", confidence: 90 }];
+    const searched: string[] = [];
+    f.ctx.cameras!.searchEnrolled = async (img) => {
+      searched.push(img.toString());
+      return img.toString() === "f-3" ? { faceFound: true, matches: [], faceArea: 0.04 } : { faceFound: false, matches: [] };
+    };
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(stored).toEqual(["f-3"]);
+    expect(searched.sort()).toEqual(["f-2", "f-3", "f-4"]);
+    expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor", notified: true, problem: null });
+  });
+
+  it("uses the live picture when the recording can't be read, and says so", async () => {
+    const f = fakeCtx(seed());
+    f.ctx.cameras!.frameAt = async () => {
+      throw new Error("Protect frame: HTTP 404");
+    };
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "ring", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(out.result.event).toMatchObject({ who: "visitor", problem: "Recording: Protect frame: HTTP 404 (used the live picture)" });
+    expect(out.result.event.snapshotKey).toBeTruthy();
+  });
+
+  it("stops at the first frame that shows a vehicle", async () => {
+    const f = fakeCtx(seed());
+    f.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(t), contentType: "image/jpeg" });
+    let calls = 0;
+    f.ctx.cameras!.detectLabels = async () => (++calls === 2 ? [{ name: "Car", confidence: 90 }] : []);
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "vehicle", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(calls).toBe(2);
+    expect(out.result.event).toMatchObject({ confirmed: true, labels: "Car 90%" });
+  });
+
+  it("answers Home Assistant right away and looks at the frames in the background", async () => {
+    const f = fakeCtx(seed());
+    const started: string[] = [];
+    f.ctx.startCameraAnalysis = async (id) => void started.push(id);
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "ring", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(started).toEqual([out.result.event.id]);
+    expect(out.result.event).toMatchObject({ snapshotKey: null, notified: false, who: "nobody" });
+    // HA firing again meanwhile is the same visit.
+    const again: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "ring", occurredAt: "2026-12-06T15:00:20Z" });
+    expect(again.result).toMatchObject({ duplicate: true });
+    const { analyzeCameraEvent } = await import("./cameras");
+    const done = await analyzeCameraEvent(f.ctx, out.result.event.id);
+    expect(done.event).toMatchObject({ who: "visitor", notified: true });
+    expect(f.log.pushes).toHaveLength(1);
+  });
+
   it("purges old events and forgotten visitors", async () => {
     const old = new Date(Date.now() - 100 * 86_400_000).toISOString();
     const f = fakeCtx({

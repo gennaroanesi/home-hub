@@ -61,6 +61,7 @@ import { hasFeature } from "../../../lib/person-features.js";
 import { OPS, findOp, opJsonSchemas, runOp, toolDefinition } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
 import { createCameraServices } from "../../../lib/camera-services.js";
+import { analyzeCameraEvent } from "../../../lib/ops/cameras.js";
 import type { OpDef } from "../../../lib/ops/define.js";
 
 const anthropic = new Anthropic();
@@ -124,7 +125,12 @@ async function documentDmLink(s3Key: string): Promise<string> {
 
 // Doorbell / camera events (lib/ops/cameras.ts): snapshots from Home
 // Assistant, faces in Rekognition, pushes to the household's phones.
-const cameraServices = createCameraServices({ hassBaseUrl: process.env.HASS_BASE_URL, hassToken: process.env.HASS_TOKEN, withPush: true });
+const cameraServices = createCameraServices({
+  hassBaseUrl: process.env.HASS_BASE_URL,
+  hassToken: process.env.HASS_TOKEN,
+  protectNvrId: process.env.HASS_PROTECT_NVR_ID || undefined,
+  withPush: true,
+});
 
 // Trip-looks planner (plan_trip_looks): the wardrobe-suggest Lambda takes
 // about a minute, so it's invoked asynchronously with the planTripOutfits
@@ -3488,6 +3494,7 @@ async function handleApiTool(payload: {
         startTripPlan,
         testReminder,
         cameras: cameraServices,
+        startCameraAnalysis,
         actor: { via: "api", personName: toolCtx.sender },
       },
       name,
@@ -3553,6 +3560,27 @@ async function composeReminder(
   const res = (await handler({ arguments: { message, sender, chatContext: JSON.stringify({ channel: "REMINDER", chatJid: null }) } }, context)) as AgentResponse;
   const done = finishComposed(res?.message ?? "", gathered);
   return done ? { text: done.text, push: done.push } : { text: "", skipped: true };
+}
+
+// record_camera_event saves the event and answers Home Assistant; its frames
+// (from the recording, seconds after the event) are looked at here, in a
+// second, asynchronous run of this Lambda.
+async function startCameraAnalysis(eventId: string): Promise<void> {
+  const fn = process.env.AWS_LAMBDA_FUNCTION_NAME;
+  if (!fn) throw new Error("No function name to run the camera analysis in");
+  await new LambdaClient({}).send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ cameraAnalysis: { eventId } })) }));
+}
+
+async function runCameraAnalysis(args: { eventId: string }): Promise<void> {
+  const ctx = {
+    client: await getDataClient(),
+    storage: createS3ImageStorage(s3, process.env.HOME_HUB_BUCKET),
+    fileLink: documentDmLink,
+    cameras: cameraServices,
+    actor: { via: "api" as const, personName: "Home Assistant" },
+  };
+  // Not thrown: Lambda would retry an async run, pushing twice.
+  await analyzeCameraEvent(ctx, args.eventId).catch((err) => console.error(`[cameras] analysis of ${args.eventId} failed:`, err));
 }
 
 async function startWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<AgentResponse & { pending: boolean }> {
@@ -3647,6 +3675,7 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
   if (event?.apiListTools) return { tools: API_TOOL_LISTING };
   if (event?.apiTool) return handleApiTool(event.apiTool);
   if (event?.webTurn) return runWebTurn(event.webTurn, context);
+  if (event?.cameraAnalysis) return runCameraAnalysis(event.cameraAnalysis);
   if (event?.composeReminder) return composeReminder(event.composeReminder, context);
   if ((event?.fieldName ?? event?.info?.fieldName) === "readLabReport") return readLabReport(event.arguments ?? {}, event.identity?.username ?? null);
   if (event?.arguments?.conversationId) return startWebTurn(event.arguments, context);

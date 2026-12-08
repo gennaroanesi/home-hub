@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanAttributes, confirmDetection, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
+import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
 
 describe("cameraKind / cameraLabel", () => {
   it("reads Home Assistant's words", () => {
@@ -93,5 +93,49 @@ describe("checking the picture", () => {
     });
     expect(cleanAttributes(null)).toBeNull();
     expect(cleanAttributes({ big: "x".repeat(5000) })).toBeNull();
+  });
+});
+
+describe("picking the best frame", () => {
+  it("samples from 5 seconds before to 5 after, once the recording has them", () => {
+    const t = frameTimes("2026-12-07T15:00:10.000Z", 11);
+    expect(t[0]).toBe("2026-12-07T15:00:05.000Z");
+    expect(t[5]).toBe("2026-12-07T15:00:10.000Z");
+    expect(t[10]).toBe("2026-12-07T15:00:15.000Z");
+    expect(framesReadyIn("2026-12-07T15:00:10.000Z", Date.parse("2026-12-07T15:00:12.000Z"))).toBe(6_000);
+    expect(framesReadyIn("2026-12-07T15:00:10.000Z", Date.parse("2026-12-07T15:01:00.000Z"))).toBe(0);
+  });
+  it("scores a frame on what Unifi saw, bigger beats farther away", () => {
+    expect(frameScore("PERSON", [{ name: "Plant", confidence: 99 }])).toBe(0);
+    expect(frameScore("PERSON", [{ name: "Person", confidence: 50, area: 0.5 }])).toBe(0);
+    const far = frameScore("PERSON", [{ name: "Person", confidence: 95, area: 0.02 }]);
+    const near = frameScore("PERSON", [{ name: "Person", confidence: 90, area: 0.3 }]);
+    expect(near).toBeGreaterThan(far);
+    expect(frameScore("PACKAGE", [{ name: "Cardboard", confidence: 80 }])).toBeCloseTo(0.8);
+    expect(frameScore("RING", [{ name: "Person", confidence: 80 }])).toBeCloseTo(0.8);
+  });
+  it("keeps an enrolled face first, then the biggest face, then the best score, then the closest", () => {
+    const base = { score: 0, offsetMs: 0 };
+    expect(pickFrame([{ ...base, offsetMs: 3000 }, { ...base, offsetMs: -1000 }, { ...base, offsetMs: 2000 }])).toBe(1);
+    expect(pickFrame([{ ...base, score: 1.2 }, { ...base, score: 1.5, offsetMs: -4000 }])).toBe(1);
+    expect(
+      pickFrame([
+        { ...base, score: 2, face: { faceFound: false, enrolledSimilarity: null, faceArea: 0 } },
+        { ...base, score: 1, face: { faceFound: true, enrolledSimilarity: null, faceArea: 0.01 } },
+        { ...base, score: 1, face: { faceFound: true, enrolledSimilarity: null, faceArea: 0.03 } },
+      ]),
+    ).toBe(2);
+    expect(
+      pickFrame([
+        { ...base, score: 1, face: { faceFound: true, enrolledSimilarity: null, faceArea: 0.2 } },
+        { ...base, score: 1, face: { faceFound: true, enrolledSimilarity: 93, faceArea: 0.01 } },
+      ]),
+    ).toBe(1);
+    expect(pickFrame([])).toBe(-1);
+  });
+  it("searches faces on the best few frames, else the ones closest to the event", () => {
+    const f = (score: number, offsetMs: number) => ({ score, offsetMs });
+    expect(faceCandidates([f(0, -5000), f(1.1, -2000), f(1.4, 0), f(0.9, 2000), f(1.2, 4000)])).toEqual([2, 4, 1]);
+    expect(faceCandidates([f(0, -5000), f(0, -1000), f(0, 500), f(0, 5000)], 2)).toEqual([2, 1]);
   });
 });

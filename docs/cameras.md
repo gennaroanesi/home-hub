@@ -95,9 +95,27 @@ rest_command:
     content_type: "application/json"
     payload: >-
       {"camera": "{{ camera }}", "kind": "{{ kind }}", "name": "{{ name }}",
+       "occurredAt": "{{ occurredAt | default('') }}",
        "attributes": {{ (attributes | default({})) | tojson }}}
     timeout: 30
 ```
+
+`occurredAt` is when Home Assistant saw the detection (without it, the
+time the call reaches Home Hub, a second or two later). The picture is
+picked from Unifi Protect's recording around that moment: 12 frames from
+5 seconds before to 5 seconds after, through HA's
+`/api/unifiprotect/snapshot/…` view (the UniFi Protect config entry is
+looked up once with the HA token, which must be an admin's; else set
+`HASS_PROTECT_NVR_ID` in the Amplify build env to the entry id). Each frame
+gets Rekognition labels (people / rings / packages all 12; vehicles and
+animals stop at the first that shows one), the best 3 a face search, and
+the one kept is an enrolled face first, then the biggest face, then the
+clearest and biggest person (box, car), then the closest to the event
+(`pickFrame`, lib/cameras.ts). The API answers HA as soon as the event is
+saved; the frames are read in a second, asynchronous run of the agent
+Lambda (`analyzeCameraEvent`), so the notification comes about 10 seconds
+after the event. When the recording can't be read, the live frame is used
+and the event's problem says why.
 
 `attributes` carries the trigger's Home Assistant attributes (Unifi's
 `event_id`, `event_score`…); they're kept on the event (secrets and links
@@ -140,6 +158,7 @@ writes; `id` just has to be unique):
       camera: "{{ 'camera.front_door_package_camera' if trigger.id == 'package' else 'camera.front_door_high_resolution_channel' }}"
       kind: '{{ trigger.id }}'
       name: Front door
+      occurredAt: '{{ trigger.to_state.last_changed.isoformat() }}'
       attributes: '{{ dict(trigger.to_state.attributes) }}'
   mode: queued
   max: 10

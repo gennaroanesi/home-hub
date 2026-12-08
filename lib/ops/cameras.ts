@@ -1,7 +1,9 @@
 // Doorbell / camera events from Unifi Protect, reported by Home Assistant
 // (docs/cameras.md has the automation): Home Assistant calls
-// record_camera_event through the external API; the op takes the camera's
-// current frame, looks for a face (the household's enrolled faces, else
+// record_camera_event through the external API; the op saves the event and
+// (in the background on the agent Lambda, analyzeCameraEvent) samples the
+// recording around it, keeps the frame that shows best what Unifi saw
+// (lib/cameras.ts, pickFrame), looks for a face (the household's enrolled faces, else
 // the visitors collection), saves the event and pushes a notification when
 // it's worth one. Rules are lib/cameras.ts; the Rekognition / Home Assistant
 // side is ctx.cameras (lib/camera-services.ts).
@@ -23,7 +25,16 @@ import {
   labelsText,
   eventCutoff,
   eventSummary,
+  faceCandidates,
+  FRAME_COUNT,
+  frameScore,
+  frameTimes,
+  framesReadyIn,
   FREQUENT_DAYS,
+  pickFrame,
+  scansAllFrames,
+  scoresFrames,
+  type ScoredFrame,
   keepFaces,
   localDay,
   looksForFaces,
@@ -39,7 +50,7 @@ import {
   type VisitorStatus,
   type Who,
 } from "../cameras";
-import type { OpContext } from "./context";
+import type { FaceSearch, OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 import { removeCameraEvent, removeCameraVisitor } from "./deletes";
 
@@ -137,11 +148,12 @@ async function identify(
   image: Buffer,
   day: string,
   at: string,
+  searched?: FaceSearch,
 ): Promise<{ personId: string | null; visitor: any | null; similarity: number | null; faceFound: boolean; newlyFrequent: boolean }> {
   const cams = ctx.cameras!;
   const none = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
   if (!cams.searchEnrolled || !cams.searchVisitors || !cams.indexVisitor) return none;
-  const enrolled = await cams.searchEnrolled(image);
+  const enrolled = searched ?? (await cams.searchEnrolled(image));
   if (!enrolled.faceFound) return none;
   // The photos collection also holds faces from photos nobody named: the
   // first match that is someone's enrolled face counts.
@@ -263,7 +275,7 @@ export const recordCameraEvent = defineOp({
   domain: "cameras",
   access: "write",
   description:
-    "Record a doorbell / camera event: Home Assistant calls this when Unifi Protect reports a ring, a person, a package or a vehicle (docs/cameras.md). Takes the camera's current frame, recognizes the household's enrolled faces or a returning visitor, saves it with its snapshot, and pushes a notification for rings, packages and people who aren't from the household. Not for people to call by hand.",
+    "Record a doorbell / camera event: Home Assistant calls this when Unifi Protect reports a ring, a person, a package or a vehicle (docs/cameras.md). Picks the best frame from the 5 seconds before to 5 after it in Unifi Protect's recording, recognizes the household's enrolled faces or a returning visitor, saves it with its snapshot, and pushes a notification for rings, packages and people who aren't from the household. Not for people to call by hand.",
   input: z.object({
     camera: z.string().regex(/^camera\.[a-z0-9_]+$/, "a Home Assistant camera entity, e.g. camera.front_door_high").describe("The camera to take the snapshot from"),
     kind: z.string().optional().describe('What happened, in Home Assistant\'s words: "ring", "person", "package", "vehicle", "animal", "motion". Default person.'),
@@ -290,56 +302,8 @@ export const recordCameraEvent = defineOp({
       return { event: await eventView(ctx, dup, folks, visitors), duplicate: true, newFrequentVisitor: false };
     }
 
-    // Why there's no picture, kept on the event so the page can say (a wrong camera name, storage refused it…).
-    const problems: string[] = [];
-    const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
-    let image: { data: Buffer; contentType: string } | null = null;
-    try {
-      image = await cams.snapshot(input.camera);
-      if (!image.data.length) throw new Error(`Home Assistant sent an empty picture for ${input.camera}`);
-    } catch (err) {
-      image = null;
-      console.warn(`[cameras] snapshot of ${input.camera}:`, err);
-      problems.push(`Snapshot: ${why(err)}`);
-    }
-    let snapshotKey: string | null = null;
-    if (image && ctx.storage.storeBytes) {
-      try {
-        snapshotKey = await ctx.storage.storeBytes(image, `${EVENTS_PREFIX}${localDay(at, tz)}/`);
-      } catch (err) {
-        console.warn("[cameras] saving the snapshot:", err);
-        problems.push(`Saving the picture: ${why(err)}`);
-      }
-    }
-
-    let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
-    if (image && looksForFaces(kind)) {
-      try {
-        found = await identify(ctx, image.data, localDay(at, tz), at);
-      } catch (err) {
-        console.warn("[cameras] face search:", err);
-        problems.push(`Face search: ${why(err)}`);
-      }
-    }
-    // Does the picture show what Unifi saw? (Rings and packages aren't second-guessed.)
-    let labels: ImageLabel[] | null = null;
-    if (image && cams.detectLabels && confirmDetection(kind, [], false) !== null) {
-      try {
-        labels = await cams.detectLabels(image.data);
-      } catch (err) {
-        console.warn("[cameras] labels:", err);
-        problems.push(`Checking the picture: ${why(err)}`);
-      }
-    }
-    const confirmed = confirmDetection(kind, labels, found.faceFound);
-    const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
-    if (found.visitor) visitors.set(found.visitor.id, found.visitor);
-    const row = { personId: found.personId, visitorId: found.visitor?.id ?? null };
-    const who = whoFor(row, folks, visitors);
-    const summary = eventSummary(kind, who, cameraName, confirmed);
-    const notify = shouldNotify({ kind, occurredAt: at, ...row, confirmed }, who, recent);
     const attrs = cleanAttributes(input.attributes);
-
+    // Saved first, so HA firing again for the same visit finds it while its frames are looked at.
     const { data: saved, errors } = await ctx.client.models.homeCameraEvent.create({
       camera: input.camera,
       cameraName,
@@ -347,34 +311,226 @@ export const recordCameraEvent = defineOp({
       kind,
       occurredAt: at,
       month: monthOf(at),
-      snapshotKey,
-      ...row,
-      similarity: found.similarity,
-      faceCount: found.faceFound ? 1 : 0,
-      problem: problems.length ? problems.join(" · ").slice(0, 500) : null,
-      confirmed,
-      labels: labels ? labelsText(labels) || "nothing recognizable" : null,
+      snapshotKey: null,
+      personId: null,
+      visitorId: null,
+      faceCount: 0,
+      confirmed: null,
       haAttributes: attrs ? JSON.stringify(attrs) : null,
-      summary,
+      summary: eventSummary(kind, { type: "nobody" }, cameraName, null),
       notified: false,
     });
     if (errors?.length || !saved) throw new Error(`homeCameraEvent: ${errors?.[0]?.message ?? "not saved"}`);
-    if (found.visitor) await ctx.client.models.homeCameraVisitor.update({ id: found.visitor.id, lastEventId: saved.id });
-
-    let notified = false;
-    if (notify) {
+    if (ctx.startCameraAnalysis) {
       try {
-        const body = found.newlyFrequent ? `${summary}\nThey've been here on ${FREQUENT_DAYS} different days. Name them on Cameras?` : summary;
-        notified = await notifyHousehold(ctx, folkList, cameraName, body, saved.id);
+        await ctx.startCameraAnalysis(saved.id);
+        const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
+        return { event: await eventView(ctx, saved, folks, visitors), duplicate: false, newFrequentVisitor: false };
       } catch (err) {
-        console.warn("[cameras] push:", err);
+        console.warn("[cameras] starting the analysis in the background:", err);
       }
-      if (notified) await ctx.client.models.homeCameraEvent.update({ id: saved.id, notified: true });
     }
-    await purgeOldCameraData(ctx);
-    return { event: await eventView(ctx, { ...saved, notified }, folks, visitors), duplicate: false, newFrequentVisitor: found.newlyFrequent };
+    const done = await analyzeCameraEvent(ctx, saved.id);
+    return { event: done.event, duplicate: false, newFrequentVisitor: done.newFrequentVisitor };
   },
 });
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs `fn` over `items`, `limit` at a time, keeping their order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }),
+  );
+  return out;
+}
+
+type Frame = { data: Buffer; contentType: string; offsetMs: number };
+
+/**
+ * The frames around the event from Unifi Protect's recording (FRAME_BEFORE_MS
+ * before to FRAME_AFTER_MS after, once the recording has them), identical
+ * ones dropped; else the camera's live frame.
+ */
+async function eventFrames(ctx: OpContext, camera: string, at: string, problems: string[]): Promise<Frame[]> {
+  const cams = ctx.cameras!;
+  const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+  if (cams.frameAt) {
+    const wait = framesReadyIn(at);
+    if (wait > 0) await sleep(wait);
+    const times = frameTimes(at, FRAME_COUNT);
+    let firstError: unknown = null;
+    const got = await mapLimit(times, 4, async (t) => {
+      try {
+        return { ...(await cams.frameAt!(camera, t)), offsetMs: Date.parse(t) - Date.parse(at) };
+      } catch (err) {
+        firstError ??= err;
+        return null;
+      }
+    });
+    const seen = new Set<string>();
+    const frames = got.filter((f): f is Frame => {
+      if (!f?.data.length) return false;
+      const key = `${f.data.length}:${f.data.subarray(0, 64).toString("base64")}:${f.data.subarray(-64).toString("base64")}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (frames.length) return frames;
+    console.warn(`[cameras] Protect frames of ${camera}:`, firstError);
+    problems.push(`Recording: ${why(firstError)} (used the live picture)`);
+  }
+  if (!cams.snapshot) return [];
+  try {
+    const image = await cams.snapshot(camera);
+    if (!image.data.length) throw new Error(`Home Assistant sent an empty picture for ${camera}`);
+    return [{ ...image, offsetMs: 0 }];
+  } catch (err) {
+    console.warn(`[cameras] snapshot of ${camera}:`, err);
+    problems.push(`Snapshot: ${why(err)}`);
+    return [];
+  }
+}
+
+/**
+ * Looks at a recorded event (record_camera_event saved it): samples its
+ * frames, keeps the one that shows best what Unifi saw (lib/cameras.ts,
+ * pickFrame), recognizes the face on it, checks the detection, and pushes
+ * a notification when it's worth one. The agent Lambda runs it in the
+ * background (ctx.startCameraAnalysis); elsewhere record_camera_event does.
+ */
+export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promise<{ event: z.infer<typeof EventOut>; newFrequentVisitor: boolean }> {
+  const cams = ctx.cameras;
+  if (!cams) throw new Error("No camera services here");
+  const { data: event } = await ctx.client.models.homeCameraEvent.get({ id: eventId });
+  if (!event) throw new Error(`Camera event ${eventId} not found`);
+  const kind = event.kind as CameraKind;
+  const at: string = event.occurredAt;
+  const cameraName: string = event.cameraName;
+  const [folkList, tz] = await Promise.all([people(ctx), getHouseholdTimezone(ctx.client)]);
+  const folks = new Map(folkList.map((p) => [p.id, p]));
+
+  // Why there's no picture, kept on the event so the page can say (a wrong camera name, storage refused it…).
+  const problems: string[] = [];
+  const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+  const frames = await eventFrames(ctx, event.camera, at, problems);
+
+  // Score the frames on what Unifi saw. Vehicles / animals stop at the first
+  // frame (closest to the event) that shows one; people look at them all.
+  const scored: (ScoredFrame & { labels: ImageLabel[] | null })[] = frames.map((f) => ({ offsetMs: f.offsetMs, score: 0, labels: null }));
+  if (frames.length && cams.detectLabels && scoresFrames(kind)) {
+    const labelsOf = async (i: number) => {
+      try {
+        scored[i].labels = await cams.detectLabels!(frames[i].data);
+        scored[i].score = frameScore(kind, scored[i].labels!);
+      } catch (err) {
+        console.warn("[cameras] labels:", err);
+        if (!problems.some((p) => p.startsWith("Checking the picture"))) problems.push(`Checking the picture: ${why(err)}`);
+      }
+    };
+    if (scansAllFrames(kind)) await mapLimit(frames.map((_, i) => i), 4, labelsOf);
+    else {
+      const byCloseness = frames.map((_, i) => i).sort((a, b) => Math.abs(frames[a].offsetMs) - Math.abs(frames[b].offsetMs));
+      for (const i of byCloseness) {
+        await labelsOf(i);
+        if (scored[i].score > 0) break;
+      }
+    }
+  }
+  // Faces on the best few frames; an enrolled match or the biggest face wins.
+  const searches = new Map<number, FaceSearch>();
+  if (frames.length && looksForFaces(kind) && cams.searchEnrolled) {
+    await Promise.all(
+      faceCandidates(scored).map(async (i) => {
+        try {
+          const s = await cams.searchEnrolled!(frames[i].data);
+          searches.set(i, s);
+          scored[i].face = { faceFound: s.faceFound, enrolledSimilarity: s.matches[0]?.similarity ?? null, faceArea: s.faceArea ?? 0 };
+        } catch (err) {
+          console.warn("[cameras] face search:", err);
+          if (!problems.some((p) => p.startsWith("Face search"))) problems.push(`Face search: ${why(err)}`);
+        }
+      }),
+    );
+  }
+  const pick = pickFrame(scored);
+  const image = pick >= 0 ? frames[pick] : null;
+
+  let snapshotKey: string | null = null;
+  if (image && ctx.storage.storeBytes) {
+    try {
+      snapshotKey = await ctx.storage.storeBytes({ data: image.data, contentType: image.contentType }, `${EVENTS_PREFIX}${localDay(at, tz)}/`);
+    } catch (err) {
+      console.warn("[cameras] saving the snapshot:", err);
+      problems.push(`Saving the picture: ${why(err)}`);
+    }
+  }
+
+  let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
+  if (image && looksForFaces(kind) && (searches.has(pick) || !problems.some((p) => p.startsWith("Face search")))) {
+    try {
+      found = await identify(ctx, image.data, localDay(at, tz), at, searches.get(pick));
+    } catch (err) {
+      console.warn("[cameras] face search:", err);
+      problems.push(`Face search: ${why(err)}`);
+    }
+  }
+  // Does the picture show what Unifi saw? (Rings and packages aren't second-guessed.)
+  let labels: ImageLabel[] | null = pick >= 0 ? scored[pick].labels : null;
+  if (image && !labels && cams.detectLabels && confirmDetection(kind, [], false) !== null && !problems.some((p) => p.startsWith("Checking the picture"))) {
+    try {
+      labels = await cams.detectLabels(image.data);
+    } catch (err) {
+      console.warn("[cameras] labels:", err);
+      problems.push(`Checking the picture: ${why(err)}`);
+    }
+  }
+  const checked = confirmDetection(kind, [], false) !== null;
+  const confirmed = checked ? confirmDetection(kind, labels, found.faceFound) : null;
+  const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
+  if (found.visitor) visitors.set(found.visitor.id, found.visitor);
+  const row = { personId: found.personId, visitorId: found.visitor?.id ?? null };
+  const who = whoFor(row, folks, visitors);
+  const summary = eventSummary(kind, who, cameraName, confirmed);
+  const recent = (await loadCameraEvents(ctx, new Date(Date.parse(at) - 10 * 60_000).toISOString(), at)).filter((e) => e.camera === event.camera && e.id !== eventId);
+  const notify = shouldNotify({ kind, occurredAt: at, ...row, confirmed }, who, recent);
+
+  const patch = {
+    id: eventId,
+    snapshotKey,
+    ...row,
+    similarity: found.similarity,
+    faceCount: found.faceFound ? 1 : 0,
+    problem: problems.length ? problems.join(" · ").slice(0, 500) : null,
+    confirmed,
+    labels: checked && labels ? labelsText(labels) || "nothing recognizable" : null,
+    summary,
+  };
+  const { data: updated, errors } = await ctx.client.models.homeCameraEvent.update(patch);
+  if (errors?.length) throw new Error(`homeCameraEvent: ${errors[0].message}`);
+  if (found.visitor) await ctx.client.models.homeCameraVisitor.update({ id: found.visitor.id, lastEventId: eventId });
+
+  let notified = false;
+  if (notify) {
+    try {
+      const body = found.newlyFrequent ? `${summary}\nThey've been here on ${FREQUENT_DAYS} different days. Name them on Cameras?` : summary;
+      notified = await notifyHousehold(ctx, folkList, cameraName, body, eventId);
+    } catch (err) {
+      console.warn("[cameras] push:", err);
+    }
+    if (notified) await ctx.client.models.homeCameraEvent.update({ id: eventId, notified: true });
+  }
+  console.log(`[cameras] ${eventId} ${kind}: ${frames.length} frame(s), kept ${pick >= 0 ? `${scored[pick].offsetMs}ms` : "none"} — ${summary}`);
+  await purgeOldCameraData(ctx);
+  return { event: await eventView(ctx, { ...event, ...(updated ?? patch), notified }, folks, visitors), newFrequentVisitor: found.newlyFrequent };
+}
 
 export const listCameraEvents = defineOp({
   name: "list_camera_events",
