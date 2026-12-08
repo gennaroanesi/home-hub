@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameShowsEnough, personLabels, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
+import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameShowsEnough, personLabels, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, mergeVisitors, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
 
 describe("cameraKind / cameraLabel", () => {
   it("reads Home Assistant's words", () => {
@@ -39,7 +39,16 @@ describe("visitors", () => {
     expect(visitorExpired({ id: "c", status: "FREQUENT", lastSeenAt: "2026-01-01T00:00:00Z" }, now)).toBe(false);
   });
   it("keeps the newest faces", () => {
-    expect(keepFaces(["a", "b", "c", "d", "e"], "f")).toEqual({ keep: ["b", "c", "d", "e", "f"], drop: ["a"] });
+    expect(keepFaces(["a", "b", "c", "d", "e", "f", "g", "h"], "i")).toEqual({ keep: ["b", "c", "d", "e", "f", "g", "h", "i"], drop: ["a"] });
+  });
+  it("merges two visitors: their days together can make them frequent; extra faces go", () => {
+    const out = mergeVisitors(
+      { id: "a", status: "UNKNOWN", faceIds: ["a1", "a2", "a3", "a4", "a5"], sightingDays: ["2026-12-01", "2026-12-03"], lastSeenAt: "2026-12-03T10:00:00Z", lastEventId: "ea" },
+      { id: "b", status: "UNKNOWN", faceIds: ["b1", "b2", "b3", "b4"], sightingDays: ["2026-12-05"], firstSeenAt: "2026-12-05T10:00:00Z", lastSeenAt: "2026-12-05T10:00:00Z", lastEventId: "eb", photoKey: "p.jpg" },
+    );
+    expect(out.patch).toMatchObject({ id: "a", status: "FREQUENT", name: null, faceIds: ["a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3"], lastEventId: "eb", photoKey: "p.jpg" });
+    expect(out.drop).toEqual(["b4"]);
+    expect(out.dropPhotoKey).toBeNull();
   });
 });
 

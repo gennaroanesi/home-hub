@@ -17,6 +17,10 @@ import { ScreenHeader } from "../../../components/ScreenHeader";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { ACCENT, Chip, DANGER, fs, type OpResultOf } from "../../../components/finance/ui";
 import { CAMERA_KINDS, type CameraKind } from "../../../../lib/cameras";
+import { isHouseholdMember } from "../../../../lib/household";
+import { listAllPages } from "../../../../lib/list-all";
+import { getClient } from "../../../lib/amplify";
+import { OptionSheet } from "../../../components/wardrobe/shared";
 
 type CameraEvent = OpResultOf<"list_camera_events">["events"][number];
 type Visitor = OpResultOf<"list_camera_visitors">["visitors"][number];
@@ -47,6 +51,19 @@ export default function CamerasScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<CameraEvent | null>(null);
+  // People a visitor can turn out to be (household first).
+  const [people, setPeople] = useState<SameAs[]>([]);
+  useEffect(() => {
+    listAllPages<any>(getClient().models.homePerson) // eslint-disable-line @typescript-eslint/no-explicit-any
+      .then((folks) =>
+        setPeople(
+          folks
+            .map((p) => ({ value: `p:${p.id}`, label: p.name, description: isHouseholdMember(p) ? "Household" : "Contact" }))
+            .sort((a, b) => Number(b.description === "Household") - Number(a.description === "Household") || a.label.localeCompare(b.label)),
+        ),
+      )
+      .catch(() => undefined);
+  }, []);
 
   const load = useCallback(async () => {
     setError(null);
@@ -170,7 +187,7 @@ export default function CamerasScreen() {
               ))}
             </>
           ) : (
-            <VisitorList visitors={visitors} links={links} reload={load} />
+            <VisitorList visitors={visitors} links={links} people={people} reload={load} />
           )}
         </ScrollView>
       )}
@@ -219,7 +236,14 @@ export default function CamerasScreen() {
   );
 }
 
-function VisitorList({ visitors, links, reload }: { visitors: Visitor[]; links: Record<string, string>; reload: () => Promise<unknown> }) {
+type SameAs = { value: string; label: string; description?: string };
+
+function visitorLabel(v: Visitor): string {
+  const last = v.lastSeenAt ? new Date(v.lastSeenAt).toLocaleDateString([], { month: "short", day: "numeric" }) : null;
+  return v.name ?? `Unknown visitor${last ? ` · last ${last}` : ""}`;
+}
+
+function VisitorList({ visitors, links, people, reload }: { visitors: Visitor[]; links: Record<string, string>; people: SameAs[]; reload: () => Promise<unknown> }) {
   if (!visitors.length) return <Text style={fs.empty}>No visitors yet.</Text>;
   const groups: [string, string, Visitor[]][] = [
     ["To name", "Seen on 3 or more days in the last 30. Name them to keep them, or forget them.", visitors.filter((v) => v.status === "FREQUENT")],
@@ -235,7 +259,13 @@ function VisitorList({ visitors, links, reload }: { visitors: Visitor[]; links: 
             <Text style={styles.day}>{title}</Text>
             <Text style={[styles.meta, { marginBottom: 8 }]}>{note}</Text>
             {rows.map((v) => (
-              <VisitorCard key={v.id} v={v} photo={v.photoKey ? links[v.photoKey] : undefined} reload={reload} />
+              <VisitorCard
+                key={v.id}
+                v={v}
+                photo={v.photoKey ? links[v.photoKey] : undefined}
+                sameAs={[...people, ...visitors.filter((o) => o.id !== v.id).map((o) => ({ value: `v:${o.id}`, label: visitorLabel(o), description: "Visitor" }))]}
+                reload={reload}
+              />
             ))}
           </View>
         ))}
@@ -243,8 +273,9 @@ function VisitorList({ visitors, links, reload }: { visitors: Visitor[]; links: 
   );
 }
 
-function VisitorCard({ v, photo, reload }: { v: Visitor; photo?: string; reload: () => Promise<unknown> }) {
+function VisitorCard({ v, photo, sameAs, reload }: { v: Visitor; photo?: string; sameAs: SameAs[]; reload: () => Promise<unknown> }) {
   const [name, setName] = useState(v.name ?? "");
+  const [picking, setPicking] = useState(false);
   const [notify, setNotify] = useState(v.notifyOnArrival);
   const [busy, setBusy] = useState(false);
 
@@ -271,6 +302,33 @@ function VisitorCard({ v, photo, reload }: { v: Visitor; photo?: string; reload:
       },
     ]);
 
+  // The same person as another visitor (merge) or someone we know (enrolled as their face).
+  const merge = (value: string) => {
+    setPicking(false);
+    const pick = sameAs.find((o) => o.value === value);
+    if (!pick) return;
+    const isPerson = value.startsWith("p:");
+    Alert.alert(
+      isPerson ? `This is ${pick.label}?` : `Merge into ${pick.label}?`,
+      isPerson ? `Their face is added to ${pick.label}'s, so the cameras and photos recognize them, and their events become ${pick.label}'s.` : "Their faces and events move over.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Merge",
+          onPress: async () => {
+            setBusy(true);
+            const r = isPerson
+              ? await callOp("camera_visitor_is_person", { visitorId: v.id, personId: value.slice(2) })
+              : await callOp("merge_camera_visitors", { visitorId: v.id, intoVisitorId: value.slice(2) });
+            setBusy(false);
+            if ("error" in r) return Alert.alert("Couldn't merge", r.error);
+            await reload();
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <View style={styles.card}>
       {photo ? (
@@ -292,6 +350,9 @@ function VisitorCard({ v, photo, reload }: { v: Visitor; photo?: string; reload:
           <Text style={[styles.meta, { flex: 1 }]}>Notify when they walk up</Text>
         </View>
         <View style={[styles.row, { justifyContent: "flex-end" }]}>
+          <Pressable onPress={() => setPicking(true)} disabled={busy} hitSlop={6}>
+            <Text style={{ color: ACCENT, fontWeight: "600" }}>Same person as…</Text>
+          </Pressable>
           <Pressable onPress={forget} disabled={busy} hitSlop={6}>
             <Text style={{ color: DANGER, fontWeight: "600" }}>Forget</Text>
           </Pressable>
@@ -300,6 +361,7 @@ function VisitorCard({ v, photo, reload }: { v: Visitor; photo?: string; reload:
           </Pressable>
         </View>
       </View>
+      <OptionSheet visible={picking} title="Same person as" options={sameAs} onPick={merge} onClose={() => setPicking(false)} />
     </View>
   );
 }

@@ -62,6 +62,7 @@ import { OPS, findOp, opJsonSchemas, runOp, toolDefinition } from "../../../lib/
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
 import { createCameraServices } from "../../../lib/camera-services.js";
 import { analyzeCameraEvent } from "../../../lib/ops/cameras.js";
+import { rebuildFaceCollection } from "../../../lib/ops/face-collection.js";
 import type { OpDef } from "../../../lib/ops/define.js";
 
 const anthropic = new Anthropic();
@@ -130,6 +131,7 @@ const cameraServices = createCameraServices({
   hassToken: process.env.HASS_TOKEN,
   protectNvrId: process.env.HASS_PROTECT_NVR_ID || undefined,
   withPush: true,
+  bucket: process.env.HOME_HUB_BUCKET,
 });
 
 // Trip-looks planner (plan_trip_looks): the wardrobe-suggest Lambda takes
@@ -3495,6 +3497,7 @@ async function handleApiTool(payload: {
         testReminder,
         cameras: cameraServices,
         startCameraAnalysis,
+        startFaceRebuild: () => startFaceRebuild(1),
         actor: { via: "api", personName: toolCtx.sender },
       },
       name,
@@ -3581,6 +3584,34 @@ async function runCameraAnalysis(args: { eventId: string }): Promise<void> {
   };
   // Not thrown: Lambda would retry an async run, pushing twice.
   await analyzeCameraEvent(ctx, args.eventId).catch((err) => console.error(`[cameras] analysis of ${args.eventId} failed:`, err));
+}
+
+// rebuild_face_collection: indexing every photo again takes longer than one
+// call, so it runs here, starting itself again until done (at most 12 rounds).
+const FACE_REBUILD_ROUNDS = 12;
+async function startFaceRebuild(round: number): Promise<void> {
+  const fn = process.env.AWS_LAMBDA_FUNCTION_NAME;
+  if (!fn) throw new Error("No function name to run the face rebuild in");
+  await new LambdaClient({}).send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ faceRebuild: { round } })) }));
+}
+
+async function runFaceRebuild(args: { round?: number }, context?: any): Promise<void> {
+  const round = args.round ?? 1;
+  const ctx = {
+    client: await getDataClient(),
+    storage: createS3ImageStorage(s3, process.env.HOME_HUB_BUCKET),
+    cameras: cameraServices,
+    actor: { via: "api" as const, personName: "Home Hub" },
+  };
+  const left = typeof context?.getRemainingTimeInMillis === "function" ? context.getRemainingTimeInMillis() : 120_000;
+  try {
+    const out = await rebuildFaceCollection(ctx, { deadline: Date.now() + left - 60_000 });
+    console.log(`[faces] rebuild round ${round}: ${JSON.stringify(out)}`);
+    if (!out.done && out.photosIndexed > 0 && round < FACE_REBUILD_ROUNDS) await startFaceRebuild(round + 1);
+  } catch (err) {
+    // Not thrown: Lambda would retry the async run.
+    console.error(`[faces] rebuild round ${round} failed:`, err);
+  }
 }
 
 async function startWebTurn(args: AgentArgs & { conversationId: string }, context?: any): Promise<AgentResponse & { pending: boolean }> {
@@ -3676,6 +3707,7 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
   if (event?.apiTool) return handleApiTool(event.apiTool);
   if (event?.webTurn) return runWebTurn(event.webTurn, context);
   if (event?.cameraAnalysis) return runCameraAnalysis(event.cameraAnalysis);
+  if (event?.faceRebuild) return runFaceRebuild(event.faceRebuild, context);
   if (event?.composeReminder) return composeReminder(event.composeReminder, context);
   if ((event?.fieldName ?? event?.info?.fieldName) === "readLabReport") return readLabReport(event.arguments ?? {}, event.identity?.username ?? null);
   if (event?.arguments?.conversationId) return startWebTurn(event.arguments, context);

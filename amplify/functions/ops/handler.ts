@@ -21,8 +21,9 @@ const client = generateClient<Schema>();
 const storage = createS3ImageStorage(new S3Client({}), process.env.HOME_HUB_BUCKET);
 
 const lambda = new LambdaClient({});
-// Forgetting a camera visitor deletes their faces (no Home Assistant here).
-const cameras = createCameraServices({});
+// Forgetting / merging a camera visitor and enrolling one as a person's face
+// (no Home Assistant here).
+const cameras = createCameraServices({ bucket: process.env.HOME_HUB_BUCKET });
 
 // send_test_reminder: the reminder sweep writes and delivers it in the
 // background (Janet writing a summary can take longer than AppSync's 30s).

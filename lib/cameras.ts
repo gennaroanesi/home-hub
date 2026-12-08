@@ -18,12 +18,18 @@ export const VISITOR_KEEP_DAYS = 30;
 export const FREQUENT_DAYS = 3;
 /** Rekognition similarity (0-100) that counts as the same face. */
 export const FACE_MATCH = 90;
+/**
+ * A visitor's face matches one of theirs from this similarity: lower than
+ * the household's (the same person at another angle or light at the door
+ * scores 85-90), and a wrong visitor match costs less than a wrong household one.
+ */
+export const VISITOR_MATCH = 85;
 /** A second event of the same kind on the same camera within this is the same visit. */
 export const SAME_VISIT_MS = 45_000;
 /** No second notification for the same camera and person within this. */
 export const NOTIFY_QUIET_MS = 3 * 60_000;
 /** Faces kept per visitor (more angles match better). */
-export const MAX_VISITOR_FACES = 5;
+export const MAX_VISITOR_FACES = 8;
 
 const DAY_MS = 86_400_000;
 
@@ -175,6 +181,61 @@ export function recordSighting(v: VisitorLike, day: string): { sightingDays: str
   const recent = days.filter((d) => d >= since);
   const frequent = recent.length >= FREQUENT_DAYS;
   return { sightingDays: recent, status: frequent ? "FREQUENT" : "UNKNOWN", becameFrequent: frequent };
+}
+
+export type MergeableVisitor = VisitorLike & {
+  contactId?: string | null;
+  businessId?: string | null;
+  photoKey?: string | null;
+  lastEventId?: string | null;
+};
+
+/**
+ * Two visitors who are the same person (merge_camera_visitors): `into`
+ * stays and takes `from`'s faces (`into`'s first, up to MAX_VISITOR_FACES;
+ * `drop` are the faces to delete), days and links. A name, contact or
+ * photo `into` has wins; the status is the more known of the two, or
+ * FREQUENT when their days together make it.
+ */
+export function mergeVisitors(
+  into: MergeableVisitor,
+  from: MergeableVisitor,
+): { patch: Record<string, unknown>; drop: string[]; dropPhotoKey: string | null } {
+  const faces = (v: VisitorLike) => (v.faceIds ?? []).filter((f): f is string => !!f);
+  const all = [...new Set([...faces(into), ...faces(from)])];
+  const keep = all.slice(0, MAX_VISITOR_FACES);
+  const days = [...new Set([...(into.sightingDays ?? []), ...(from.sightingDays ?? [])].filter((d): d is string => !!d))].sort();
+  const name = into.name || from.name || null;
+  const rank = { UNKNOWN: 0, FREQUENT: 1, NAMED: 2 } as const;
+  const known = [into, from].map((v) => (v.status ?? "UNKNOWN") as VisitorStatus).sort((a, b) => rank[b] - rank[a])[0];
+  let status: VisitorStatus = name ? "NAMED" : known;
+  let sightingDays = days.slice(-60);
+  if (status === "UNKNOWN" && days.length) {
+    const seen = recordSighting({ id: into.id, status: "UNKNOWN", sightingDays: days }, days[days.length - 1]);
+    status = seen.status;
+    sightingDays = seen.sightingDays;
+  }
+  const first = [into.firstSeenAt, from.firstSeenAt].filter((x): x is string => !!x).sort()[0] ?? null;
+  const later = (from.lastSeenAt ?? "") > (into.lastSeenAt ?? "") ? from : into;
+  const photoKey = into.photoKey || from.photoKey || null;
+  return {
+    patch: {
+      id: into.id,
+      name,
+      status,
+      faceIds: keep,
+      sightingDays,
+      firstSeenAt: first,
+      lastSeenAt: later.lastSeenAt ?? null,
+      lastEventId: later.lastEventId ?? into.lastEventId ?? from.lastEventId ?? null,
+      contactId: into.contactId ?? from.contactId ?? null,
+      businessId: into.businessId ?? from.businessId ?? null,
+      notifyOnArrival: !!(into.notifyOnArrival || from.notifyOnArrival),
+      photoKey,
+    },
+    drop: all.slice(keep.length),
+    dropPhotoKey: from.photoKey && from.photoKey !== photoKey ? from.photoKey : null,
+  };
 }
 
 /** An unknown visitor not seen for VISITOR_KEEP_DAYS: their faces and row go. */

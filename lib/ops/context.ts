@@ -19,6 +19,9 @@ export interface OpImageStorage {
   deleteObject?(key: string): Promise<void>;
 }
 
+/** Rekognition's face box, image-relative (0-1). */
+export type FaceBox = { Width: number; Height: number; Left: number; Top: number };
+
 /** A face search on a camera snapshot: whether it has a face, and the faces its largest one matched (best first). */
 export type FaceSearch = {
   faceFound: boolean;
@@ -44,6 +47,11 @@ export interface OpCameras {
   /** Adds the image's largest face to the visitors collection; its FaceId. */
   indexVisitor?(image: Buffer): Promise<string | null>;
   deleteVisitorFaces(faceIds: string[]): Promise<void>;
+  /** Adds faces of a stored picture (a key in the home-hub bucket) to the household's enrolled faces, largest first. */
+  indexEnrolled?(key: string, maxFaces?: number): Promise<{ faceId: string; confidence: number; box: FaceBox }[]>;
+  deleteEnrolledFaces?(faceIds: string[]): Promise<void>;
+  /** Every FaceId in the enrolled (photos) collection. */
+  enrolledFaceIds?(): Promise<Set<string>>;
   /** Object labels on the image (Rekognition DetectLabels): "Person", "Car"… with confidence 0-100. */
   /** People on the image (Rekognition PPE detection): confidence 0-100, the share of the picture each takes, whether their face shows. */
   detectPeople?(image: Buffer): Promise<{ confidence: number; area: number; face: boolean }[]>;
@@ -95,6 +103,8 @@ export interface OpContext {
    * op does it before answering.
    */
   startCameraAnalysis?: (eventId: string) => Promise<void>;
+  /** Runs rebuild_face_collection in the background (the agent Lambda invokes itself). */
+  startFaceRebuild?: () => Promise<void>;
   /** S3 keys of photos sent with the message that triggered the op (Janet). */
   messageImageKeys?: string[];
 }

@@ -40,6 +40,7 @@ import {
   scoresFrames,
   type ScoredFrame,
   keepFaces,
+  mergeVisitors,
   localDay,
   looksForFaces,
   monthOf,
@@ -189,8 +190,9 @@ async function identify(
   // A replayed older event doesn't move their last sighting back.
   const lastSeenAt = visitor.lastSeenAt && visitor.lastSeenAt > at ? visitor.lastSeenAt : at;
   const patch: Record<string, unknown> = { id: visitor.id, sightingDays: seen.sightingDays, status: seen.status, lastSeenAt };
-  // Someone we keep: another angle of their face helps the next match.
-  if (seen.status !== "UNKNOWN" && (visitorHit?.m.similarity ?? 100) < 99) {
+  // Another angle of their face helps the next match (unknown visitors
+  // too: their faces all go when they're forgotten).
+  if ((visitorHit?.m.similarity ?? 100) < 99) {
     const added = await cams.indexVisitor(image).catch(() => null);
     const { keep, drop } = keepFaces(visitor.faceIds, added);
     if (drop.length) await cams.deleteVisitorFaces(drop).catch(() => undefined);
@@ -888,4 +890,94 @@ export const updateCameraVisitor = defineOp({
   },
 });
 
-export const cameraOps = [recordCameraEvent, reanalyzeCameraEvent, sampleCameraFrames, deleteCameraSamples, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;
+/** Points a visitor's events at someone else (another visitor, or a person), with their summary. */
+async function repointVisitorEvents(ctx: OpContext, visitorId: string, to: { visitorId: string | null; personId: string | null }): Promise<number> {
+  const events = await listAllPages<any>(ctx.client.models.homeCameraEvent, { filter: { visitorId: { eq: visitorId } } });
+  if (!events.length) return 0;
+  const [folkList, visitorList] = await Promise.all([people(ctx), visitorsOf(ctx)]);
+  const folks = new Map(folkList.map((p) => [p.id, p]));
+  const visitors = new Map(visitorList.map((v) => [v.id, v]));
+  for (const e of events) {
+    const who = whoFor(to, folks, visitors);
+    const summary = eventSummary((e.kind ?? "MOTION") as CameraKind, who, e.cameraName ?? cameraLabel(e.camera), e.confirmed ?? null);
+    const { errors } = await ctx.client.models.homeCameraEvent.update({ id: e.id, visitorId: to.visitorId, personId: to.personId, summary });
+    if (errors?.length) throw new Error(`homeCameraEvent ${e.id}: ${errors[0].message}`);
+  }
+  return events.length;
+}
+
+export const mergeCameraVisitors = defineOp({
+  name: "merge_camera_visitors",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Two camera visitors who are the same person: `visitorId` is merged into `intoVisitorId` (its faces, the days they were seen and its events move over; a name the kept one has wins) and goes away. For someone from the household or a contact, use camera_visitor_is_person instead.",
+  input: z.object({
+    visitorId: z.string().describe("The visitor that goes away"),
+    intoVisitorId: z.string().describe("The visitor that stays"),
+  }),
+  output: z.object({ visitor: z.object({ id: z.string(), status: z.string(), name: z.string().nullable() }), events: z.number() }),
+  async run(ctx, input) {
+    if (input.visitorId === input.intoVisitorId) throw new OpError("That's the same visitor");
+    const [{ data: from }, { data: into }] = await Promise.all([
+      ctx.client.models.homeCameraVisitor.get({ id: input.visitorId }),
+      ctx.client.models.homeCameraVisitor.get({ id: input.intoVisitorId }),
+    ]);
+    if (!from) throw new OpError(`No camera visitor with id ${input.visitorId}`);
+    if (!into) throw new OpError(`No camera visitor with id ${input.intoVisitorId}`);
+    const { patch, drop, dropPhotoKey } = mergeVisitors(into, from);
+    const { data, errors } = await ctx.client.models.homeCameraVisitor.update(patch);
+    if (errors?.length) throw new Error(errors[0].message);
+    const events = await repointVisitorEvents(ctx, from.id, { visitorId: into.id, personId: null });
+    if (drop.length && ctx.cameras) await ctx.cameras.deleteVisitorFaces(drop).catch(() => undefined);
+    if (dropPhotoKey && ctx.storage.deleteObject) await ctx.storage.deleteObject(dropPhotoKey).catch(() => undefined);
+    await ctx.client.models.homeCameraVisitor.delete({ id: from.id });
+    return { visitor: { id: into.id, status: String(data?.status ?? patch.status), name: (data?.name ?? patch.name ?? null) as string | null }, events };
+  },
+});
+
+/** How many of a visitor's pictures are enrolled as the person's face. */
+const ENROLL_PICTURES = 3;
+
+export const cameraVisitorIsPerson = defineOp({
+  name: "camera_visitor_is_person",
+  domain: "cameras",
+  access: "write",
+  description:
+    "A camera visitor is really someone we know (someone from the household, or a contact like grandma): their face from the visitor's pictures is enrolled as that person's (so the cameras and photos recognize them from now on), the visitor's events become that person's, and the visitor goes away.",
+  input: z.object({ visitorId: z.string(), personId: z.string().describe("The homePerson they are") }),
+  output: z.object({ person: z.object({ id: z.string(), name: z.string() }), facesEnrolled: z.number(), events: z.number() }),
+  async run(ctx, input) {
+    const { data: v } = await ctx.client.models.homeCameraVisitor.get({ id: input.visitorId });
+    if (!v) throw new OpError(`No camera visitor with id ${input.visitorId}`);
+    const { data: person } = await ctx.client.models.homePerson.get({ id: input.personId });
+    if (!person) throw new OpError(`No person with id ${input.personId}`);
+    if (!ctx.cameras?.indexEnrolled) throw new OpError("Enrolling a face isn't available here");
+    // Their pictures, best first: a snapshot with only their face, newest first; their kept photo last.
+    const events = await listAllPages<any>(ctx.client.models.homeCameraEvent, { filter: { visitorId: { eq: v.id } } });
+    const keys = [
+      ...events
+        .filter((e) => e.snapshotKey)
+        .sort((a, b) => Number((a.faceCount ?? 1) !== 1) - Number((b.faceCount ?? 1) !== 1) || String(b.occurredAt).localeCompare(String(a.occurredAt)))
+        .map((e) => e.snapshotKey as string),
+      ...(v.photoKey ? [v.photoKey as string] : []),
+    ];
+    let enrolled = 0;
+    for (const key of [...new Set(keys)]) {
+      if (enrolled >= ENROLL_PICTURES) break;
+      const [face] = await ctx.cameras.indexEnrolled(key, 1).catch(() => []);
+      if (!face) continue;
+      const { errors } = await ctx.client.models.homePersonFace.create({ personId: person.id, rekognitionFaceId: face.faceId, confidence: face.confidence });
+      if (errors?.length) {
+        await ctx.cameras.deleteEnrolledFaces?.([face.faceId]).catch(() => undefined);
+        throw new Error(`homePersonFace: ${errors[0].message}`);
+      }
+      enrolled++;
+    }
+    const moved = await repointVisitorEvents(ctx, v.id, { visitorId: null, personId: person.id });
+    await removeCameraVisitor(ctx, v);
+    return { person: { id: person.id, name: person.name }, facesEnrolled: enrolled, events: moved };
+  },
+});
+
+export const cameraOps = [recordCameraEvent, reanalyzeCameraEvent, sampleCameraFrames, deleteCameraSamples, listCameraEvents, listCameraVisitors, updateCameraVisitor, mergeCameraVisitors, cameraVisitorIsPerson] as const;

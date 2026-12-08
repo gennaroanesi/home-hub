@@ -681,8 +681,8 @@ const REKOGNITION_COLLECTION_ID = "home-hub-faces";
 const faceDetectorLambda = backend.faceDetector.resources.lambda as LambdaFunction;
 const faceDetectorStack = Stack.of(faceDetectorLambda);
 
-// Rekognition collection — created once on stack create, deleted on
-// stack delete. The collection holds enrolled face vectors (one per
+// Rekognition collection — created once on stack create and kept (never
+// deleted with the stack). The collection holds enrolled face vectors (one per
 // homePersonFace row); the face-detector lambda also writes temporary
 // faces to it during processing and cleans them up afterwards.
 new AwsCustomResource(faceDetectorStack, "homeHubFaceCollection", {
@@ -696,12 +696,9 @@ new AwsCustomResource(faceDetectorStack, "homeHubFaceCollection", {
     // success so the deploy doesn't roll back.
     ignoreErrorCodesMatching: "ResourceAlreadyExistsException",
   },
-  onDelete: {
-    service: "Rekognition",
-    action: "deleteCollection",
-    parameters: { CollectionId: REKOGNITION_COLLECTION_ID },
-    ignoreErrorCodesMatching: "ResourceNotFoundException",
-  },
+  // No onDelete: the collection outlives the stack. Deleting it with the
+  // resource lost every enrolled face once (recreated empty 2026-10-26;
+  // rebuild_face_collection put them back), and a stack move deletes it.
   policy: AwsCustomResourcePolicy.fromStatements([
     new PolicyStatement({
       effect: Effect.ALLOW,
@@ -792,12 +789,7 @@ new AwsCustomResource(faceDetectorStack, "homeHubVisitorCollection", {
     physicalResourceId: PhysicalResourceId.of(VISITOR_COLLECTION_ID),
     ignoreErrorCodesMatching: "ResourceAlreadyExistsException",
   },
-  onDelete: {
-    service: "Rekognition",
-    action: "deleteCollection",
-    parameters: { CollectionId: VISITOR_COLLECTION_ID },
-    ignoreErrorCodesMatching: "ResourceNotFoundException",
-  },
+  // No onDelete, like the photos collection: the faces outlive the stack.
   policy: AwsCustomResourcePolicy.fromStatements([
     new PolicyStatement({ effect: Effect.ALLOW, actions: ["rekognition:CreateCollection", "rekognition:DeleteCollection"], resources: ["*"] }),
   ]),
@@ -815,6 +807,14 @@ agentLambda.addToRolePolicy(
 );
 agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:PutObject", "s3:GetObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/cameras/*`] }));
 opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:DeleteFaces"], resources: [collectionArn(VISITOR_COLLECTION_ID)] }));
+// A visitor who is someone we know (camera_visitor_is_person) gets enrolled
+// from their snapshots; rebuild_face_collection (agent) indexes photos again.
+for (const fn of [agentLambda, opsLambda]) {
+  fn.addToRolePolicy(
+    new PolicyStatement({ actions: ["rekognition:IndexFaces", "rekognition:DeleteFaces", "rekognition:ListFaces"], resources: [collectionArn(REKOGNITION_COLLECTION_ID)] }),
+  );
+}
+agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:GetObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/photos/*`] }));
 opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["s3:PutObject", "s3:GetObject"], resources: [`arn:aws:s3:::${HOME_HUB_BUCKET}/home/cameras/*`] }));
 
 // ── WhatsApp bot — ECS Fargate + Baileys ────────────────────────────────────

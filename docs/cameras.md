@@ -25,8 +25,27 @@ camera (a ring, a person, a package, a vehicle). Home Hub then:
 
 Pages: web Home → Cameras (`/cameras`, `?event=` opens one, `?tab=visitors`),
 phone More → Home → Cameras. Janet / the API / `hh`: `list_camera_events`,
-`list_camera_visitors`, `update_camera_visitor`, `delete_camera_event`,
-`delete_camera_visitor`.
+`list_camera_visitors`, `update_camera_visitor`, `merge_camera_visitors`,
+`camera_visitor_is_person`, `delete_camera_event`, `delete_camera_visitor`.
+
+Visitors match one of their faces at 85% similarity (`VISITOR_MATCH`; the
+household's enrolled faces need 90, `FACE_MATCH`). The same person split into
+two visitors is merged with "Same person as" on the visitor card
+(`merge_camera_visitors`: faces, days and events move over); picking someone
+we know there (`camera_visitor_is_person`) enrolls up to 3 of the visitor's
+snapshots (single faces first) as that person's face (`homePersonFace`, in the
+photos collection), so the cameras and photos recognize them, and moves the
+events to them.
+
+The photos collection (`home-hub-faces`) and the visitors one are never
+deleted with their stack (no `onDelete` on the custom resources): the photos
+one was once recreated empty (2026-10-26), losing every enrolled face, so
+nobody was recognized. `rebuild_face_collection` puts faces back: it indexes
+each photo whose faces are gone again, gives each old face the new one its box
+covers (`matchBoxes`, lib/ops/face-collection.ts) and points every
+`homePersonFace` / `homePhotoFace` row at the new FaceId; it runs in the
+background on the agent Lambda, starting itself again until done, and leaves
+faces still there alone (`dryRun` counts what's missing).
 
 ## Checking Unifi's detection
 
@@ -57,8 +76,9 @@ Purging happens as events come in (`purgeOldCameraData`, lib/ops/cameras.ts),
 so with no events nothing new is collected either. Forgetting a visitor
 deletes their faces from Rekognition and their photo; their past events stay
 as "Unknown". A FREQUENT or NAMED visitor gets a photo of their own under
-`home/cameras/visitors/` (event snapshots go after 90 days) and another face
-angle on later visits (up to 5), which makes matching better.
+`home/cameras/visitors/` (event snapshots go after 90 days). Every visitor,
+unknown ones too, gets another face angle on later visits (up to 8), which
+makes matching better.
 
 Video stays in Protect; Home Hub only keeps the one frame.
 

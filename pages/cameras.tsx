@@ -72,6 +72,8 @@ export default function CamerasPage() {
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<CameraEvent | null>(null);
   const [options, setOptions] = useState<SearchOption[]>([]);
+  // People a visitor can turn out to be (household first).
+  const [people, setPeople] = useState<SearchOption[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,6 +107,11 @@ export default function CamerasPage() {
         ...biz.map((b) => ({ key: `b:${b.id}`, label: b.name, detail: "Business" })),
         ...folks.filter((p) => !isHouseholdMember(p)).map((p) => ({ key: `c:${p.id}`, label: p.name, detail: "Contact" })),
       ].sort((a, b) => a.label.localeCompare(b.label)));
+      setPeople(
+        folks
+          .map((p) => ({ key: `p:${p.id}`, label: p.name, detail: isHouseholdMember(p) ? "Household" : "Contact" }))
+          .sort((a, b) => Number(b.detail === "Household") - Number(a.detail === "Household") || a.label.localeCompare(b.label)),
+      );
     })().catch(() => undefined);
   }, []);
 
@@ -229,7 +236,7 @@ export default function CamerasPage() {
             )}
           </>
         ) : (
-          <VisitorsTab visitors={visitors} links={links} options={options} reload={load} />
+          <VisitorsTab visitors={visitors} links={links} options={options} people={people} reload={load} />
         )}
       </div>
 
@@ -287,7 +294,12 @@ export default function CamerasPage() {
   );
 }
 
-function VisitorsTab({ visitors, links, options, reload }: { visitors: Visitor[]; links: Record<string, string>; options: SearchOption[]; reload: () => void }) {
+function visitorLabel(v: Visitor): string {
+  const last = v.lastSeenAt ? new Date(v.lastSeenAt).toLocaleDateString([], { month: "short", day: "numeric" }) : null;
+  return v.name ?? `Unknown visitor${last ? ` · last ${last}` : ""}`;
+}
+
+function VisitorsTab({ visitors, links, options, people, reload }: { visitors: Visitor[]; links: Record<string, string>; options: SearchOption[]; people: SearchOption[]; reload: () => void }) {
   const groups: { title: string; note: string; rows: Visitor[] }[] = [
     { title: "To name", note: "Seen on 3 or more days in the last 30. Name them to keep them (e.g. the UPS driver), or forget them.", rows: visitors.filter((v) => v.status === "FREQUENT") },
     { title: "Named", note: "Kept until you forget them.", rows: visitors.filter((v) => v.status === "NAMED") },
@@ -304,7 +316,14 @@ function VisitorsTab({ visitors, links, options, reload }: { visitors: Visitor[]
             <p className="text-xs text-default-400 mb-2">{g.note}</p>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 items-start">
               {g.rows.map((v) => (
-                <VisitorCard key={v.id} v={v} photo={v.photoKey ? links[v.photoKey] : undefined} options={options} reload={reload} />
+                <VisitorCard
+                  key={v.id}
+                  v={v}
+                  photo={v.photoKey ? links[v.photoKey] : undefined}
+                  options={options}
+                  sameAs={[...people, ...visitors.filter((o) => o.id !== v.id).map((o) => ({ key: `v:${o.id}`, label: visitorLabel(o), detail: "Visitor" }))]}
+                  reload={reload}
+                />
               ))}
             </div>
           </div>
@@ -313,7 +332,8 @@ function VisitorsTab({ visitors, links, options, reload }: { visitors: Visitor[]
   );
 }
 
-function VisitorCard({ v, photo, options, reload }: { v: Visitor; photo?: string; options: SearchOption[]; reload: () => void }) {
+function VisitorCard({ v, photo, options, sameAs, reload }: { v: Visitor; photo?: string; options: SearchOption[]; sameAs: SearchOption[]; reload: () => void }) {
+  const [same, setSame] = useState("");
   const [name, setName] = useState(v.name ?? "");
   const [linked, setLinked] = useState(v.businessId ? `b:${v.businessId}` : v.contactId ? `c:${v.contactId}` : "");
   const [notify, setNotify] = useState(v.notifyOnArrival);
@@ -343,6 +363,25 @@ function VisitorCard({ v, photo, options, reload }: { v: Visitor; photo?: string
     reload();
   };
 
+  // The same person as another visitor (merge) or someone we know (enrolled as their face).
+  const merge = async () => {
+    const pick = sameAs.find((o) => o.key === same);
+    if (!pick) return;
+    const isPerson = same.startsWith("p:");
+    const what = isPerson
+      ? `This visitor is ${pick.label}? Their face is added to ${pick.label}'s, so the cameras and photos recognize them, and their events become ${pick.label}'s.`
+      : `Merge this visitor into "${pick.label}"? Their faces and events move over.`;
+    if (!window.confirm(what)) return;
+    setBusy(true);
+    const r = isPerson
+      ? await callOp(client, "camera_visitor_is_person", { visitorId: v.id, personId: same.slice(2) })
+      : await callOp(client, "merge_camera_visitors", { visitorId: v.id, intoVisitorId: same.slice(2) });
+    setBusy(false);
+    if ("error" in r) return addToast({ title: "Couldn't merge", description: r.error, color: "danger" });
+    addToast({ title: isPerson ? `Now recognized as ${pick.label}` : "Merged", description: pick.label });
+    reload();
+  };
+
   return (
     <Card shadow="sm">
       <CardBody className="flex flex-row gap-3">
@@ -360,6 +399,12 @@ function VisitorCard({ v, photo, options, reload }: { v: Visitor; photo?: string
           <Switch size="sm" isSelected={notify} onValueChange={setNotify}>
             <span className="text-xs">Notify when they walk up (rings and packages always do)</span>
           </Switch>
+          <div className="flex gap-2 items-end">
+            <SearchSelect size="sm" label="Same person as" placeholder="Someone we know, or another visitor" value={same} onChange={setSame} options={sameAs} className="flex-1" />
+            <Button size="sm" variant="flat" onPress={merge} isDisabled={busy || !same}>
+              Merge
+            </Button>
+          </div>
           <div className="flex gap-2 justify-end">
             <Button size="sm" variant="light" color="danger" onPress={forget} isDisabled={busy}>
               Forget

@@ -306,4 +306,57 @@ describe("visitors", () => {
     expect(f.log.deletedFiles).toEqual(["home/cameras/visitors/copy.jpg"]);
     expect(f.table("homeCameraEvent").get("e1").visitorId).toBeNull();
   });
+
+  it("keep another angle of an unknown visitor's face too", async () => {
+    const f = fakeCtx(
+      { ...seed(), homeCameraVisitor: [{ id: "v1", status: "UNKNOWN", faceIds: ["fv"], sightingDays: ["2026-12-04"], lastSeenAt: "2026-12-04T15:00:00Z" }] },
+      { visitors: { faceFound: true, matches: [{ faceId: "fv", similarity: 87 }] } },
+    );
+    await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "ring", occurredAt: "2026-12-05T16:00:00Z" });
+    expect(f.table("homeCameraVisitor").get("v1").faceIds).toEqual(["fv", "face-1"]);
+  });
+
+  it("two visitors who are the same person are merged: faces, days, events and the name", async () => {
+    const f = fakeCtx({
+      ...seed(),
+      homeCameraEvent: [
+        { id: "e1", camera: "camera.front_door_high", kind: "RING", occurredAt: "2026-12-05T16:00:00Z", visitorId: "v1", summary: "🔔 Someone new rang at Front door" },
+        { id: "e2", camera: "camera.front_door_high", kind: "RING", occurredAt: "2026-12-07T16:00:00Z", visitorId: "v2" },
+      ],
+      homeCameraVisitor: [
+        { id: "v1", status: "UNKNOWN", faceIds: ["fa"], sightingDays: ["2026-12-05"], firstSeenAt: "2026-12-05T16:00:00Z", lastSeenAt: "2026-12-05T16:00:00Z", lastEventId: "e1", photoKey: "home/cameras/visitors/v1.jpg" },
+        { id: "v2", status: "NAMED", name: "Mail carrier", faceIds: ["fb", "fc"], sightingDays: ["2026-12-07"], firstSeenAt: "2026-12-07T16:00:00Z", lastSeenAt: "2026-12-07T16:00:00Z", lastEventId: "e2", photoKey: "home/cameras/visitors/v2.jpg" },
+      ],
+    });
+    const out: any = await runOp(f.ctx, "merge_camera_visitors", { visitorId: "v1", intoVisitorId: "v2" });
+    expect(out.result).toEqual({ visitor: { id: "v2", status: "NAMED", name: "Mail carrier" }, events: 1 });
+    expect(f.table("homeCameraVisitor").has("v1")).toBe(false);
+    expect(f.table("homeCameraVisitor").get("v2")).toMatchObject({ faceIds: ["fb", "fc", "fa"], sightingDays: ["2026-12-05", "2026-12-07"], firstSeenAt: "2026-12-05T16:00:00Z", lastEventId: "e2", photoKey: "home/cameras/visitors/v2.jpg" });
+    expect(f.table("homeCameraEvent").get("e1")).toMatchObject({ visitorId: "v2", summary: "🔔 Mail carrier rang at Front door" });
+    expect(f.log.deletedFaces).toEqual([]);
+    expect(f.log.deletedFiles).toEqual(["home/cameras/visitors/v1.jpg"]);
+  });
+
+  it("a visitor who is someone from the household is enrolled as their face and their events become theirs", async () => {
+    const f = fakeCtx({
+      ...seed(),
+      homeCameraEvent: [
+        { id: "e1", camera: "camera.front_door_high", kind: "PERSON", occurredAt: "2026-12-05T16:00:00Z", visitorId: "v1", snapshotKey: "home/cameras/events/a.jpg", faceCount: 2 },
+        { id: "e2", camera: "camera.front_door_high", kind: "RING", occurredAt: "2026-12-07T16:00:00Z", visitorId: "v1", snapshotKey: "home/cameras/events/b.jpg", faceCount: 1 },
+      ],
+      homeCameraVisitor: [{ id: "v1", status: "NAMED", name: "Cris", faceIds: ["fa", "fb"], photoKey: "home/cameras/visitors/v1.jpg" }],
+    });
+    const indexed: string[] = [];
+    f.ctx.cameras!.indexEnrolled = async (key) => {
+      indexed.push(key);
+      return key.endsWith("v1.jpg") ? [] : [{ faceId: `enr-${indexed.length}`, confidence: 99, box: { Width: 0.1, Height: 0.1, Left: 0, Top: 0 } }];
+    };
+    const out: any = await runOp(f.ctx, "camera_visitor_is_person", { visitorId: "v1", personId: "p2" });
+    expect(out.result).toEqual({ person: { id: "p2", name: "Cristine" }, facesEnrolled: 2, events: 2 });
+    expect(indexed).toEqual(["home/cameras/events/b.jpg", "home/cameras/events/a.jpg", "home/cameras/visitors/v1.jpg"]);
+    expect([...f.table("homePersonFace").values()].map((r) => [r.personId, r.rekognitionFaceId])).toEqual([["p2", "enr-1"], ["p2", "enr-2"]]);
+    expect(f.table("homeCameraEvent").get("e2")).toMatchObject({ personId: "p2", visitorId: null, summary: "🔔 Cristine rang at Front door" });
+    expect(f.table("homeCameraVisitor").size).toBe(0);
+    expect(f.log.deletedFaces).toEqual(["fa", "fb"]);
+  });
 });

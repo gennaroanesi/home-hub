@@ -9,11 +9,12 @@ import {
   DetectLabelsCommand,
   DetectProtectiveEquipmentCommand,
   IndexFacesCommand,
+  ListFacesCommand,
   RekognitionClient,
   SearchFacesByImageCommand,
 } from "@aws-sdk/client-rekognition";
 import { sendExpoPush } from "./expo-push";
-import { FACE_MATCH } from "./cameras";
+import { FACE_MATCH, VISITOR_MATCH } from "./cameras";
 import type { FaceSearch, OpCameras } from "./ops/context";
 
 export const VISITOR_COLLECTION_ID = "home-hub-visitors";
@@ -33,15 +34,17 @@ export function createCameraServices(opts: {
   visitorCollection?: string;
   rekognition?: RekognitionClient;
   withPush?: boolean;
+  /** The home-hub bucket: enrolling a stored picture's face reads it there (S3Object). */
+  bucket?: string;
 }): OpCameras {
   const rek = opts.rekognition ?? new RekognitionClient({});
   const enrolled = opts.enrolledCollection ?? ENROLLED_COLLECTION_ID;
   const visitors = opts.visitorCollection ?? VISITOR_COLLECTION_ID;
 
-  async function search(collection: string, image: Buffer): Promise<FaceSearch> {
+  async function search(collection: string, image: Buffer, threshold = FACE_MATCH): Promise<FaceSearch> {
     try {
       const out = await rek.send(
-        new SearchFacesByImageCommand({ CollectionId: collection, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 10, FaceMatchThreshold: FACE_MATCH, QualityFilter: "AUTO" }),
+        new SearchFacesByImageCommand({ CollectionId: collection, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 10, FaceMatchThreshold: threshold, QualityFilter: "AUTO" }),
       );
       const matches = (out.FaceMatches ?? [])
         .filter((m) => m.Face?.FaceId)
@@ -57,7 +60,7 @@ export function createCameraServices(opts: {
 
   const services: OpCameras = {
     searchEnrolled: (image) => search(enrolled, image),
-    searchVisitors: (image) => search(visitors, image),
+    searchVisitors: (image) => search(visitors, image, VISITOR_MATCH),
     async indexVisitor(image) {
       const out = await rek.send(
         new IndexFacesCommand({ CollectionId: visitors, Image: { Bytes: new Uint8Array(image) }, MaxFaces: 1, QualityFilter: "AUTO", DetectionAttributes: [] }),
@@ -86,6 +89,43 @@ export function createCameraServices(opts: {
       if (ids.length) await rek.send(new DeleteFacesCommand({ CollectionId: visitors, FaceIds: ids }));
     },
   };
+
+  // The household's enrolled faces (the photos collection): adding a face
+  // from a stored picture (a camera snapshot, a photo) and rebuilding it.
+  if (opts.bucket) {
+    const bucket = opts.bucket;
+    services.indexEnrolled = async (key, maxFaces = 1) => {
+      try {
+        const out = await rek.send(
+          new IndexFacesCommand({ CollectionId: enrolled, Image: { S3Object: { Bucket: bucket, Name: key } }, MaxFaces: maxFaces, QualityFilter: "AUTO", DetectionAttributes: [] }),
+        );
+        return (out.FaceRecords ?? [])
+          .filter((r) => r.Face?.FaceId)
+          .map((r) => ({
+            faceId: r.Face!.FaceId!,
+            confidence: r.Face!.Confidence ?? 0,
+            box: { Width: r.Face!.BoundingBox?.Width ?? 0, Height: r.Face!.BoundingBox?.Height ?? 0, Left: r.Face!.BoundingBox?.Left ?? 0, Top: r.Face!.BoundingBox?.Top ?? 0 },
+          }));
+      } catch (e) {
+        if (noFaceError(e) || (e as { name?: string })?.name === "InvalidImageFormatException") return [];
+        throw e;
+      }
+    };
+    services.deleteEnrolledFaces = async (faceIds) => {
+      const ids = faceIds.filter(Boolean);
+      for (let i = 0; i < ids.length; i += 1000) await rek.send(new DeleteFacesCommand({ CollectionId: enrolled, FaceIds: ids.slice(i, i + 1000) }));
+    };
+    services.enrolledFaceIds = async () => {
+      const ids = new Set<string>();
+      let token: string | undefined;
+      do {
+        const out = await rek.send(new ListFacesCommand({ CollectionId: enrolled, MaxResults: 4096, NextToken: token }));
+        for (const f of out.Faces ?? []) if (f.FaceId) ids.add(f.FaceId);
+        token = out.NextToken;
+      } while (token);
+      return ids;
+    };
+  }
 
   if (opts.hassBaseUrl && opts.hassToken) {
     const base = opts.hassBaseUrl.replace(/\/+$/, "");
