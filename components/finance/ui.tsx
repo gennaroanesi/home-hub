@@ -21,7 +21,9 @@ export type PersonLite = { id: string; name: string; color?: string | null; emoj
 /** A household member's name with their color, or "Household" when null. */
 export function PersonChip({ personId, people, size = "sm" }: { personId?: string | null; people: PersonLite[]; size?: "sm" | "md" }) {
   const p = personId ? people.find((x) => x.id === personId) : null;
-  if (!p) return <Chip size={size} variant="flat">Household</Chip>;
+  // No person is the household; a person the list doesn't have (not loaded) isn't.
+  if (!personId) return <Chip size={size} variant="flat">Household</Chip>;
+  if (!p) return <Chip size={size} variant="flat" color="warning">Someone</Chip>;
   return (
     <Chip size={size} variant="flat" style={p.color ? { backgroundColor: `${p.color}33`, color: p.color } : undefined}>
       {p.emoji ? `${p.emoji} ` : ""}

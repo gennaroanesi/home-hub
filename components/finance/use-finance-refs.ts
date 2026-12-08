@@ -24,27 +24,50 @@ export type FinanceRefs = {
   rules: CategoryRule[];
   categories: string[];
   loading: boolean;
+  /** What couldn't be loaded (the rest still is), after one retry; null when all loaded. */
+  error: string | null;
   reload: () => Promise<void>;
 };
 
 export function useFinanceRefs(): FinanceRefs {
-  const [state, setState] = useState<Omit<FinanceRefs, "reload">>({ accounts: [], people: [], household: [], groups: [], rules: [], categories: [], loading: true });
+  const [state, setState] = useState<Omit<FinanceRefs, "reload">>({ accounts: [], people: [], household: [], groups: [], rules: [], categories: [], loading: true, error: null });
 
+  // Each part on its own, so one failing load doesn't blank the others (a
+  // page without its people would show everyone's rows as "Household"),
+  // tried twice; what still fails is reported in `error`.
   const reload = useCallback(async () => {
-    const [accounts, household, groups, vocab] = await Promise.all([
-      listAccounts(financeClient),
-      listHouseholdPeople(financeClient),
-      listSpendGroups(financeClient),
-      loadCategoryVocabulary(financeClient),
-    ]);
-    const people = financePeople(household, accounts.flatMap((a) => a.ownerPersonIds ?? []));
-    setState({ accounts, people, household, groups: sortSpendGroups(groups), rules: vocab.rules, categories: vocab.categories, loading: false });
+    const once = () =>
+      Promise.allSettled([listAccounts(financeClient), listHouseholdPeople(financeClient), listSpendGroups(financeClient), loadCategoryVocabulary(financeClient)] as const);
+    let res = await once();
+    if (res.some((r) => r.status === "rejected")) {
+      await new Promise((r) => setTimeout(r, 1500));
+      res = await once();
+    }
+    const [a, h, g, v] = res;
+    const names = ["accounts", "people", "spend groups", "categories"];
+    const failed = res.flatMap((r, i) => (r.status === "rejected" ? [names[i]] : []));
+    for (const r of res) if (r.status === "rejected") console.error("[finance] loading reference data failed", r.reason);
+    setState((prev) => {
+      const accounts = a.status === "fulfilled" ? a.value : prev.accounts;
+      const household = h.status === "fulfilled" ? h.value : prev.household;
+      const vocab = v.status === "fulfilled" ? v.value : { rules: prev.rules, categories: prev.categories };
+      return {
+        accounts,
+        household,
+        people: financePeople(household, accounts.flatMap((x: any) => x.ownerPersonIds ?? [])),
+        groups: g.status === "fulfilled" ? sortSpendGroups(g.value) : prev.groups,
+        rules: vocab.rules,
+        categories: vocab.categories,
+        loading: false,
+        error: failed.length ? `Couldn't load ${failed.join(", ")}` : null,
+      };
+    });
   }, []);
 
   useEffect(() => {
     reload().catch((e) => {
       console.error("[finance] loading reference data failed", e);
-      setState((s) => ({ ...s, loading: false }));
+      setState((s) => ({ ...s, loading: false, error: "Couldn't load the finance reference data" }));
     });
   }, [reload]);
 

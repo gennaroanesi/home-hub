@@ -206,6 +206,14 @@ export default function PaychecksPage() {
     >
       {parsing && <p className="text-xs text-default-500 mb-3">Claude is reading the stub; this usually takes 20–40 seconds.</p>}
 
+      {refs.error && (
+        <div className="mb-3 flex items-center gap-3 rounded-md border border-warning-200 bg-warning-50 px-3 py-2 text-sm text-warning-700">
+          <span className="flex-1">{refs.error}, so who each paycheck is for may not show.</span>
+          <Button size="sm" variant="flat" onPress={() => refs.reload()}>
+            Try again
+          </Button>
+        </div>
+      )}
       {loading || refs.loading ? (
         <div className="flex justify-center py-16">
           <Spinner />
