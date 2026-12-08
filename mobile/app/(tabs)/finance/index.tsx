@@ -1,13 +1,14 @@
 // Finance overview — the phone's /finance, for the household, one person or
 // everything (ledger chips): account balances in one sideways row per type
 // with the type's total, scheduled money in the next 14 days with the
-// projected low, this month's budget, goals, then the finance screens. One
+// projected low, this month's budget, goals; the finance screens by group on top. One
 // read, get_finance_summary (lib/ops/finance.ts), the same Janet uses.
 
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { callOp } from "../../../lib/ops";
 import { ACCENT, BudgetBar, Chip, openFinance, Card, FinanceHeader, HeaderButton, Money, WARN, ago, fs, useFinanceSync, type OpResultOf } from "../../../components/finance/ui";
@@ -19,19 +20,25 @@ import { useHideAmounts } from "../../../components/finance/hide-amounts";
 type Summary = OpResultOf<"get_finance_summary">;
 
 // The finance screens in the same groups as the web's sidebar
-// (config/finance-nav.ts): Spending, Planning, Net worth, Income & tax, Setup.
-// Categories is phone-only (the web manages them from Transactions).
+// (config/finance-nav.ts: Overview is this screen, then Spending, Planning,
+// Net worth, Income & tax, Setup), with the web's names. Each group is a row
+// with a chevron that opens its screens; which ones are open is kept on the
+// phone. Categories is phone-only (the web manages them from Transactions).
 const GROUPS = [
   {
+    key: "spending",
     name: "Spending",
+    icon: "swap-horizontal-outline",
     items: [
-      { label: "Monthly review", icon: "checkmark-done-outline", route: "review" },
+      { label: "Review", icon: "checkmark-done-outline", route: "review" },
       { label: "Transactions", icon: "list-outline", route: "transactions" },
-      { label: "Spend groups", icon: "albums-outline", route: "groups" },
+      { label: "Groups", icon: "albums-outline", route: "groups" },
     ],
   },
   {
+    key: "planning",
     name: "Planning",
+    icon: "water-outline",
     items: [
       { label: "Budget", icon: "pie-chart-outline", route: "budget" },
       { label: "Cash flow", icon: "water-outline", route: "cash-flow" },
@@ -40,21 +47,27 @@ const GROUPS = [
     ],
   },
   {
+    key: "worth",
     name: "Net worth",
+    icon: "trending-up-outline",
     items: [
       { label: "Net worth", icon: "trending-up-outline", route: "net-worth" },
       { label: "Investment changes", icon: "swap-vertical-outline", route: "investment-changes" },
     ],
   },
   {
+    key: "income",
     name: "Income & tax",
+    icon: "cash-outline",
     items: [
       { label: "Tax outlook", icon: "calculator-outline", route: "tax-outlook" },
       { label: "Paychecks", icon: "cash-outline", route: "paychecks" },
     ],
   },
   {
+    key: "setup",
     name: "Setup",
+    icon: "options-outline",
     items: [
       { label: "Accounts", icon: "wallet-outline", route: "accounts" },
       { label: "Rules", icon: "git-branch-outline", route: "rules" },
@@ -62,6 +75,62 @@ const GROUPS = [
     ],
   },
 ] as const;
+
+const OPEN_GROUPS_KEY = "finance.menu.open";
+
+/** The finance screens by group: a row per group with a chevron, its screens under it when open. */
+function FinanceMenu() {
+  const [open, setOpen] = useState<string[]>([]);
+  useEffect(() => {
+    AsyncStorage.getItem(OPEN_GROUPS_KEY)
+      .then((v) => {
+        const keys = v ? JSON.parse(v) : null;
+        if (Array.isArray(keys)) setOpen(keys.filter((k): k is string => typeof k === "string"));
+      })
+      .catch(() => {});
+  }, []);
+  const toggle = (key: string) =>
+    setOpen((cur) => {
+      const next = cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key];
+      AsyncStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+
+  return (
+    <View style={[fs.card, { paddingVertical: 2, gap: 0 }]}>
+      {GROUPS.map((group, gi) => {
+        const isOpen = open.includes(group.key);
+        return (
+          <View key={group.key} style={{ borderTopWidth: gi ? 1 : 0, borderTopColor: "#eee" }}>
+            <Pressable
+              onPress={() => toggle(group.key)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 13 }, pressed && fs.pressed]}
+            >
+              <Ionicons name={group.icon} size={20} color={ACCENT} />
+              <Text style={[fs.textFlex, { fontSize: 16, fontWeight: "600" }]}>{group.name}</Text>
+              {!isOpen && <Text style={fs.muted}>{group.items.length}</Text>}
+              <Ionicons name={isOpen ? "chevron-down" : "chevron-forward"} size={18} color="#999" />
+            </Pressable>
+            {isOpen &&
+              group.items.map((sec) => (
+                <Pressable
+                  key={sec.route}
+                  onPress={() => openFinance(sec.route)}
+                  style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 11, paddingLeft: 32, borderTopWidth: 1, borderTopColor: "#f4f4f4" }, pressed && fs.pressed]}
+                >
+                  <Ionicons name={sec.icon} size={18} color="#888" />
+                  <Text style={[fs.textFlex, { fontSize: 15 }]}>{sec.label}</Text>
+                  <Ionicons name="chevron-forward" size={16} color="#ccc" />
+                </Pressable>
+              ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 export default function FinanceOverview() {
   useHideAmounts(); // redraw when the eye hides / shows amounts
@@ -102,7 +171,10 @@ export default function FinanceOverview() {
     return (
       <SafeAreaView style={fs.screen} edges={["top"]}>
         {header}
-        <View style={fs.center}>{error ? <Text style={fs.empty}>{error}</Text> : <ActivityIndicator />}</View>
+        <ScrollView contentContainerStyle={fs.body}>
+          <FinanceMenu />
+          <View style={{ paddingTop: 24, alignItems: "center" }}>{error ? <Text style={fs.empty}>{error}</Text> : <ActivityIndicator />}</View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -120,6 +192,8 @@ export default function FinanceOverview() {
         {s.lastSync ? `Last sync ${ago(s.lastSync.at)} · ${s.lastSync.status ?? "?"}${s.lastSync.txInserted ? ` · ${s.lastSync.txInserted} new` : ""}` : "Never synced"}
       </Text>
       <ScrollView contentContainerStyle={fs.body} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+        <FinanceMenu />
+
         {s.ledgers.length > 2 && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {s.ledgers.map((l) => (
@@ -331,24 +405,6 @@ export default function FinanceOverview() {
           </Card>
         )}
 
-        {GROUPS.map((group) => (
-          <View key={group.name} style={{ gap: 6 }}>
-            <Text style={[fs.label, { marginLeft: 4 }]}>{group.name}</Text>
-            <View style={[fs.card, { paddingVertical: 4, gap: 0 }]}>
-              {group.items.map((sec, i) => (
-                <Pressable
-                  key={sec.route}
-                  onPress={() => openFinance(sec.route)}
-                  style={({ pressed }) => [{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 12, borderTopWidth: i ? 1 : 0, borderTopColor: "#f0f0f0" }, pressed && fs.pressed]}
-                >
-                  <Ionicons name={sec.icon} size={20} color={ACCENT} />
-                  <Text style={[fs.textFlex, { fontSize: 16 }]}>{sec.label}</Text>
-                  <Ionicons name="chevron-forward" size={18} color="#bbb" />
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ))}
       </ScrollView>
     </SafeAreaView>
   );
