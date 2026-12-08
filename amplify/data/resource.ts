@@ -1829,6 +1829,57 @@ const schema = a
     // pattern (/trips/[id]), never a concrete id. Partitioned by month for
     // the index; DynamoDB deletes a row once `expiresAt` (epoch seconds,
     // TTL set in backend.ts) passes, a year after it was logged.
+    // ── Location (docs/location.md, lib/location.ts) ─────────────────────
+    // Places the household cares about (home, work, daycare, stores). The
+    // phone watches them as iOS geofences and reports arrivals / departures
+    // through report_location.
+    homePlace: a
+      .model({
+        name: a.string().required(),
+        kind: a.enum(["HOME", "WORK", "CARE", "SCHOOL", "STORE", "GYM", "FAMILY", "OTHER"]),
+        latitude: a.float().required(),
+        longitude: a.float().required(),
+        radiusMeters: a.integer(), // null = 150
+        address: a.string(),
+        notes: a.string(),
+      })
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
+    // Where each person is now: one row per person (id = homePerson.id).
+    // Only the latest position is kept, overwritten on every report: there
+    // is no trail. Paused sharing clears it.
+    homePersonLocation: a
+      .model({
+        personId: a.string().required(),
+        sharing: a.enum(["ON", "PAUSED"]),
+        placeId: a.string(), // the place they're at, null = away
+        placeName: a.string(),
+        arrivedAt: a.datetime(),
+        lastPlaceId: a.string(), // the last place they left
+        lastPlaceName: a.string(),
+        leftAt: a.datetime(),
+        latitude: a.float(),
+        longitude: a.float(),
+        accuracyMeters: a.float(),
+        positionAt: a.datetime(),
+        reportedAt: a.datetime(),
+      })
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
+    // Arrivals at and departures from places, kept 30 days (DynamoDB TTL on
+    // expiresAt, backend.ts).
+    homeLocationEvent: a
+      .model({
+        personId: a.string().required(),
+        placeId: a.string().required(),
+        placeName: a.string(),
+        kind: a.enum(["ENTER", "EXIT"]),
+        at: a.datetime().required(),
+        expiresAt: a.integer(),
+      })
+      .secondaryIndexes((index) => [index("personId").sortKeys(["at"])])
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
     homeUsageEvent: a
       .model({
         username: a.string().required(), // Cognito username = homePerson.cognitoUsername

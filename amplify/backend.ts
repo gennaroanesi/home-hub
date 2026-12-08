@@ -641,6 +641,11 @@ backend.data.resources.cfnResources.amplifyDynamoDbTables["homeUsageEvent"].time
   attributeName: "expiresAt",
   enabled: true,
 };
+// Place visits expire 30 days after they happen (homeLocationEvent.expiresAt).
+backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationEvent"].timeToLiveAttribute = {
+  attributeName: "expiresAt",
+  enabled: true,
+};
 
 // Disable Cognito self-signup. Accounts are created admin-only via
 // scripts/create-user.mjs (which calls AdminCreateUser). Without this,

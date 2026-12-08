@@ -56,6 +56,7 @@ const FEATURE_SECTIONS: { label: string; rows: FeatureRow[] }[] = [
         ],
       },
       { label: "Pets", icon: "paw-outline", route: "/more/pets" },
+      { label: "Places", icon: "location-outline", route: "/more/places" },
     ],
   },
   {

@@ -1,0 +1,242 @@
+// Location sharing on the phone (docs/location.md). iOS watches the
+// household's places as geofences (up to 20, the closest; that costs no
+// battery) and the app also asks for occasional positions (Balanced
+// accuracy, every few hundred meters, paused when still). Both wake the app
+// in the background, even when it was closed, and go to the server through
+// report_location, which decides arrivals and departures (lib/location.ts).
+// Crossings that couldn't be sent wait in AsyncStorage for the next report.
+//
+// expo-location / expo-task-manager are native modules: builds made before
+// they were added don't have them, so every entry point checks
+// `locationSupported()` first (the JS can arrive on an old build by OTA).
+//
+// The tasks must be defined when the JS bundle loads, before any screen
+// mounts (iOS starts the app headless for a geofence event): app/_layout.tsx
+// imports this file at the top.
+
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import type * as LocationNS from "expo-location";
+import type * as TaskManagerNS from "expo-task-manager";
+
+import { callOp } from "./ops";
+import { placesToWatch, placeRadius } from "../../lib/location";
+
+let Location: typeof LocationNS | null = null;
+let TaskManager: typeof TaskManagerNS | null = null;
+try {
+  Location = require("expo-location");
+  TaskManager = require("expo-task-manager");
+} catch {
+  Location = null;
+  TaskManager = null;
+}
+
+export const GEOFENCE_TASK = "home-hub-geofence";
+export const POSITION_TASK = "home-hub-position";
+
+const PENDING_KEY = "location.pendingCrossings";
+const LAST_SENT_KEY = "location.lastSent";
+const ENABLED_KEY = "location.enabled";
+/** Positions are sent at most this often, unless the phone moved far. */
+const SEND_EVERY_MS = 5 * 60 * 1000;
+const SEND_AFTER_METERS = 1000;
+
+type Crossing = { placeId: string; kind: "ENTER" | "EXIT"; at: string };
+type Pos = { latitude: number; longitude: number; accuracy: number | null; at: string };
+
+export function locationSupported(): boolean {
+  return !!Location && !!TaskManager;
+}
+
+async function readJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const v = await AsyncStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function posOf(loc: LocationNS.LocationObject): Pos {
+  return {
+    latitude: loc.coords.latitude,
+    longitude: loc.coords.longitude,
+    accuracy: loc.coords.accuracy ?? null,
+    at: new Date(loc.timestamp).toISOString(),
+  };
+}
+
+function metersBetween(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
+  const R = 6371000;
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const h = Math.sin(rad(b.latitude - a.latitude) / 2) ** 2 + Math.cos(rad(a.latitude)) * Math.cos(rad(b.latitude)) * Math.sin(rad(b.longitude - a.longitude) / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+let sending: Promise<void> | null = null;
+
+/** Sends waiting crossings and the position (if any). Crossings stay queued when it fails. */
+async function send(position: Pos | null, newCrossings: Crossing[] = []): Promise<void> {
+  const queued = await readJson<Crossing[]>(PENDING_KEY, []);
+  const crossings = [...queued, ...newCrossings].slice(-50);
+  if (newCrossings.length) await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(crossings));
+  if (!crossings.length && !position) return;
+  const r = await callOp("report_location", { crossings, position });
+  if ("error" in r) {
+    console.warn("[location] report failed:", r.error);
+    return;
+  }
+  await AsyncStorage.removeItem(PENDING_KEY);
+  if (position) await AsyncStorage.setItem(LAST_SENT_KEY, JSON.stringify(position));
+  // Sharing was paused from another device: stop asking iOS for updates.
+  if (!r.result.sharing) await stopTracking({ tellServer: false });
+}
+
+function queue(fn: () => Promise<void>): Promise<void> {
+  const run = (sending ?? Promise.resolve()).then(fn, fn).catch((e) => console.warn("[location]", e));
+  sending = run;
+  return run;
+}
+
+if (Location && TaskManager) {
+  const L = Location;
+  TaskManager.defineTask(GEOFENCE_TASK, async ({ data, error }: any) => {
+    if (error || !data?.region?.identifier) return;
+    const kind = data.eventType === L.GeofencingEventType.Enter ? "ENTER" : data.eventType === L.GeofencingEventType.Exit ? "EXIT" : null;
+    if (!kind) return;
+    const crossing: Crossing = { placeId: String(data.region.identifier), kind, at: new Date().toISOString() };
+    const last = await L.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 }).catch(() => null);
+    await queue(() => send(last ? posOf(last) : null, [crossing]));
+  });
+
+  TaskManager.defineTask(POSITION_TASK, async ({ data, error }: any) => {
+    const locations: LocationNS.LocationObject[] | undefined = data?.locations;
+    if (error || !locations?.length) return;
+    const pos = posOf(locations[locations.length - 1]);
+    const last = await readJson<Pos | null>(LAST_SENT_KEY, null);
+    const due = !last || Date.parse(pos.at) - Date.parse(last.at) >= SEND_EVERY_MS || metersBetween(last, pos) >= SEND_AFTER_METERS;
+    const pending = await readJson<Crossing[]>(PENDING_KEY, []);
+    if (due || pending.length) await queue(() => send(pos));
+  });
+}
+
+export type TrackingStatus =
+  | { supported: false }
+  | { supported: true; enabled: boolean; foreground: string; background: string; geofencing: boolean; positions: boolean };
+
+export async function trackingStatus(): Promise<TrackingStatus> {
+  if (!Location || !TaskManager) return { supported: false };
+  const [fg, bg, enabled, geofencing, positions] = await Promise.all([
+    Location.getForegroundPermissionsAsync(),
+    Location.getBackgroundPermissionsAsync(),
+    AsyncStorage.getItem(ENABLED_KEY),
+    Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false),
+    Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false),
+  ]);
+  return { supported: true, enabled: enabled === "1", foreground: fg.status, background: bg.status, geofencing, positions };
+}
+
+/** Points iOS at the closest places (it watches at most 20). Call when places change or the phone has moved. */
+export async function refreshWatchedPlaces(near?: { latitude: number; longitude: number } | null): Promise<number> {
+  if (!Location) return 0;
+  const r = await callOp("list_places", {});
+  if ("error" in r) throw new Error(r.error);
+  const places = placesToWatch(r.result.places, near ?? null);
+  if (!places.length) {
+    if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
+    return 0;
+  }
+  await Location.startGeofencingAsync(
+    GEOFENCE_TASK,
+    places.map((p) => ({ identifier: p.id, latitude: p.latitude, longitude: p.longitude, radius: placeRadius(p), notifyOnEnter: true, notifyOnExit: true })),
+  );
+  return places.length;
+}
+
+/**
+ * Turns sharing on: asks for "Always" location (iOS asks While Using first,
+ * then offers Always), starts the geofences and position updates, and sends
+ * where the phone is now. Returns a problem to show, or null.
+ */
+export async function startTracking(): Promise<string | null> {
+  if (!Location) return "This version of the app can't share location yet: update it from TestFlight.";
+  if (!(await Location.hasServicesEnabledAsync())) return "Location Services are off: turn them on in iPhone Settings → Privacy & Security.";
+  const fg = await Location.requestForegroundPermissionsAsync();
+  if (fg.status !== "granted") return "Home Hub needs location access: allow it in iPhone Settings → Home Hub → Location.";
+  const bg = await Location.requestBackgroundPermissionsAsync();
+  if (bg.status !== "granted") return "Choose “Always” for Home Hub in iPhone Settings → Home Hub → Location, so arrivals are noticed with the app closed.";
+
+  const on = await callOp("set_location_sharing", { sharing: true });
+  if ("error" in on) return on.error;
+  await AsyncStorage.setItem(ENABLED_KEY, "1");
+
+  const here = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+  await refreshWatchedPlaces(here?.coords ?? null);
+  await Location.startLocationUpdatesAsync(POSITION_TASK, {
+    accuracy: Location.Accuracy.Balanced,
+    distanceInterval: 250,
+    deferredUpdatesInterval: 60 * 1000,
+    pausesUpdatesAutomatically: true,
+    activityType: Location.ActivityType.Other,
+    showsBackgroundLocationIndicator: false,
+  });
+  if (here) await queue(() => send(posOf(here)));
+  return null;
+}
+
+/** Turns sharing off on this phone; by default also tells the server (which forgets where you are). */
+export async function stopTracking({ tellServer = true }: { tellServer?: boolean } = {}): Promise<string | null> {
+  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY].map((k) => AsyncStorage.removeItem(k)));
+  if (Location) {
+    if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
+    if (await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(POSITION_TASK);
+  }
+  if (!tellServer) return null;
+  const r = await callOp("set_location_sharing", { sharing: false });
+  return "error" in r ? r.error : null;
+}
+
+/**
+ * On app open: when sharing is on, re-picks the watched places for where the
+ * phone is (places may have changed) and sends a fresh position. Quiet on
+ * failure.
+ */
+export async function resumeTracking(): Promise<void> {
+  if (!Location || (await AsyncStorage.getItem(ENABLED_KEY)) !== "1") return;
+  const bg = await Location.getBackgroundPermissionsAsync();
+  if (bg.status !== "granted") return;
+  const here = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60 * 1000 }).catch(() => null);
+  await refreshWatchedPlaces(here?.coords ?? null).catch(() => {});
+  if (!(await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false))) {
+    await Location.startLocationUpdatesAsync(POSITION_TASK, {
+      accuracy: Location.Accuracy.Balanced,
+      distanceInterval: 250,
+      deferredUpdatesInterval: 60 * 1000,
+      pausesUpdatesAutomatically: true,
+      activityType: Location.ActivityType.Other,
+      showsBackgroundLocationIndicator: false,
+    }).catch(() => {});
+  }
+  if (here) await queue(() => send(posOf(here)));
+}
+
+/** Where the phone is now, for "use my location" when adding a place. */
+export async function currentPosition(): Promise<{ latitude: number; longitude: number; accuracy: number | null } | string> {
+  if (!Location) return "This version of the app can't read location yet: update it from TestFlight.";
+  const fg = await Location.requestForegroundPermissionsAsync();
+  if (fg.status !== "granted") return "Home Hub needs location access: allow it in iPhone Settings → Home Hub → Location.";
+  const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+  return { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy ?? null };
+}
+
+/** Where the phone was lately, without asking for permission (null when not allowed or unknown). */
+export async function knownPosition(): Promise<{ latitude: number; longitude: number } | null> {
+  if (!Location) return null;
+  try {
+    if ((await Location.getForegroundPermissionsAsync()).status !== "granted") return null;
+    const p = await Location.getLastKnownPositionAsync({ maxAge: 30 * 60 * 1000 });
+    return p ? { latitude: p.coords.latitude, longitude: p.coords.longitude } : null;
+  } catch {
+    return null;
+  }
+}

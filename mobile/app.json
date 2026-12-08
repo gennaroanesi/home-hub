@@ -2,7 +2,7 @@
   "expo": {
     "name": "Home Hub",
     "slug": "home-hub",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "homehub",
@@ -65,6 +65,14 @@
             "NSExtensionActivationSupportsFileWithMaxCount": 1
           },
           "iosShareExtensionName": "ShareExtension"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Home Hub shares which saved place you're at (home, work, a store) with your household, and notices arriving and leaving even when the app is closed.",
+          "locationWhenInUsePermission": "Home Hub uses your location to add places and to share where you are with your household.",
+          "isIosBackgroundLocationEnabled": true
         }
       ]
     ],

@@ -33,6 +33,7 @@ import {
   FaFileInvoiceDollar,
   FaMap,
   FaTshirt,
+  FaMapMarkerAlt,
 } from "react-icons/fa";
 
 export interface NavLink {
@@ -83,6 +84,7 @@ export const NAV_SECTIONS: NavSection[] = [
       { name: "Health", href: "/health", icon: FaHeartbeat },
       { name: "Household", href: "/admin/people", icon: FaUsers },
       { name: "Contacts", href: "/contacts", icon: FaAddressBook },
+      { name: "Places", href: "/places", icon: FaMapMarkerAlt },
     ],
   },
   {

@@ -27,8 +27,9 @@ import { usageOps } from "./usage";
 import { cameraOps } from "./cameras";
 import { faceCollectionOps } from "./face-collection";
 import { weekOps } from "./week";
+import { locationOps } from "./location";
 
-export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps, ...financeRuleOps, ...checklistOps, ...cameraOps, ...faceCollectionOps] as const;
+export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps, ...financeRuleOps, ...checklistOps, ...cameraOps, ...faceCollectionOps, ...locationOps] as const;
 
 export type AnyOp = (typeof OPS)[number];
 export type OpName = AnyOp["name"];

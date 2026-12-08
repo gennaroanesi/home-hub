@@ -3,6 +3,9 @@ import { useEffect } from "react";
 import { ShareIntentProvider } from "expo-share-intent";
 
 import { configureAmplify } from "../lib/amplify";
+// Defines the background location tasks: must load with the bundle, since
+// iOS can start the app headless for a geofence event.
+import { resumeTracking } from "../lib/location-tracking";
 import { AppLockProvider } from "../lib/app-lock";
 import { configureNotificationHandler } from "../lib/push";
 import { ShareHandler } from "../components/ShareHandler";
@@ -16,6 +19,8 @@ export default function RootLayout() {
   useEffect(() => {
     configureAmplify();
     configureNotificationHandler();
+    // Location sharing: re-point the geofences and send a fresh position.
+    void resumeTracking().catch(() => {});
   }, []);
 
   return (
