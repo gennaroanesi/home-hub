@@ -123,6 +123,16 @@ describe("two-way calendar sync", () => {
     expect(stream).toHaveLength(0); // no writes at all on a quiet run
   });
 
+  it("counts a write the data API refuses as failed, saying which event", async () => {
+    server.set(CAL + "a.ics", { ics: buildEventIcs("A", { title: "Swim", startAt: "2026-12-01T15:00:00Z" }), etag: '"x1"' });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refusing = { models: { homeCalendarEvent: { ...model, create: async () => ({ data: null, errors: [{ message: "Variable 'url' has an invalid value" }] }) } } };
+    const r = await pullCaldavFeed(refusing, creds, feed, feeds);
+    expect(r).toMatchObject({ created: 0, failed: 1 });
+    expect(warn.mock.calls.flat().join(" ")).toContain(`Family: couldn't import "Swim" (2026-12-01T15:00:00.000Z): Variable 'url' has an invalid value`);
+    warn.mockRestore();
+  });
+
   it("sends an app edit once, and the next pull leaves it alone", async () => {
     server.set(CAL + "a.ics", { ics: buildEventIcs("A", { title: "Swim", startAt: "2026-12-01T15:00:00Z" }), etag: '"x1"' });
     await pullCaldavFeed(client, creds, feed, feeds);

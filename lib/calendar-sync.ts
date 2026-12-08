@@ -333,6 +333,8 @@ export interface PullResult {
   deleted: number;
   duplicatesRemoved: number;
   pushed: number;
+  /** Writes the data API refused (each logged with the event and the error); tried again next run. */
+  failed?: number;
 }
 
 /** Mirror a CalDAV calendar into homeCalendarEvent, and re-send pending app edits. */
@@ -342,8 +344,16 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
   const { keep: byUid, extra } = duplicateFeedRows(existing);
   for (const e of extra) await deleteRowFromPull(c, e);
 
-  const r: PullResult = { total: 0, created: 0, updated: 0, unchanged: 0, deleted: 0, duplicatesRemoved: extra.length, pushed: 0 };
+  const r: PullResult = { total: 0, created: 0, updated: 0, unchanged: 0, deleted: 0, duplicatesRemoved: extra.length, pushed: 0, failed: 0 };
   const seen = new Set<string>();
+  // A refused write is logged with what it was, and not counted as done.
+  const saved = async (what: string, payload: { title: string; startAt: string }, p: Promise<{ errors?: Array<{ message: string }> | null }>) => {
+    const out = await p;
+    if (!out?.errors?.length) return true;
+    r.failed!++;
+    console.warn(`calendar-sync: ${feed.name ?? feed.id}: couldn't ${what} "${payload.title}" (${payload.startAt}): ${out.errors.map((e) => e.message).join("; ")}`);
+    return false;
+  };
 
   for (const obj of objects) {
     let events: Record<string, unknown>[];
@@ -378,8 +388,7 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
         }
         // Keep an app-set location (coordinates) when the calendar's text didn't change.
         const location = payload.location && hit.location?.city === payload.location.city ? hit.location : payload.location;
-        await c.models.homeCalendarEvent.update({ id: hit.id, ...payload, location, ...sync });
-        r.updated++;
+        if (await saved("update", payload, c.models.homeCalendarEvent.update({ id: hit.id, ...payload, location, ...sync }))) r.updated++;
         continue;
       }
 
@@ -387,12 +396,10 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
       // hasn't landed: adopt the row instead of importing it twice.
       const { data: own } = await c.models.homeCalendarEvent.get({ id: uid });
       if (own && !own.feedId) {
-        await c.models.homeCalendarEvent.update({ id: own.id, feedId: feed.id, externalUid: uid, ...sync, ...payload });
-        r.updated++;
+        if (await saved("adopt", payload, c.models.homeCalendarEvent.update({ id: own.id, feedId: feed.id, externalUid: uid, ...sync, ...payload }))) r.updated++;
         continue;
       }
-      await c.models.homeCalendarEvent.create({ ...payload, feedId: feed.id, externalUid: uid, ...sync });
-      r.created++;
+      if (await saved("import", payload, c.models.homeCalendarEvent.create({ ...payload, feedId: feed.id, externalUid: uid, ...sync }))) r.created++;
     }
   }
 
