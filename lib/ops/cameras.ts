@@ -32,6 +32,8 @@ import {
   frameTimes,
   framesReadyIn,
   frameShowsEnough,
+  findsPeople,
+  personLabels,
   FREQUENT_DAYS,
   pickFrame,
   scansAllFrames,
@@ -367,7 +369,15 @@ const once = (problems: string[], prefix: string, err: unknown) => {
 async function lookAt(ctx: OpContext, kind: CameraKind, frame: Frame, offsetMs: number, problems: string[], face: boolean): Promise<Looked> {
   const cams = ctx.cameras!;
   const out: Looked = { frame, offsetMs, score: 0, labels: null, search: null };
-  if (cams.detectLabels && scoresFrames(kind)) {
+  if (findsPeople(kind) && cams.detectPeople) {
+    try {
+      out.labels = personLabels(await cams.detectPeople(frame.data));
+      out.score = frameScore(kind, out.labels);
+    } catch (err) {
+      console.warn("[cameras] people:", err);
+      once(problems, "Checking the picture", err);
+    }
+  } else if (cams.detectLabels && scoresFrames(kind)) {
     try {
       out.labels = await cams.detectLabels(frame.data);
       out.score = frameScore(kind, out.labels);

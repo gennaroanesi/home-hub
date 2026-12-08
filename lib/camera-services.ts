@@ -7,6 +7,7 @@
 import {
   DeleteFacesCommand,
   DetectLabelsCommand,
+  DetectProtectiveEquipmentCommand,
   IndexFacesCommand,
   RekognitionClient,
   SearchFacesByImageCommand,
@@ -71,6 +72,14 @@ export function createCameraServices(opts: {
           const areas = (l.Instances ?? []).map((i) => (i.BoundingBox?.Width ?? 0) * (i.BoundingBox?.Height ?? 0));
           return { name: l.Name!, confidence: l.Confidence ?? 0, ...(areas.length ? { area: Math.max(...areas) } : {}) };
         });
+    },
+    async detectPeople(image) {
+      const out = await rek.send(new DetectProtectiveEquipmentCommand({ Image: { Bytes: new Uint8Array(image) } }));
+      return (out.Persons ?? []).map((p) => ({
+        confidence: p.Confidence ?? 0,
+        area: (p.BoundingBox?.Width ?? 0) * (p.BoundingBox?.Height ?? 0),
+        face: (p.BodyParts ?? []).some((b) => b.Name === "FACE"),
+      }));
     },
     async deleteVisitorFaces(faceIds) {
       const ids = faceIds.filter(Boolean);

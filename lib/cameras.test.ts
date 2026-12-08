@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameShowsEnough, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
+import { cleanAttributes, confirmDetection, faceCandidates, frameScore, frameShowsEnough, personLabels, frameTimes, framesReadyIn, pickFrame, labelsText, cameraKind, cameraLabel, eventSummary, keepFaces, monthsFromTo, recordSighting, sameVisit, shouldNotify, visitorExpired } from "./cameras";
 
 describe("cameraKind / cameraLabel", () => {
   it("reads Home Assistant's words", () => {
@@ -98,11 +98,11 @@ describe("checking the picture", () => {
 
 describe("picking the best frame", () => {
   it("samples from 5 seconds before to 5 after, once the recording has them", () => {
-    const t = frameTimes("2026-12-07T15:00:10.000Z", 11);
+    const t = frameTimes("2026-12-07T15:00:10.000Z", 11, 5_000, 5_000);
     expect(t[0]).toBe("2026-12-07T15:00:05.000Z");
     expect(t[5]).toBe("2026-12-07T15:00:10.000Z");
     expect(t[10]).toBe("2026-12-07T15:00:15.000Z");
-    expect(framesReadyIn("2026-12-07T15:00:10.000Z", Date.parse("2026-12-07T15:00:12.000Z"))).toBe(6_000);
+    expect(framesReadyIn("2026-12-07T15:00:10.000Z", Date.parse("2026-12-07T15:00:12.000Z"))).toBe(4_000);
     expect(framesReadyIn("2026-12-07T15:00:10.000Z", Date.parse("2026-12-07T15:01:00.000Z"))).toBe(0);
   });
   it("scores a frame on what Unifi saw, bigger beats farther away", () => {
@@ -139,6 +139,12 @@ describe("picking the best frame", () => {
     expect(frameShowsEnough("PACKAGE", { score: 0.8, faceFound: false })).toBe(true);
     expect(frameShowsEnough("VEHICLE", { score: 0, faceFound: false })).toBe(false);
     expect(frameShowsEnough("MOTION", { score: 0, faceFound: false })).toBe(true);
+  });
+  it("counts a person close by, not a passer-by far away", () => {
+    const labels = personLabels([{ confidence: 99, area: 0.002, face: false }, { confidence: 98, area: 0.04, face: false }]);
+    expect(labels.map((l) => l.name)).toEqual(["Person far away", "Person"]);
+    expect(confirmDetection("PERSON", personLabels([{ confidence: 99, area: 0.002, face: false }]))).toBe(false);
+    expect(confirmDetection("PERSON", personLabels([{ confidence: 99, area: 0.003, face: true }]))).toBe(true);
   });
   it("searches faces on the best few frames, else the ones closest to the event", () => {
     const f = (score: number, offsetMs: number) => ({ score, offsetMs });

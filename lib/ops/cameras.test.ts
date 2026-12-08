@@ -162,7 +162,7 @@ describe("record_camera_event", () => {
     };
     const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
     expect(stored).toEqual(["f-3"]);
-    expect(searched.sort()).toEqual(["f-2", "f-3", "f-4"]);
+    expect(searched.sort()).toEqual(["f-1", "f-2", "f-3", "f-4"]); // the first look, then the best 3
     expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor", notified: true, problem: null });
   });
 
@@ -172,7 +172,7 @@ describe("record_camera_event", () => {
     f.ctx.cameras!.frameAt = async (_cam, t) => (asked.push(t), { data: Buffer.from(t), contentType: "image/jpeg" });
     f.ctx.cameras!.detectLabels = async () => [{ name: "Person", confidence: 99, area: 0.2 }];
     const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
-    expect(asked).toEqual(["2026-12-06T15:00:08.000Z"]);
+    expect(asked).toEqual(["2026-12-06T15:00:09.000Z"]);
     expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor" });
   });
 
@@ -186,6 +186,26 @@ describe("record_camera_event", () => {
     expect(out.result.frames.map((x: any) => x.offsetSec)).toEqual([-5, -4, -3, -2, -1, 0, 1]);
     expect(out.result.best).toEqual({ offsetSec: -3, firstFaceSec: -3, firstSeenSec: -4 });
     expect(f.table("homeCameraEvent").size).toBe(0);
+  });
+
+  it("finds people with PPE detection; a passer-by far away doesn't count", async () => {
+    const f = fakeCtx(seed());
+    const at = Date.parse("2026-12-06T15:00:10Z");
+    const sec = (t: string) => Math.round((Date.parse(t) - at) / 1000);
+    f.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(`f${sec(t)}`), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Walking", confidence: 90 }];
+    // Walking up with the box 8 s before the report, face showing 1 s before.
+    f.ctx.cameras!.detectPeople = async (img) =>
+      ({ "f-8": [{ confidence: 99.8, area: 0.008, face: false }], "f-1": [{ confidence: 99.9, area: 0.044, face: true }] })[img.toString()] ?? [];
+    f.ctx.cameras!.searchEnrolled = async (img) => (img.toString() === "f-1" ? { faceFound: true, matches: [], faceArea: 0.01 } : { faceFound: false, matches: [] });
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(out.result.event).toMatchObject({ confirmed: true, labels: "Person 100%", who: "visitor" });
+
+    const g = fakeCtx(seed(), { enrolled: { faceFound: false, matches: [] } });
+    g.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(t), contentType: "image/jpeg" });
+    g.ctx.cameras!.detectPeople = async () => [{ confidence: 100, area: 0.002, face: false }];
+    const far: any = await runOp(g.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(far.result.event).toMatchObject({ confirmed: false, labels: "Person far away 100%", notified: false });
   });
 
   it("uses the live picture when the recording can't be read, and says so", async () => {

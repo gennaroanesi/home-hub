@@ -802,7 +802,7 @@ const cameraStack = Stack.of(agentLambda);
 const collectionArn = (id: string) => `arn:aws:rekognition:${cameraStack.region}:${cameraStack.account}:collection/${id}`;
 agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:SearchFacesByImage"], resources: [collectionArn(REKOGNITION_COLLECTION_ID)] }));
 // Checking Unifi's detection against the picture (DetectLabels works on no collection).
-agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:DetectLabels"], resources: ["*"] }));
+agentLambda.addToRolePolicy(new PolicyStatement({ actions: ["rekognition:DetectLabels", "rekognition:DetectProtectiveEquipment"], resources: ["*"] }));
 agentLambda.addToRolePolicy(
   new PolicyStatement({
     actions: ["rekognition:SearchFacesByImage", "rekognition:IndexFaces", "rekognition:DeleteFaces"],

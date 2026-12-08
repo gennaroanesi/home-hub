@@ -45,6 +45,8 @@ export interface OpCameras {
   indexVisitor?(image: Buffer): Promise<string | null>;
   deleteVisitorFaces(faceIds: string[]): Promise<void>;
   /** Object labels on the image (Rekognition DetectLabels): "Person", "Car"… with confidence 0-100. */
+  /** People on the image (Rekognition PPE detection): confidence 0-100, the share of the picture each takes, whether their face shows. */
+  detectPeople?(image: Buffer): Promise<{ confidence: number; area: number; face: boolean }[]>;
   detectLabels?(image: Buffer): Promise<{ name: string; confidence: number; area?: number }[]>;
   /** Expo push (lib/expo-push.ts). */
   push?(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]): Promise<void>;

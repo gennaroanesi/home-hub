@@ -71,6 +71,25 @@ export function confirmDetection(kind: CameraKind, labels: ImageLabel[] | null, 
   return labels.some((l) => l.confidence >= LABEL_CONFIDENCE && names.has(l.name.toLowerCase()));
 }
 
+// People: general labels miss them on the doorbell's wide lens (a delivery
+// driver walking up with a box came back as "Walking, Package", never
+// "Person"), so people come from Rekognition's PPE detection, which finds
+// bodies with their boxes. Someone taking under PERSON_MIN_AREA of the
+// picture is a passer-by on the far sidewalk ("Person far away"): it
+// doesn't confirm a detection.
+
+export type SeenPerson = { confidence: number; area: number; face: boolean };
+/** Share of the picture (0-1) a person must take to count as at the house. */
+export const PERSON_MIN_AREA = 0.005;
+
+/** People found on a frame as labels: "Person" close by, "Person far away" otherwise. */
+export function personLabels(people: SeenPerson[]): ImageLabel[] {
+  return people.map((p) => ({ name: p.area >= PERSON_MIN_AREA || p.face ? "Person" : "Person far away", confidence: p.confidence, area: p.area }));
+}
+
+/** Whether people are found with PPE detection rather than labels. */
+export const findsPeople = (k: CameraKind) => k === "PERSON" || k === "RING";
+
 /** "Person 98%, Plant 91%": what the picture had, for the event window. */
 export function labelsText(labels: ImageLabel[], max = 8): string {
   return labels
@@ -269,10 +288,14 @@ export function keepFaces(faceIds: (string | null)[] | null | undefined, added: 
 // frame closest to the moment.
 
 /** How long after the moment Unifi detected something Home Assistant's report reaches us (measured with sample_camera_frames). */
-export const EVENT_DELAY_MS = 2_000;
-export const FRAME_BEFORE_MS = 5_000;
-export const FRAME_AFTER_MS = 5_000;
-export const FRAME_COUNT = 12;
+export const EVENT_DELAY_MS = 1_000;
+// Measured on 13 person events (sample_camera_frames): the best frame was
+// within a second of HA's report in 7, 3 to 7 seconds before it in 4, and
+// up to 15 seconds before in one; Protect's recording repeats a frame for
+// 1-5 seconds, so a frame a second is plenty.
+export const FRAME_BEFORE_MS = 14_000;
+export const FRAME_AFTER_MS = 3_000;
+export const FRAME_COUNT = 18;
 /** How long after a moment Protect's recording has it. */
 export const RECORDING_DELAY_MS = 3_000;
 /** Frames (best by their labels) whose faces are searched. */
