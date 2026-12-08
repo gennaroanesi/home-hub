@@ -40,6 +40,7 @@ vi.mock("./caldav", async (orig) => {
 vi.mock("./reminder-parent", () => ({ cascadeDeleteRemindersFor: async () => {} }));
 
 const { pullCaldavFeed, pushDelete, pushEvent } = await import("./calendar-sync");
+const { isTwoWayFeed } = await import("./calendar-feeds");
 const { buildEventIcs, syncHashOf } = await import("./calendar-ics");
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -229,6 +230,18 @@ describe("two-way calendar sync", () => {
     await model.create({ title: "Old", startAt: "2020-01-01T15:00:00.000Z" });
     await model.create({ title: "Work", startAt: "2026-12-02T15:00:00.000Z", feedId: "google" });
     expect(await drainStream()).toBe(0);
+    expect(server.size).toBe(0);
+  });
+});
+
+describe("meetings renamed in the app", () => {
+  it("are never written to a calendar, even one with a CalDAV URL", async () => {
+    const work = { id: "work", name: "Work", caldavUrl: CAL, active: true, titleOverrides: JSON.stringify({ "abc123": "1:1 with Ana" }) };
+    expect(isTwoWayFeed(work)).toBe(false);
+    expect(isTwoWayFeed({ ...work, titleOverrides: null })).toBe(true);
+    const row = { id: "r1", feedId: "work", externalUid: "abc123", externalHref: `${CAL}abc123.ics`, syncHash: "old", title: "1:1 with Ana", startAt: "2026-12-10T15:00:00Z", endAt: "2026-12-10T15:30:00Z" };
+    expect(await pushEvent(client, creds, row as never, [work])).toBe("skipped");
+    expect(await pushDelete(creds, row as never, [work])).toBe(false);
     expect(server.size).toBe(0);
   });
 });

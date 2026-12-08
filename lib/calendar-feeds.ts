@@ -44,10 +44,19 @@ export interface TwoWayFeed {
   /** New app events for these people go here by default (the Baby calendar: the baby). */
   newEventPersonIds?: (string | null)[] | null;
   active?: boolean | null;
+  /** Meetings renamed in the app (a read-only calendar's, by seriesKey): see isTwoWayFeed. */
+  titleOverrides?: unknown;
 }
 
-export function isTwoWayFeed(feed: Pick<TwoWayFeed, "caldavUrl"> | null | undefined): boolean {
-  return !!feed?.caldavUrl?.trim();
+/**
+ * Whether the app writes to this calendar (CalDAV). A calendar with meetings
+ * renamed in the app (titleOverrides: the work calendar) is never written
+ * to, even with a CalDAV URL: those names stay in the app and must never
+ * reach the calendar.
+ */
+export function isTwoWayFeed(feed: Pick<TwoWayFeed, "caldavUrl" | "titleOverrides"> | null | undefined): boolean {
+  if (!feed?.caldavUrl?.trim()) return false;
+  return Object.keys(titleOverridesOf(feed)).length === 0;
 }
 
 /**
@@ -66,7 +75,7 @@ export function canLinkToICloud(feed: { url?: string | null }): boolean {
 }
 
 /** Can the app edit (and delete) this event? Native events and two-way feeds' events, not other feeds'. */
-export function eventEditable(event: { feedId?: string | null }, feeds: Array<Pick<TwoWayFeed, "id" | "caldavUrl">>): boolean {
+export function eventEditable(event: { feedId?: string | null }, feeds: Array<Pick<TwoWayFeed, "id" | "caldavUrl" | "titleOverrides">>): boolean {
   if (!event.feedId) return true;
   return isTwoWayFeed(feeds.find((f) => f.id === event.feedId));
 }

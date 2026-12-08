@@ -115,6 +115,9 @@ async function main() {
   const { data: feeds } = await client.models.homeCalendarFeed.list({ limit: 1000 });
   const feed = (feeds ?? []).find((f: { name: string }) => f.name === feedName);
   if (!feed) throw new Error(`No calendar feed named "${feedName}"`);
+  // Meetings renamed in the app stay in the app (isTwoWayFeed, lib/calendar-feeds.ts).
+  const { titleOverridesOf } = await import("../lib/calendar-feeds");
+  if (Object.keys(titleOverridesOf(feed)).length) throw new Error(`"${feedName}" has meetings renamed in the app; those names must never be written to a calendar`);
   const writeNewEvents = flag("no-new-events") !== "true";
   if (writeNewEvents) {
     for (const f of feeds) if (f.id !== feed.id && f.writeNewEvents) await client.models.homeCalendarFeed.update({ id: f.id, writeNewEvents: false });

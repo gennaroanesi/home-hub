@@ -18,7 +18,7 @@ import { Modal, ModalBody, ModalContent, ModalFooter, ModalHeader } from "@herou
 import { addToast } from "@heroui/react";
 
 import type { Schema } from "@/amplify/data/resource";
-import { canListICloud, defaultICloudCalendar, otherWriteNewFeeds, type ICloudCalendar } from "@/lib/calendar-feeds";
+import { canListICloud, defaultICloudCalendar, otherWriteNewFeeds, titleOverridesOf, type ICloudCalendar } from "@/lib/calendar-feeds";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -87,6 +87,11 @@ export function ICloudConnectModal({
 
   async function connect() {
     if (!feed || !pick) return;
+    // Meetings renamed in the app stay in the app (isTwoWayFeed, lib/calendar-feeds.ts).
+    if (Object.keys(titleOverridesOf(feed)).length) {
+      setError("This calendar has meetings renamed in the app, and those names must never be written to a calendar. Clear the renames first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
