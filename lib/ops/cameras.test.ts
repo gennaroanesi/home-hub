@@ -244,6 +244,26 @@ describe("record_camera_event", () => {
     expect(f.log.pushes).toHaveLength(1);
   });
 
+  it("looks at an old event again without notifying, replacing its snapshot; no recording, no change", async () => {
+    const f = fakeCtx(seed());
+    const old = { id: "e1", camera: "camera.front_door_high", cameraName: "Front door", kind: "PERSON", occurredAt: "2026-12-06T15:00:10Z", month: "2026-12", snapshotKey: "home/cameras/events/2026-12-06/old.jpg", confirmed: false, notified: false, summary: "👀 Nothing seen at Front door (Unifi: person)" };
+    f.table("homeCameraEvent").set("e1", { ...old });
+    f.ctx.cameras!.frameAt = async (_cam, t) => ({ data: Buffer.from(t), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectPeople = async () => [{ confidence: 99, area: 0.05, face: true }];
+    const out: any = await runOp(f.ctx, "reanalyze_camera_event", { eventId: "e1" });
+    expect(out.result).toMatchObject({ replaced: true, before: { confirmed: false }, event: { confirmed: true, who: "visitor", notified: false } });
+    expect(out.result.event.snapshotKey).not.toBe(old.snapshotKey);
+    expect(f.log.deletedFiles).toEqual([old.snapshotKey]);
+    expect(f.log.pushes).toEqual([]);
+
+    f.table("homeCameraEvent").set("e2", { ...old, id: "e2" });
+    f.ctx.cameras!.frameAt = async () => {
+      throw new Error("HTTP 404");
+    };
+    const gone: any = await runOp(f.ctx, "reanalyze_camera_event", { eventId: "e2" });
+    expect(gone.result).toMatchObject({ replaced: false, event: { snapshotKey: old.snapshotKey, confirmed: false } });
+  });
+
   it("purges old events and forgotten visitors", async () => {
     const old = new Date(Date.now() - 100 * 86_400_000).toISOString();
     const f = fakeCtx({

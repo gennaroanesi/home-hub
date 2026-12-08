@@ -106,14 +106,21 @@ picked from Unifi Protect's recording through HA's
 `/api/unifiprotect/snapshot/…` view (the UniFi Protect config entry is
 looked up once with the HA token, which must be an admin's; else set
 `HASS_PROTECT_NVR_ID` in the Amplify build env to the entry id). First the
-frame `EVENT_DELAY_MS` (2 s) before HA's report, when Unifi saw it: if it
+frame `EVENT_DELAY_MS` (1 s) before HA's report, when Unifi saw it: if it
 shows a face (people, rings) or what Unifi saw (packages, vehicles,
-animals), that's the picture. Else 12 frames from 5 seconds before that
-moment to 5 after get Rekognition labels (vehicles and animals stop at the
-first that shows one), the best 3 a face search, and the one kept is an
+animals), that's the picture. Else a frame a second from 14 seconds before
+that moment to 3 after (measured on 13 events: the best frame was within a
+second of the report in 7, up to 15 s before in the rest) is checked
+(vehicles and animals stop at the first that shows one), the best 3 get a
+face search, and the one kept is an
 enrolled face first, then the biggest face, then the clearest and biggest
 person (box, car), then the closest to the moment (`pickFrame`,
-lib/cameras.ts). `sample_camera_frames` (API / `hh`) scores every frame
+lib/cameras.ts). People are found with Rekognition's PPE detection, not
+labels (labels miss people on the wide lens); someone under 0.5% of the
+picture is a passer-by far away and doesn't confirm a detection.
+`reanalyze_camera_event` looks at a stored event again with the current
+rules and replaces its snapshot (no notification; no recording, no change).
+`sample_camera_frames` (API / `hh`) scores every frame
 around an event, to tune `EVENT_DELAY_MS`. The API answers HA as soon as the event is
 saved; the frames are read in a second, asynchronous run of the agent
 Lambda (`analyzeCameraEvent`), so the notification comes about 10 seconds

@@ -186,7 +186,9 @@ async function identify(
     return { personId: null, visitor: data, similarity: null, faceFound: true, newlyFrequent: false };
   }
   const seen = recordSighting(visitor, day);
-  const patch: Record<string, unknown> = { id: visitor.id, sightingDays: seen.sightingDays, status: seen.status, lastSeenAt: at };
+  // A replayed older event doesn't move their last sighting back.
+  const lastSeenAt = visitor.lastSeenAt && visitor.lastSeenAt > at ? visitor.lastSeenAt : at;
+  const patch: Record<string, unknown> = { id: visitor.id, sightingDays: seen.sightingDays, status: seen.status, lastSeenAt };
   // Someone we keep: another angle of their face helps the next match.
   if (seen.status !== "UNKNOWN" && (visitorHit?.m.similarity ?? 100) < 99) {
     const added = await cams.indexVisitor(image).catch(() => null);
@@ -424,7 +426,7 @@ const frameKey = (f: Frame) => `${f.data.length}:${f.data.subarray(0, 64).toStri
  * frame"): the one at the moment Unifi saw it, and when that doesn't show
  * enough, the recording around it; else the camera's live frame.
  */
-async function lookAtEvent(ctx: OpContext, camera: string, kind: CameraKind, at: string, problems: string[]): Promise<Looked[]> {
+async function lookAtEvent(ctx: OpContext, camera: string, kind: CameraKind, at: string, problems: string[], live = true): Promise<Looked[]> {
   const cams = ctx.cameras!;
   const faces = looksForFaces(kind);
   if (cams.frameAt) {
@@ -472,7 +474,7 @@ async function lookAtEvent(ctx: OpContext, camera: string, kind: CameraKind, at:
     console.warn(`[cameras] Protect frames of ${camera}:`, error);
     problems.push(`Recording: ${why(error)} (used the live picture)`);
   }
-  if (!cams.snapshot) return [];
+  if (!cams.snapshot || !live) return [];
   try {
     const image = await cams.snapshot(camera);
     if (!image.data.length) throw new Error(`Home Assistant sent an empty picture for ${camera}`);
@@ -491,7 +493,11 @@ async function lookAtEvent(ctx: OpContext, camera: string, kind: CameraKind, at:
  * worth one. The agent Lambda runs it in the background
  * (ctx.startCameraAnalysis); elsewhere record_camera_event does.
  */
-export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promise<{ event: z.infer<typeof EventOut>; newFrequentVisitor: boolean }> {
+export async function analyzeCameraEvent(
+  ctx: OpContext,
+  eventId: string,
+  opts: { replay?: boolean } = {},
+): Promise<{ event: z.infer<typeof EventOut>; newFrequentVisitor: boolean; replaced: boolean }> {
   const cams = ctx.cameras;
   if (!cams) throw new Error("No camera services here");
   const { data: event } = await ctx.client.models.homeCameraEvent.get({ id: eventId });
@@ -504,7 +510,12 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
 
   // Why there's no picture, kept on the event so the page can say (a wrong camera name, storage refused it…).
   const problems: string[] = [];
-  const looked = await lookAtEvent(ctx, event.camera, kind, at, problems);
+  // A replay (reanalyze_camera_event) never takes today's live frame for an old event: no recording, no change.
+  const looked = await lookAtEvent(ctx, event.camera, kind, at, problems, !opts.replay);
+  if (opts.replay && !looked.length) {
+    const visitors = new Map((await visitorsOf(ctx)).map((v) => [v.id, v]));
+    return { event: await eventView(ctx, event, folks, visitors), newFrequentVisitor: false, replaced: false };
+  }
   const pick = pickFrame(looked);
   const chosen = pick >= 0 ? looked[pick] : null;
   const image = chosen?.frame ?? null;
@@ -563,8 +574,11 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
   if (errors?.length) throw new Error(`homeCameraEvent: ${errors[0].message}`);
   if (found.visitor) await ctx.client.models.homeCameraVisitor.update({ id: found.visitor.id, lastEventId: eventId });
 
-  let notified = false;
-  if (notify) {
+  if (opts.replay && event.snapshotKey && snapshotKey && event.snapshotKey !== snapshotKey) {
+    await ctx.storage.deleteObject?.(event.snapshotKey).catch((err: unknown) => console.warn("[cameras] old snapshot:", err));
+  }
+  let notified = opts.replay ? !!event.notified : false;
+  if (notify && !opts.replay) {
     try {
       const body = found.newlyFrequent ? `${summary}\nThey've been here on ${FREQUENT_DAYS} different days. Name them on Cameras?` : summary;
       notified = await notifyHousehold(ctx, folkList, cameraName, body, eventId);
@@ -574,9 +588,26 @@ export async function analyzeCameraEvent(ctx: OpContext, eventId: string): Promi
     if (notified) await ctx.client.models.homeCameraEvent.update({ id: eventId, notified: true });
   }
   console.log(`[cameras] ${eventId} ${kind}: ${looked.length} frame(s), kept ${chosen ? `${chosen.offsetMs - EVENT_DELAY_MS}ms from HA's report` : "none"} — ${summary}`);
-  await purgeOldCameraData(ctx);
-  return { event: await eventView(ctx, { ...event, ...(updated ?? patch), notified }, folks, visitors), newFrequentVisitor: found.newlyFrequent };
+  if (!opts.replay) await purgeOldCameraData(ctx);
+  return { event: await eventView(ctx, { ...event, ...(updated ?? patch), notified }, folks, visitors), newFrequentVisitor: found.newlyFrequent, replaced: true };
 }
+
+export const reanalyzeCameraEvent = defineOp({
+  name: "reanalyze_camera_event",
+  domain: "cameras",
+  access: "write",
+  description:
+    "Looks at a recorded camera event again with the current rules (the best frame from Unifi Protect's recording, faces, whether it shows what Unifi saw) and replaces its snapshot, who and summary. Sends no notification; when the recording can't be read any more, the event is left as it is.",
+  input: z.object({ eventId: z.string() }),
+  output: z.object({ event: EventOut, replaced: z.boolean(), before: z.object({ confirmed: z.boolean().nullable(), summary: z.string().nullable(), snapshotKey: z.string().nullable() }) }),
+  async run(ctx, input) {
+    if (!ctx.cameras?.frameAt) throw new OpError("Camera events can only be looked at again through the Home Hub API (Home Assistant).");
+    const { data: e } = await ctx.client.models.homeCameraEvent.get({ id: input.eventId });
+    if (!e) throw new OpError(`No camera event ${input.eventId}`);
+    const out = await analyzeCameraEvent(ctx, input.eventId, { replay: true });
+    return { event: out.event, replaced: out.replaced, before: { confirmed: e.confirmed ?? null, summary: e.summary ?? null, snapshotKey: e.snapshotKey ?? null } };
+  },
+});
 
 const SAMPLES_PREFIX = "home/cameras/samples/";
 
@@ -840,4 +871,4 @@ export const updateCameraVisitor = defineOp({
   },
 });
 
-export const cameraOps = [recordCameraEvent, sampleCameraFrames, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;
+export const cameraOps = [recordCameraEvent, reanalyzeCameraEvent, sampleCameraFrames, listCameraEvents, listCameraVisitors, updateCameraVisitor] as const;
