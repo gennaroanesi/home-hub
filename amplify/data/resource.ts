@@ -1763,7 +1763,7 @@ const schema = a
         assignedPersonIds: a.id().array(), // empty = household
         recurrence: a.string(),
         location: locationCustomType,
-        url: a.url(),
+        url: a.string(), // text, not a.url(): AWSURL refuses links iCloud events carry
         reminderMinutes: a.integer(),
         tripId: a.id(),
         // Non-null = from a calendar feed (see homeCalendarFeed); null =

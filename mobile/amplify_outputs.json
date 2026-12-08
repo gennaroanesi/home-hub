@@ -10085,7 +10085,7 @@
             "url": {
               "name": "url",
               "isArray": false,
-              "type": "AWSURL",
+              "type": "String",
               "isRequired": false,
               "attributes": []
             },
