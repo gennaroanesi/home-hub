@@ -133,6 +133,26 @@ describe("two-way calendar sync", () => {
     warn.mockRestore();
   });
 
+  it("saves an event whose link the data API refuses without the link, and leaves it alone next run", async () => {
+    server.set(CAL + "a.ics", { ics: buildEventIcs("A", { title: "Dance Class", startAt: "2026-12-01T15:00:00Z", url: "https://example.com/book" }), etag: '"x1"' });
+    const refusesUrl = {
+      models: {
+        homeCalendarEvent: {
+          ...model,
+          create: async (row: Row) => (row.url ? { data: null, errors: [{ message: "Variable 'url' has an invalid value." }] } : model.create(row)),
+        },
+      },
+    };
+    const r = await pullCaldavFeed(refusesUrl, creds, feed, feeds);
+    expect(r).toMatchObject({ created: 1, failed: 0 });
+    expect([...table.values()][0]).toMatchObject({ title: "Dance Class", url: null });
+    stream = [];
+    const again = await pullCaldavFeed(refusesUrl, creds, feed, feeds);
+    expect(again).toMatchObject({ unchanged: 1, updated: 0, pushed: 0 });
+    expect(await drainStream()).toBe(0); // nothing sent back to the calendar
+    expect(server.get(CAL + "a.ics")!.ics).toContain("URL:https://example.com/book");
+  });
+
   it("sends an app edit once, and the next pull leaves it alone", async () => {
     server.set(CAL + "a.ics", { ics: buildEventIcs("A", { title: "Swim", startAt: "2026-12-01T15:00:00Z" }), etag: '"x1"' });
     await pullCaldavFeed(client, creds, feed, feeds);
