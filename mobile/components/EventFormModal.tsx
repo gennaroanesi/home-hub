@@ -334,9 +334,9 @@ export function EventFormModal({
           {isImported && (
             <View style={styles.importedBanner}>
               <Text style={styles.importedText}>
-                This event comes from an external calendar; its details change
-                there. You can rename it here (all of that meeting&apos;s
-                occurrences) and say who it&apos;s for.
+                {feeds.find((f) => f.id === event?.feedId)?.name ?? "This calendar"} is read-only: the app
+                can&apos;t change its times or details. A new name is kept here only (for all of that
+                meeting&apos;s occurrences) and never sent to the calendar. You can also say who it&apos;s for.
               </Text>
             </View>
           )}

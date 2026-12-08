@@ -279,10 +279,9 @@ export function EventModal({
             <ModalBody>
               {readOnly && (
                 <div className="text-xs text-default-500 bg-default-50 border border-default-200 rounded-md px-3 py-2">
-                  This event comes from an external calendar feed, so
-                  its details change there. You can rename it here (all
-                  of that meeting&apos;s occurrences) and attach reminders
-                  below.
+                  {importedFeed?.name ?? "This calendar"} is read-only: the app can&apos;t change its
+                  times or details. A new name is kept here only (for all of that meeting&apos;s
+                  occurrences) and never sent to the calendar. You can also attach reminders below.
                 </div>
               )}
               {sharedFeed && (
