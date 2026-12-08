@@ -347,17 +347,8 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
   const r: PullResult = { total: 0, created: 0, updated: 0, unchanged: 0, deleted: 0, duplicatesRemoved: extra.length, pushed: 0, failed: 0 };
   const seen = new Set<string>();
   // A refused write is logged with what it was, and not counted as done.
-  // A link the data API refuses (iCloud events from Mail or booking apps carry
-  // ones AWSURL won't take) is left off: the event is saved without it, once.
-  // syncHash still covers the calendar's version, so the next run sees it unchanged.
-  const saved = async (
-    what: string,
-    payload: { title: string; startAt: string },
-    write: (p: { url?: null; syncHash?: string }) => Promise<{ errors?: Array<{ message: string }> | null }>,
-  ) => {
-    let out = await write({});
-    // Its hash is of what was saved (no link), so it isn't taken for an app edit and pushed back without it.
-    if (out?.errors?.some((e) => /'url'/.test(e.message))) out = await write({ url: null, syncHash: syncHashOf({ ...payload, url: null } as never) });
+  const saved = async (what: string, payload: { title: string; startAt: string }, p: Promise<{ errors?: Array<{ message: string }> | null }>) => {
+    const out = await p;
     if (!out?.errors?.length) return true;
     r.failed!++;
     console.warn(`calendar-sync: ${feed.name ?? feed.id}: couldn't ${what} "${payload.title}" (${payload.startAt}): ${out.errors.map((e) => e.message).join("; ")}`);
@@ -391,15 +382,13 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
           }
           continue;
         }
-        // (or as saved without a link the data API refused, see `saved`)
-        const same = hit.syncHash === sync.syncHash || (!hit.url && !!payload.url && hit.syncHash === syncHashOf({ ...payload, url: null } as never));
-        if (same && hit.externalHref === obj.url && (hit.externalEtag ?? null) === (obj.etag ?? null)) {
+        if (hit.syncHash === sync.syncHash && hit.externalHref === obj.url && (hit.externalEtag ?? null) === (obj.etag ?? null)) {
           r.unchanged++;
           continue;
         }
         // Keep an app-set location (coordinates) when the calendar's text didn't change.
         const location = payload.location && hit.location?.city === payload.location.city ? hit.location : payload.location;
-        if (await saved("update", payload, (o) => c.models.homeCalendarEvent.update({ id: hit.id, ...payload, location, ...sync, ...o }))) r.updated++;
+        if (await saved("update", payload, c.models.homeCalendarEvent.update({ id: hit.id, ...payload, location, ...sync }))) r.updated++;
         continue;
       }
 
@@ -407,10 +396,10 @@ export async function pullCaldavFeed(c: Client, creds: CaldavCreds, feed: TwoWay
       // hasn't landed: adopt the row instead of importing it twice.
       const { data: own } = await c.models.homeCalendarEvent.get({ id: uid });
       if (own && !own.feedId) {
-        if (await saved("adopt", payload, (o) => c.models.homeCalendarEvent.update({ id: own.id, feedId: feed.id, externalUid: uid, ...sync, ...payload, ...o }))) r.updated++;
+        if (await saved("adopt", payload, c.models.homeCalendarEvent.update({ id: own.id, feedId: feed.id, externalUid: uid, ...sync, ...payload }))) r.updated++;
         continue;
       }
-      if (await saved("import", payload, (o) => c.models.homeCalendarEvent.create({ ...payload, feedId: feed.id, externalUid: uid, ...sync, ...o }))) r.created++;
+      if (await saved("import", payload, c.models.homeCalendarEvent.create({ ...payload, feedId: feed.id, externalUid: uid, ...sync }))) r.created++;
     }
   }
 
