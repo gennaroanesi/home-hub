@@ -16,6 +16,7 @@ import { RRule } from "rrule";
 
 import DefaultLayout from "@/layouts/default";
 import { TaskModal } from "@/components/task-modal";
+import { PeoplePicker } from "@/components/people-picker";
 import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
@@ -210,20 +211,17 @@ export default function TasksPage() {
 
         {/* Filters */}
         <div className="flex gap-2 mb-4">
-          <Select
+          {/* Household first, then contacts by group, with search (the shared picker). Clicking the picked person again goes back to everyone. */}
+          <PeoplePicker
+            single
             size="sm"
             label="Person"
-            selectedKeys={[filterPersonId]}
-            onChange={(e) => setFilterPersonId(e.target.value)}
-            className="max-w-[150px]"
-          >
-            <>
-              <SelectItem key="all" textValue="All">All</SelectItem>
-              {people.map((p) => (
-                <SelectItem key={p.id} textValue={p.name}>{p.name}</SelectItem>
-              )) as any}
-            </>
-          </Select>
+            placeholder="Everyone"
+            people={people}
+            selectedIds={filterPersonId === "all" ? [] : [filterPersonId]}
+            onChange={(ids) => setFilterPersonId(ids[0] ?? "all")}
+            className="w-56"
+          />
           <Select
             size="sm"
             label="Status"
