@@ -21,6 +21,7 @@ import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlDetail, useUrlState } from "@/components/use-url-state";
+import { sortTasks } from "@/lib/task-order";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -62,15 +63,14 @@ export default function TasksPage() {
   }, []);
 
   const loadTasks = useCallback(async () => {
-    const [tasksRes, occRes] = await Promise.all([
-      client.models.homeTask.list({ limit: 500 }),
-      client.models.homeTaskOccurrence.list({ limit: 500 }),
+    const [taskRows, occRows] = await Promise.all([
+      listAllPages<Task>(client.models.homeTask),
+      listAllPages<Schema["homeTaskOccurrence"]["type"]>(client.models.homeTaskOccurrence),
     ]);
-    const sorted = [...(tasksRes.data ?? [])].sort(
-      (a, b) => new Date(a.dueDate ?? a.createdAt).getTime() - new Date(b.dueDate ?? b.createdAt).getTime()
-    );
+    // Due day, then title (lib/task-order.ts): a reload keeps rows where they were.
+    const sorted = sortTasks(taskRows);
     const lastByTask: Record<string, string> = {};
-    for (const o of occRes.data ?? []) {
+    for (const o of occRows) {
       const ts = o.completedAt ?? o.skippedAt;
       if (!ts) continue;
       const prev = lastByTask[o.taskId];
@@ -115,7 +115,9 @@ export default function TasksPage() {
       if ("error" in res) throw new Error(res.error);
       const { title, description } = res.result;
       addToast({ title, description, color: task.isCompleted ? "default" : "success" });
-      await loadTasks();
+      // A one-off task just flips in place; a repeating one moves to its next date.
+      if (task.recurrence) await loadTasks();
+      else setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, isCompleted: !task.isCompleted, completedAt: task.isCompleted ? null : new Date().toISOString() } : t)));
     } catch (err: any) {
       addToast({
         title: "Update failed",
@@ -192,7 +194,7 @@ export default function TasksPage() {
 
   return (
     <DefaultLayout>
-      <div className="max-w-6xl mx-auto px-4 py-10">
+      <div className="max-w-5xl mx-auto px-4 py-10">
         {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
@@ -235,10 +237,10 @@ export default function TasksPage() {
           </Select>
         </div>
 
-        {/* Task list: one column on phones, two from lg */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 items-start">
+        {/* Task list: one task per row, so the order reads top to bottom */}
+        <div className="flex flex-col gap-2">
           {filteredTasks.length === 0 && (
-            <p className="lg:col-span-2 text-center text-default-300 py-10">No tasks found</p>
+            <p className="text-center text-default-300 py-10">No tasks found</p>
           )}
           {filteredTasks.map((task) => {
             const due = formatDueDate(task.dueDate);

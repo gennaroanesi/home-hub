@@ -26,6 +26,7 @@ import { TaskFormModal } from "../../../components/TaskFormModal";
 import type { Schema } from "../../../../amplify/data/resource";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { listAllPages } from "../../../../lib/list-all";
+import { sortTasks } from "../../../../lib/task-order";
 
 type Task = Schema["homeTask"]["type"];
 type StatusFilter = "open" | "completed" | "all";
@@ -59,18 +60,8 @@ export default function Tasks() {
       listAllPages<Schema["homeTask"]["type"]>(client.models.homeTask).then((data) => ({ data })),
       listAllPages<Schema["homeTaskOccurrence"]["type"]>(client.models.homeTaskOccurrence).then((data) => ({ data })),
     ]);
-    const sorted = [...(tasksRes.data ?? [])].sort((a, b) => {
-      // Open: by dueDate asc (no-due last); Completed: by completedAt desc.
-      if (a.isCompleted && b.isCompleted) {
-        return (b.completedAt ?? "").localeCompare(a.completedAt ?? "");
-      }
-      if (a.isCompleted) return 1;
-      if (b.isCompleted) return -1;
-      if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
-      if (a.dueDate) return -1;
-      if (b.dueDate) return 1;
-      return a.title.localeCompare(b.title);
-    });
+    // Due day, then title (lib/task-order.ts), like the web: a reload keeps rows where they were.
+    const sorted = sortTasks(tasksRes.data ?? []);
     const lastByTask: Record<string, string> = {};
     for (const o of occRes.data ?? []) {
       const ts = o.completedAt ?? o.skippedAt;
