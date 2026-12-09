@@ -452,3 +452,6 @@ export function faceCandidates(frames: ScoredFrame[], n = FACE_FRAMES): number[]
   if (scored.length) return scored.slice(0, n);
   return idx.sort((a, b) => Math.abs(frames[a].offsetMs) - Math.abs(frames[b].offsetMs)).slice(0, n);
 }
+
+/** The web link a camera event's push opens (the phone maps it, lib/deep-link.ts). */
+export const cameraEventLink = (eventId: string) => `/cameras?event=${encodeURIComponent(eventId)}`;

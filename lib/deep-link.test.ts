@@ -1,5 +1,9 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appPathForIncomingUrl, appRouteForWebPath } from "./deep-link";
+import { cameraEventLink } from "./cameras";
+import { reminderLink } from "./reminders";
+import { appPathForIncomingUrl, appRouteForWebPath, notificationTapPath } from "./deep-link";
 
 describe("web links → app screens", () => {
   it("opens the shared thing's screen", () => {
@@ -52,5 +56,62 @@ describe("web links → app screens", () => {
     expect(appPathForIncomingUrl("https://evil.example/tasks")).toBe("/");
     expect(appPathForIncomingUrl("/more/tasks")).toBe("/more/tasks");
     expect(appPathForIncomingUrl("homehub://more/tasks")).toBe("homehub://more/tasks");
+  });
+});
+
+describe("notification taps", () => {
+  it("opens the push's link, camera events included", () => {
+    expect(notificationTapPath({ kind: "camera", eventId: "e1", url: "/cameras?event=e1" })).toBe("/more/cameras?event=e1");
+    expect(notificationTapPath({ kind: "camera", eventId: "e1" })).toBe("/more/cameras?event=e1");
+    expect(notificationTapPath({ url: "/week" })).toBe("/week");
+    expect(notificationTapPath({ url: "/" })).toBeNull();
+    expect(notificationTapPath({})).toBeNull();
+    expect(notificationTapPath(undefined)).toBeNull();
+  });
+});
+
+// The phone screen an app route opens must exist (mobile/app, expo-router
+// files: "(tabs)" groups, index, [param] segments), so a link never lands
+// on "not found".
+const APP = join(__dirname, "../mobile/app");
+function screenExists(route: string): boolean {
+  const segs = route.split("?")[0].split("/").filter(Boolean);
+  const walk = (dir: string, i: number): boolean => {
+    if (!existsSync(dir)) return false;
+    const names = readdirSync(dir);
+    const groups = names.filter((n) => /^\(.+\)$/.test(n));
+    if (i === segs.length) {
+      if (names.includes("index.tsx")) return true;
+      return groups.some((g) => walk(join(dir, g), i));
+    }
+    const s = segs[i];
+    const last = i === segs.length - 1;
+    if (last && (names.includes(`${s}.tsx`) || names.some((n) => /^\[.+\]\.tsx$/.test(n)))) return true;
+    if (names.includes(s) && walk(join(dir, s), i + 1)) return true;
+    const param = names.find((n) => /^\[.+\]$/.test(n));
+    if (param && walk(join(dir, param), i + 1)) return true;
+    return groups.some((g) => walk(join(dir, g), i));
+  };
+  return walk(APP, 0);
+}
+
+describe("every linked screen exists on the phone", () => {
+  const webLinks = [
+    cameraEventLink("e1"),
+    reminderLink({ link: null, parentType: "TRIP", parentId: "t1" })!,
+    reminderLink({ link: null, parentType: "TASK", parentId: "k1" })!,
+    reminderLink({ link: null, parentType: "EVENT", parentId: "v1" })!,
+    "/week", "/calendar", "/tasks", "/trips", "/shopping", "/reminders", "/notes?note=n1", "/places?trail=p1",
+    "/finance/transactions?tx=t1", "/finance/scheduled", "/finance/budget", "/inventory?item=i1", "/documents?doc=d1",
+    "/contacts?person=p1", "/admin/people?person=p1", "/photos", "/albums/a1", "/map", "/security", "/invoices?invoice=v1",
+  ];
+  it("knows a missing screen (the old camera push opened /cameras)", () => {
+    expect(screenExists("/cameras?event=e1")).toBe(false);
+    expect(screenExists("/more/cameras?event=e1")).toBe(true);
+  });
+  it.each(webLinks)("%s", (link) => {
+    const path = notificationTapPath({ url: link });
+    expect(path, link).toBeTruthy();
+    expect(screenExists(path!), `${link} → ${path}`).toBe(true);
   });
 });

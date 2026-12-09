@@ -188,7 +188,7 @@ async function deliver(
     try {
       const tokens = await tokensFor(plan.pushPersonIds);
       const body = msg.pushText || msg.text;
-      const messages: ExpoPushMessage[] = tokens.map((to) => ({ to, title: msg.title, body, data: { kind: first.kind ?? "reminder", reminderId: first.id, url: msg.url ?? msg.link ?? undefined } }));
+      const messages: ExpoPushMessage[] = tokens.map((to) => ({ to, title: msg.title, body, data: { kind: first.kind ?? "reminder", reminderId: first.id, url: msg.url ?? msg.link ?? "/" } }));
       if (messages.length) {
         const tickets = await sendExpoPush(messages);
         const bad = tickets.filter((t) => t.status === "error").length;

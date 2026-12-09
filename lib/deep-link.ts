@@ -145,3 +145,18 @@ export function appPathForIncomingUrl(path: string): string {
   if (m[1].toLowerCase() !== WEB_HOST) return "/";
   return appRouteForWebPath(m[2] || "/") ?? "/";
 }
+
+/**
+ * Where tapping a push opens in the app (mobile NotificationTapHandler):
+ * its `data.url` (every sender sets one, `ExpoPushMessage`), mapped like any
+ * web link. A camera push without one still opens its event. null = stay.
+ */
+export function notificationTapPath(data: unknown): string | null {
+  const d = (data && typeof data === "object" ? data : {}) as { url?: unknown; kind?: unknown; eventId?: unknown };
+  let url = typeof d.url === "string" && d.url ? d.url : null;
+  if (!url && d.kind === "camera" && typeof d.eventId === "string") url = `/cameras?event=${enc(d.eventId)}`;
+  if (!url) return null;
+  // A push's link is a web path ("/cameras?event=…"), not an app route.
+  const path = /^https?:/i.test(url) ? appPathForIncomingUrl(url) : appRouteForWebPath(url);
+  return path && path !== "/" ? path : null;
+}

@@ -14,8 +14,12 @@ export interface ExpoPushMessage {
   to: string; // ExponentPushToken[xxx]
   title: string;
   body: string;
-  /** Free-form data delivered to the device handler. */
-  data?: Record<string, unknown>;
+  /**
+   * Delivered to the phone. `url` is required: the Home Hub web path the
+   * tap opens (mapped to the app screen by notificationTapPath in
+   * lib/deep-link.ts, which needs a line for any new kind of page).
+   */
+  data: { url: string; kind?: string } & Record<string, unknown>;
   /** Defaults to "default" so the device plays the system sound. */
   sound?: "default" | null;
 }

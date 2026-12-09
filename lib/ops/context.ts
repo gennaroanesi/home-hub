@@ -2,6 +2,7 @@
 // web/mobile, the agent Lambda for Janet and the Muse API.
 
 import type { ReminderTestRequest } from "../reminder-delivery";
+import type { ExpoPushMessage } from "../expo-push";
 
 export type OpVia = "web" | "mobile" | "whatsapp" | "api" | "cli";
 
@@ -57,7 +58,7 @@ export interface OpCameras {
   detectPeople?(image: Buffer): Promise<{ confidence: number; area: number; face: boolean }[]>;
   detectLabels?(image: Buffer): Promise<{ name: string; confidence: number; area?: number }[]>;
   /** Expo push (lib/expo-push.ts). */
-  push?(messages: { to: string; title: string; body: string; data?: Record<string, unknown> }[]): Promise<void>;
+  push?(messages: ExpoPushMessage[]): Promise<void>;
 }
 
 export interface OpContext {

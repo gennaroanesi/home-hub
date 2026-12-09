@@ -54,6 +54,7 @@ import {
   type ImageLabel,
   type VisitorStatus,
   type Who,
+  cameraEventLink,
 } from "../cameras";
 import type { FaceSearch, OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -213,7 +214,7 @@ async function notifyHousehold(ctx: OpContext, folks: Person[], title: string, b
     for (const s of await listAllPages<any>(ctx.client.models.homePushSubscription, { filter: { personId: { eq: p.id } } })) if (s.expoPushToken) tokens.add(s.expoPushToken);
   }
   if (!tokens.size) return false;
-  await ctx.cameras.push([...tokens].map((t) => ({ to: t, title, body, data: { kind: "camera", eventId, url: `/cameras?event=${eventId}` } })));
+  await ctx.cameras.push([...tokens].map((t) => ({ to: t, title, body, data: { kind: "camera", eventId, url: cameraEventLink(eventId) } })));
   return true;
 }
 
