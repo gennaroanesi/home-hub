@@ -1,6 +1,7 @@
 // Closet tab of the mobile Wardrobe: search, category / status / in-a-look
 // chips (lib/wardrobe.ts filterCloset, same as the web), and the items
-// grouped by category as photo cards. Tap a card to edit it.
+// grouped by category as photo cards. Tap a card to edit it, or after
+// Select, to pick it for a bulk edit / delete (the screen keeps the picks).
 
 import { useMemo } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -20,7 +21,7 @@ import {
   topCategory,
   type ClosetFilter,
 } from "../../../lib/wardrobe";
-import { Chip, ItemThumb, StatusChip, Swatch, wardrobeStyles as ws, type WardrobeItem, type WardrobeLook } from "./shared";
+import { ACCENT, Chip, ItemThumb, StatusChip, Swatch, wardrobeStyles as ws, type WardrobeItem, type WardrobeLook } from "./shared";
 
 export function ClosetView({
   items,
@@ -29,6 +30,8 @@ export function ClosetView({
   filter,
   onFilter,
   onOpen,
+  selected,
+  onSelect,
 }: {
   items: WardrobeItem[];
   looks: WardrobeLook[];
@@ -36,6 +39,10 @@ export function ClosetView({
   filter: ClosetFilter;
   onFilter: (f: ClosetFilter) => void;
   onOpen: (it: WardrobeItem) => void;
+  /** Set while picking pieces: cards show a check. */
+  selected?: Set<string> | null;
+  /** Starts picking (the Select link). */
+  onSelect?: () => void;
 }) {
   const inLooks = useMemo(() => itemIdsInLooks(looks), [looks]);
   const shown = filterCloset(items, filter, inLooks);
@@ -106,9 +113,16 @@ export function ClosetView({
           />
         ))}
       </ScrollView>
-      <Text style={[ws.meta, { marginTop: 2, marginBottom: 4 }]}>
-        {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {items.length} have photos
-      </Text>
+      <View style={styles.metaLine}>
+        <Text style={[ws.meta, { flex: 1 }]}>
+          {counts.owned} owned · {counts.wish} on the wishlist · {counts.photos} of {items.length} have photos
+        </Text>
+        {!selected && onSelect && shown.length > 0 && (
+          <Pressable onPress={onSelect} hitSlop={8}>
+            <Text style={styles.selectLink}>Select</Text>
+          </Pressable>
+        )}
+      </View>
 
       {!groups.length ? (
         <View style={ws.emptyBox}>
@@ -134,7 +148,7 @@ export function ClosetView({
                     .slice()
                     .sort(compareClosetItems)
                     .map((it) => (
-                      <ItemCard key={it.id} item={it} onPress={() => onOpen(it)} />
+                      <ItemCard key={it.id} item={it} onPress={() => onOpen(it)} picked={selected ? selected.has(it.id) : undefined} />
                     ))}
                 </View>
               </View>
@@ -146,10 +160,13 @@ export function ClosetView({
   );
 }
 
-function ItemCard({ item, onPress }: { item: WardrobeItem; onPress: () => void }) {
+function ItemCard({ item, onPress, picked }: { item: WardrobeItem; onPress: () => void; picked?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [styles.card, pressed && { opacity: 0.7 }]}>
+    <Pressable onPress={onPress} style={({ pressed }) => [styles.card, picked && styles.cardPicked, pressed && { opacity: 0.7 }]}>
       <ItemThumb item={item} width={480} fit="cover" style={styles.cardImg} />
+      {picked !== undefined && (
+        <View style={[styles.check, picked && styles.checkOn]}>{picked && <Ionicons name="checkmark" size={14} color="#fff" />}</View>
+      )}
       <View style={styles.cardBody}>
         <Text style={styles.brand} numberOfLines={1}>
           {item.brand ?? " "}
@@ -191,6 +208,23 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   cardImg: { aspectRatio: 4 / 3 },
+  cardPicked: { borderColor: ACCENT, borderWidth: 2 },
+  check: {
+    position: "absolute",
+    top: 8,
+    left: 8,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: "#bbb",
+    backgroundColor: "rgba(255,255,255,0.9)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  checkOn: { backgroundColor: ACCENT, borderColor: ACCENT },
+  metaLine: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 2, marginBottom: 4 },
+  selectLink: { color: ACCENT, fontWeight: "600", fontSize: 14 },
   cardBody: { padding: 10, gap: 2 },
   brand: { fontSize: 10, color: "#999", textTransform: "uppercase", letterSpacing: 0.8 },
   name: { fontSize: 14, fontWeight: "500", color: "#222", lineHeight: 18 },

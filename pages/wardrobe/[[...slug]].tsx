@@ -52,6 +52,8 @@ import {
   type WardrobeProfile,
 } from "@/components/wardrobe/shared";
 import { ItemModal } from "@/components/wardrobe/item-modal";
+import { BulkEditModal } from "@/components/wardrobe/bulk-edit-modal";
+import { bulkChangesLabel, type BulkChanges } from "@/lib/wardrobe-bulk";
 import { LookModal, type LookDraft } from "@/components/wardrobe/look-modal";
 import { ProfileModal } from "@/components/wardrobe/profile-modal";
 import { TryOnPreview, type TryOnJob } from "@/components/wardrobe/try-on-preview";
@@ -344,10 +346,10 @@ export default function WardrobePage() {
   const groups = tree.map((t) => [t.name, shown.filter((i) => inCategory(i.category, t.name))] as const).filter(([c, l]) => l.length || (!complete && catNext[c]));
   const countIn = (c: string) => mine.filter((i) => inCategory(i.category, c)).length;
 
-  // Picking pieces to move them to another category together.
+  // Picking pieces to edit (move, status, season…) or delete together.
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [moveTo, setMoveTo] = useState("");
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [moving, setMoving] = useState(false);
   const toggleSelected = (id: string) =>
     setSelected((s) => {
@@ -359,19 +361,35 @@ export default function WardrobePage() {
   function stopSelecting() {
     setSelecting(false);
     setSelected(new Set());
-    setMoveTo("");
+    setBulkOpen(false);
   }
-  async function moveSelected() {
-    if (!person || !moveTo || !selected.size) return;
+  async function applyBulk(changes: BulkChanges) {
+    if (!person || !selected.size) return;
     setMoving(true);
     try {
-      const r = await callOp(client, "move_wardrobe_items", { personId: person.id, itemIds: [...selected], category: moveTo });
+      const r = await callOp(client, "update_wardrobe_items", { personId: person.id, itemIds: [...selected], changes });
       if ("error" in r) throw new Error(r.error);
-      addToast({ title: `Moved ${r.result.moved} to ${r.result.category}`, color: "success" });
+      addToast({ title: `Updated ${r.result.updated} piece${r.result.updated === 1 ? "" : "s"}`, description: bulkChangesLabel(changes), color: "success" });
       stopSelecting();
       await loadAll();
     } catch (err: any) {
-      addToast({ title: "Couldn't move them", description: err?.message, color: "danger" });
+      addToast({ title: "Couldn't update them", description: err?.message, color: "danger" });
+    } finally {
+      setMoving(false);
+    }
+  }
+  async function deleteSelected() {
+    const n = selected.size;
+    if (!person || !n || !confirm(`Delete ${n} piece${n === 1 ? "" : "s"} and their photos? Looks and trip plans keep their other pieces.`)) return;
+    setMoving(true);
+    try {
+      const r = await callOp(client, "delete_wardrobe_items", { itemIds: [...selected] });
+      if ("error" in r) throw new Error(r.error);
+      addToast({ title: `Deleted ${r.result.deleted} piece${r.result.deleted === 1 ? "" : "s"}`, color: "success" });
+      stopSelecting();
+      await loadAll();
+    } catch (err: any) {
+      addToast({ title: "Couldn't delete them", description: err?.message, color: "danger" });
     } finally {
       setMoving(false);
     }
@@ -568,7 +586,7 @@ export default function WardrobePage() {
                 </p>
                 {!selecting && (
                   <Button size="sm" variant="flat" onPress={() => setSelecting(true)} isDisabled={!shown.length}>
-                    Select to move
+                    Select
                   </Button>
                 )}
               </div>
@@ -591,26 +609,15 @@ export default function WardrobePage() {
                 <Button size="sm" variant="light" onPress={() => setSelected(new Set(shown.map((i) => i.id)))}>
                   All shown ({shown.length})
                 </Button>
-                <select
-                  aria-label="Move to category"
-                  value={moveTo}
-                  onChange={(e) => setMoveTo(e.target.value)}
-                  className="h-8 rounded-md border border-default-300 bg-content1 px-2 text-sm min-w-0 flex-1 sm:flex-none"
-                >
-                  <option value="">Move to…</option>
-                  {tree.map((t) => (
-                    <optgroup key={t.name} label={t.name}>
-                      <option value={t.name}>{t.name}</option>
-                      {t.subs.map((c) => (
-                        <option key={c} value={c}>
-                          {t.name} › {categoryLeaf(c)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <Button size="sm" color="primary" onPress={moveSelected} isLoading={moving} isDisabled={!moveTo || !selected.size}>
-                  Move
+                <Button size="sm" variant="light" onPress={() => setSelected(new Set())} isDisabled={!selected.size}>
+                  None
+                </Button>
+                <span className="flex-1" />
+                <Button size="sm" color="primary" onPress={() => setBulkOpen(true)} isDisabled={!selected.size || moving}>
+                  Edit…
+                </Button>
+                <Button size="sm" color="danger" variant="flat" onPress={deleteSelected} isLoading={moving && !bulkOpen} isDisabled={!selected.size}>
+                  Delete
                 </Button>
                 <Button size="sm" variant="light" onPress={stopSelecting}>
                   Cancel
@@ -761,6 +768,7 @@ export default function WardrobePage() {
 
       {person && (
         <>
+          <BulkEditModal isOpen={bulkOpen} count={selected.size} tree={tree} saving={moving} onClose={() => setBulkOpen(false)} onApply={applyBulk} />
           <ItemModal
             isOpen={itemOpen}
             onClose={() => {

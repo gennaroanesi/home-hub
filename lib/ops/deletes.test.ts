@@ -163,3 +163,23 @@ describe("delete_task / delete_shopping_list / delete_checklist", () => {
     expect(f.ids("homeChecklist")).toEqual([]);
   });
 });
+
+describe("delete_wardrobe_items", () => {
+  it("deletes each piece like delete_wardrobe_item, taking it out of looks and plans", async () => {
+    const f = fakeCtx({
+      homeWardrobeItem: [
+        { id: "w1", ownerPersonId: "p", name: "Tee", imageKeys: ["home/wardrobe/w1.jpg"] },
+        { id: "w2", ownerPersonId: "p", name: "Polo", imageKeys: [] },
+        { id: "w3", ownerPersonId: "p", name: "Chino", imageKeys: [] },
+      ],
+      homeWardrobeLook: [{ id: "l1", itemIds: ["w1", "w3"] }],
+      homeWardrobeTripPlan: [{ id: "tp", personId: "p", packItemIds: ["w2", "w3"], packedItemIds: [], pickedItemIds: [], pickedCopies: '{"w2":2}' }],
+    });
+    const out: any = await runOp(f.ctx, "delete_wardrobe_items", { itemIds: ["w1", "w2", "gone"] });
+    expect(out.result).toEqual({ deleted: 2, looksChanged: 1, photosDeleted: 1, missing: ["gone"] });
+    expect(f.ids("homeWardrobeItem")).toEqual(["w3"]);
+    expect(f.tables.homeWardrobeLook.get("l1").itemIds).toEqual(["w3"]);
+    expect(f.tables.homeWardrobeTripPlan.get("tp")).toMatchObject({ packItemIds: ["w3"], pickedCopies: "{}" });
+    expect(f.deletedFiles).toEqual(["home/wardrobe/w1.jpg"]);
+  });
+});

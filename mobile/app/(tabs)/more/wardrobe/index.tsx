@@ -9,13 +9,16 @@
 // reference photos). Try-on generation stays on the web; saved try-on
 // images show on looks.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import type { ClosetFilter } from "../../../../../lib/wardrobe";
+import { filterCloset, itemIdsInLooks, type ClosetFilter } from "../../../../../lib/wardrobe";
+import { bulkChangesLabel, type BulkChanges } from "../../../../../lib/wardrobe-bulk";
+import { callOp } from "../../../../lib/ops";
+import { BulkEditModal } from "../../../../components/wardrobe/BulkEditModal";
 import {
   ACCENT,
   Chip,
@@ -81,7 +84,65 @@ export default function Wardrobe() {
   const person = data.people.find((p) => p.id === personId) ?? null;
   const { profile, mine, myLooks, categories } = usePersonWardrobe(data, personId);
 
+  // Picking pieces to edit (move, status, season…) or delete together.
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const shownIds = useMemo(() => filterCloset(mine, filter, itemIdsInLooks(myLooks)).map((i) => i.id), [mine, filter, myLooks]);
+  const toggle = (id: string) =>
+    setSelected((cur) => {
+      const n = new Set(cur ?? []);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  function stopSelecting() {
+    setSelected(null);
+    setBulkOpen(false);
+  }
+  async function applyBulk(changes: BulkChanges) {
+    if (!person || !selected?.size) return;
+    setBulkBusy(true);
+    try {
+      const r = await callOp("update_wardrobe_items", { personId: person.id, itemIds: [...selected], changes });
+      if ("error" in r) throw new Error(r.error);
+      toast({ title: `Updated ${r.result.updated} piece${r.result.updated === 1 ? "" : "s"}`, detail: bulkChangesLabel(changes) });
+      stopSelecting();
+      void data.reload();
+    } catch (err: any) {
+      Alert.alert("Couldn't update them", err?.message ?? String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+  function deleteSelected() {
+    const n = selected?.size ?? 0;
+    if (!n) return;
+    Alert.alert(`Delete ${n} piece${n === 1 ? "" : "s"}?`, "Their photos are deleted too. Looks and trip plans keep their other pieces.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          setBulkBusy(true);
+          try {
+            const r = await callOp("delete_wardrobe_items", { itemIds: [...(selected ?? [])] });
+            if ("error" in r) throw new Error(r.error);
+            toast({ title: `Deleted ${r.result.deleted} piece${r.result.deleted === 1 ? "" : "s"}` });
+            stopSelecting();
+            void data.reload();
+          } catch (err: any) {
+            Alert.alert("Couldn't delete them", err?.message ?? String(err));
+          } finally {
+            setBulkBusy(false);
+          }
+        },
+      },
+    ]);
+  }
+
   function pickPerson(id: string) {
+    stopSelecting();
     setPersonId(id);
     setFilter((f) => ({ ...f, category: "", inLook: "" }));
   }
@@ -174,7 +235,9 @@ export default function Wardrobe() {
               categories={categories}
               filter={filter}
               onFilter={setFilter}
-              onOpen={(it) => setItemModal({ editing: it })}
+              onOpen={(it) => (selected ? toggle(it.id) : setItemModal({ editing: it }))}
+              selected={selected}
+              onSelect={() => setSelected(new Set())}
             />
           ) : tab === "LOOKS" ? (
             <LooksView
@@ -200,8 +263,35 @@ export default function Wardrobe() {
         </ScrollView>
       )}
 
+      {selected && tab === "CLOSET" && (
+        <View style={styles.selectBar}>
+          <Text style={styles.selectCount}>{selected.size} selected</Text>
+          <Pressable onPress={() => setSelected(new Set(selected.size === shownIds.length ? [] : shownIds))} hitSlop={8}>
+            <Text style={styles.selectAction}>{selected.size === shownIds.length && shownIds.length ? "None" : `All ${shownIds.length}`}</Text>
+          </Pressable>
+          <View style={{ flex: 1 }} />
+          <Pressable onPress={() => setBulkOpen(true)} disabled={!selected.size || bulkBusy} hitSlop={8}>
+            <Text style={[styles.selectAction, !selected.size && { opacity: 0.4 }]}>Edit</Text>
+          </Pressable>
+          <Pressable onPress={deleteSelected} disabled={!selected.size || bulkBusy} hitSlop={8}>
+            {bulkBusy && !bulkOpen ? <ActivityIndicator /> : <Text style={[styles.selectAction, { color: "#c44" }, !selected.size && { opacity: 0.4 }]}>Delete</Text>}
+          </Pressable>
+          <Pressable onPress={stopSelecting} hitSlop={8}>
+            <Text style={[styles.selectAction, { color: "#888" }]}>Done</Text>
+          </Pressable>
+        </View>
+      )}
+
       {person && (
         <>
+          <BulkEditModal
+            visible={bulkOpen}
+            count={selected?.size ?? 0}
+            categories={categories}
+            saving={bulkBusy}
+            onClose={() => setBulkOpen(false)}
+            onApply={(c) => void applyBulk(c)}
+          />
           <ItemFormModal
             visible={!!itemModal}
             editing={itemModal?.editing ?? null}
@@ -252,4 +342,16 @@ const styles = StyleSheet.create({
   peopleScroll: { flexGrow: 0, flexShrink: 0 },
   people: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 20, paddingBottom: 10 },
   body: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 60 },
+  selectBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    backgroundColor: "#fff",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#ddd",
+  },
+  selectCount: { fontSize: 14, fontWeight: "600", color: "#222" },
+  selectAction: { fontSize: 15, fontWeight: "600", color: ACCENT },
 });

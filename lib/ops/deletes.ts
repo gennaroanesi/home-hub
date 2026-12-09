@@ -565,6 +565,34 @@ export const deleteCameraVisitor = defineOp({
   },
 });
 
+export const deleteWardrobeItems = defineOp({
+  name: "delete_wardrobe_items",
+  domain: "wardrobe",
+  access: "write",
+  description:
+    "Delete several wardrobe pieces at once, each like delete_wardrobe_item (photos deleted; looks and trip plans keep their other pieces). Ids that are already gone are listed in missing.",
+  input: z.object({ itemIds: z.array(z.string()).min(1).max(200) }),
+  output: z.object({ deleted: z.number(), looksChanged: z.number(), photosDeleted: z.number(), missing: z.array(z.string()) }),
+  async run(ctx, { itemIds }) {
+    let deleted = 0;
+    let looksChanged = 0;
+    let photosDeleted = 0;
+    const missing: string[] = [];
+    for (const itemId of new Set(itemIds)) {
+      const { data } = await ctx.client.models.homeWardrobeItem.get({ id: itemId });
+      if (!data) {
+        missing.push(itemId);
+        continue;
+      }
+      const r = await deleteWardrobeItem.run(ctx, { itemId });
+      deleted++;
+      looksChanged += r.looksChanged;
+      photosDeleted += r.photosDeleted;
+    }
+    return { deleted, looksChanged, photosDeleted, missing };
+  },
+});
+
 export const deleteOps = [
   deleteCameraEvent,
   deleteCameraVisitor,
@@ -575,6 +603,7 @@ export const deleteOps = [
   deleteFinanceTransaction,
   deleteFinanceSpendGroup,
   deleteWardrobeItem,
+  deleteWardrobeItems,
   deleteWardrobeLook,
   deleteAttachment,
   deleteTrip,

@@ -213,7 +213,7 @@ export const saveWardrobeItem = defineOp({
   domain: "wardrobe",
   access: "write",
   description:
-    "The wardrobe holds everything a person wears: clothes, shoes and accessories (sunglasses, watches, belts, bags, caps), for adults and for the baby / kids alike (baby clothes by size, e.g. size '0-3M'); never put these in inventory. Add a wardrobe item or change one. Without itemId it creates a new item (name and category required; status defaults to WISHLIST, so 'add this to my wishlist' needs nothing more). With itemId it updates only the fields given, e.g. { itemId, status: 'KEEP' } when a wishlist piece arrives, or status RETIRE to let something go. Send null or \"\" to clear an optional field. Photos: imageUrls (https links to product images) or s3Keys (from POST /uploads), added after the existing photos; photoMode 'main' puts them first, 'replace' drops the old ones. On create it refuses an item whose url or style code is already in the wardrobe and returns that item instead; pass allowDuplicate to add it anyway. Returns the saved item with every field. Use list_wardrobe first to find itemId and the person's categories; a sub-category is \"Parent: Child\" (\"Tops: Polos\"). To move many pieces at once use move_wardrobe_items; to rename or move a category, rename_wardrobe_category.",
+    "The wardrobe holds everything a person wears: clothes, shoes and accessories (sunglasses, watches, belts, bags, caps), for adults and for the baby / kids alike (baby clothes by size, e.g. size '0-3M'); never put these in inventory. Add a wardrobe item or change one. Without itemId it creates a new item (name and category required; status defaults to WISHLIST, so 'add this to my wishlist' needs nothing more). With itemId it updates only the fields given, e.g. { itemId, status: 'KEEP' } when a wishlist piece arrives, or status RETIRE to let something go. Send null or \"\" to clear an optional field. Photos: imageUrls (https links to product images) or s3Keys (from POST /uploads), added after the existing photos; photoMode 'main' puts them first, 'replace' drops the old ones. On create it refuses an item whose url or style code is already in the wardrobe and returns that item instead; pass allowDuplicate to add it anyway. Returns the saved item with every field. Use list_wardrobe first to find itemId and the person's categories; a sub-category is \"Parent: Child\" (\"Tops: Polos\"). To change many pieces at once use update_wardrobe_items (delete_wardrobe_items to delete them); to rename or move a category, rename_wardrobe_category.",
   input: SaveWardrobeItemInput,
   output: z.object({
     action: z.enum(["created", "updated"]),
@@ -287,12 +287,71 @@ async function saveCategories(ctx: OpContext, personId: string, categories: stri
   if (r.errors?.length) throw new Error(r.errors[0].message);
 }
 
+/** What a bulk edit can change on every chosen piece (update_wardrobe_items). */
+const BulkChanges = z.object({
+  category: z.string().trim().min(1).optional().describe("Move them here; a sub-category is \"Parent: Child\". One the person doesn't have yet is added to their list."),
+  status: SaveWardrobeItemInput.shape.status,
+  season: SaveWardrobeItemInput.shape.season,
+  formality: SaveWardrobeItemInput.shape.formality.describe("null clears it"),
+  brand: optText.describe("null or \"\" clears it"),
+  size: optText,
+  fit: optText,
+  fabric: optText,
+  color: optText,
+});
+const BULK_FIELDS = ["category", "status", "season", "formality", "brand", "size", "fit", "fabric", "color"] as const;
+
+async function updateItems(ctx: OpContext, input: { personId?: string; personName?: string; itemIds: string[]; changes: Partial<z.output<typeof BulkChanges>> }) {
+  const p = await resolvePerson(ctx, input);
+  const rows = await itemsOf(ctx, p.id);
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const changes: Record<string, unknown> = {};
+  for (const k of BULK_FIELDS) if (input.changes[k] !== undefined) changes[k] = input.changes[k];
+  if (!Object.keys(changes).length) throw new OpError(`Nothing to change: give one or more of ${BULK_FIELDS.join(", ")}.`);
+  if (typeof changes.category === "string") {
+    const { data } = await ctx.client.models.homeWardrobeProfile.list({ filter: { personId: { eq: p.id } }, limit: 500 });
+    const list = categoriesFor(data?.[0]?.categories, rows);
+    changes.category = canonicalCategory(list, changes.category as string);
+    if (!list.some((c) => sameCategory(c, changes.category as string))) await saveCategories(ctx, p.id, categoriesFor([...list, changes.category as string], []));
+  }
+  let updated = 0;
+  const missing: string[] = [];
+  for (const id of new Set(input.itemIds)) {
+    const it = byId.get(id) as Record<string, unknown> | undefined;
+    if (!it) {
+      missing.push(id);
+      continue;
+    }
+    const patch = Object.fromEntries(Object.entries(changes).filter(([k, v]) => (it[k] ?? null) !== v));
+    if (!Object.keys(patch).length) continue;
+    const r = await ctx.client.models.homeWardrobeItem.update({ id, ...patch });
+    if (r.errors?.length) throw new Error(r.errors[0].message);
+    updated++;
+  }
+  return { updated, changes, missing };
+}
+
+export const updateWardrobeItems = defineOp({
+  name: "update_wardrobe_items",
+  domain: "wardrobe",
+  access: "write",
+  description:
+    "Change several of one person's wardrobe pieces at once: the same new value for each field given (category, status, season, formality, brand, size, fit, fabric, color), e.g. { itemIds, changes: { status: 'RETIRE' } } to let them go or { changes: { category: 'Tops: Polos', season: 'WARM' } }. Fields left out stay as they are on each piece. Use list_wardrobe to find the ids; to change one piece use save_wardrobe_item.",
+  input: z.object({ ...person, itemIds: z.array(z.string()).min(1).max(500), changes: BulkChanges }),
+  output: z.object({
+    updated: z.number().describe("Pieces that changed (ones already so are skipped)"),
+    changes: z.record(z.string(), z.unknown()).describe("What was set, the category in the person's own spelling"),
+    missing: z.array(z.string()).describe("Ids not in this person's wardrobe"),
+  }),
+  run: (ctx, input) => updateItems(ctx, input),
+});
+
 export const moveWardrobeItems = defineOp({
   name: "move_wardrobe_items",
   domain: "wardrobe",
   access: "write",
   description:
-    "Move several wardrobe pieces to one category at once, e.g. every polo to \"Tops: Polos\". The category can be a sub-category (\"Parent: Child\"); one the person doesn't have yet is added to their list. Use list_wardrobe to find the ids.",
+    "Move several wardrobe pieces to one category at once, e.g. every polo to \"Tops: Polos\". The category can be a sub-category (\"Parent: Child\"); one the person doesn't have yet is added to their list. Use list_wardrobe to find the ids. To change other fields too, use update_wardrobe_items.",
   input: z.object({
     ...person,
     itemIds: z.array(z.string()).min(1).max(500),
@@ -300,27 +359,8 @@ export const moveWardrobeItems = defineOp({
   }),
   output: z.object({ moved: z.number(), category: z.string(), missing: z.array(z.string()).describe("Ids not in this person's wardrobe") }),
   async run(ctx, input) {
-    const p = await resolvePerson(ctx, input);
-    const rows = await itemsOf(ctx, p.id);
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    const { data } = await ctx.client.models.homeWardrobeProfile.list({ filter: { personId: { eq: p.id } }, limit: 500 });
-    const list = categoriesFor(data?.[0]?.categories, rows);
-    const category = canonicalCategory(list, input.category);
-    if (!list.some((c) => sameCategory(c, category))) await saveCategories(ctx, p.id, categoriesFor([...list, category], []));
-    let moved = 0;
-    const missing: string[] = [];
-    for (const id of new Set(input.itemIds)) {
-      const it = byId.get(id);
-      if (!it) {
-        missing.push(id);
-        continue;
-      }
-      if (it.category === category) continue;
-      const r = await ctx.client.models.homeWardrobeItem.update({ id, category });
-      if (r.errors?.length) throw new Error(r.errors[0].message);
-      moved++;
-    }
-    return { moved, category, missing };
+    const r = await updateItems(ctx, { ...input, changes: { category: input.category } });
+    return { moved: r.updated, category: r.changes.category as string, missing: r.missing };
   },
 });
 
@@ -762,4 +802,4 @@ export const planTripLooks = defineOp({
   },
 });
 
-export const wardrobeOps = [listWardrobe, saveWardrobeItem, moveWardrobeItems, renameWardrobeCategory, listWardrobeLooks, saveWardrobeLook, getTripPlan, planTripLooks, addTripPackToChecklist];
+export const wardrobeOps = [listWardrobe, saveWardrobeItem, updateWardrobeItems, moveWardrobeItems, renameWardrobeCategory, listWardrobeLooks, saveWardrobeLook, getTripPlan, planTripLooks, addTripPackToChecklist];

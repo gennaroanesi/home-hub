@@ -156,6 +156,21 @@ describe("sub-categories", () => {
     expect(tops.result.items.map((i: any) => i.id).sort()).toEqual(["a", "b"]);
   });
 
+  it("edits pieces in bulk: only the fields given, skipping ones already so", async () => {
+    const { ctx, tables } = closet();
+    tables.homeWardrobeItem.find((i) => i.id === "b").status = "RETIRE";
+    const out: any = await runOp(ctx, "update_wardrobe_items", { itemIds: ["a", "b", "zzz"], changes: { status: "RETIRE", category: "tops:knits", brand: "Sunspel" } });
+    expect(out.result).toEqual({ updated: 2, changes: { status: "RETIRE", category: "Tops: knits", brand: "Sunspel" }, missing: ["zzz"] });
+    expect(tables.homeWardrobeItem.find((i) => i.id === "a")).toMatchObject({ status: "RETIRE", category: "Tops: knits", brand: "Sunspel", name: "Piqué polo" });
+    expect(tables.homeWardrobeProfile[0].categories).toContain("Tops: knits");
+    const cleared: any = await runOp(ctx, "update_wardrobe_items", { itemIds: ["a"], changes: { brand: "" } });
+    expect(cleared.result.updated).toBe(1);
+    expect(tables.homeWardrobeItem.find((i) => i.id === "a").brand).toBeNull();
+    const again: any = await runOp(ctx, "update_wardrobe_items", { itemIds: ["a"], changes: { status: "RETIRE" } });
+    expect(again.result.updated).toBe(0);
+    expect(((await runOp(ctx, "update_wardrobe_items", { itemIds: ["a"], changes: {} })) as any).error).toMatch(/Nothing to change/);
+  });
+
   it("renames a parent with its sub-categories and moves one under another", async () => {
     const { ctx, tables } = closet();
     const moved: any = await runOp(ctx, "rename_wardrobe_category", { from: "overshirts", to: "Tops: Overshirts" });
