@@ -586,10 +586,12 @@ export const PROPOSE_TRIP_PLAN_TOOL: Anthropic.Tool = {
 export function packCount(
   item: { id: string; quantity?: number | null },
   looks: Pick<TripLook, "date" | "itemIds">[],
-  // PICKED mode: the copies the person chose win.
+  // planPicks(row): a PICKED plan's picks, or a suggested plan's hand-set copies.
   picks?: TripPicks | null,
 ): number {
-  if (picks?.itemIds.includes(item.id)) return pickedCopies(item, picks);
+  // Copies set by hand (My picks' − / +, the pack list's) win in either mode.
+  const set = picks?.copies?.[item.id];
+  if (set != null || picks?.itemIds.includes(item.id)) return pickedCopies(item, picks);
   const days = new Set<string>();
   let undated = 0;
   for (const l of looks) {
@@ -696,6 +698,15 @@ export function categoryCounts<T extends { id: string; category?: string | null 
 /** "4 T-Shirts · 3 Jeans · 2 Shoes". */
 export function categoryCountsLabel(counts: [string, number][]): string {
   return counts.map(([c, n]) => `${n} ${c}`).join(" · ");
+}
+
+/**
+ * What packCount reads from a saved plan: a PICKED plan's picks; a suggested
+ * plan's copies set by hand on the pack list (pickedCopies, no picks).
+ */
+export function planPicks(row: { mode?: string | null; pickedItemIds?: (string | null)[] | null; pickedCopies?: unknown }): TripPicks {
+  const picks = picksOf(row);
+  return row.mode === "PICKED" ? picks : { itemIds: [], copies: picks.copies };
 }
 
 /** Picks as saved on the plan row (pickedItemIds + pickedCopies AWSJSON). */

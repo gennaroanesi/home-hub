@@ -140,7 +140,8 @@ async function planTrip(args: TripArgs): Promise<TripResult> {
       mode,
       perDay,
       pickedItemIds: mode === "PICKED" ? pickedIds : [],
-      pickedCopies: JSON.stringify(mode === "PICKED" ? pickedCopies : {}) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+      // A suggested plan's copies set on the pack list survive a tweak; a new plan starts over.
+      pickedCopies: JSON.stringify(mode === "PICKED" ? pickedCopies : change ? handCopies(copiesIn) : {}) as any, // eslint-disable-line @typescript-eslint/no-explicit-any
       status: "GENERATING" as const,
       error: null,
     };
@@ -226,4 +227,9 @@ async function loadPinned(looks: TripLook[]): Promise<TripLook[]> {
     out.push({ ...l, title: data.title || l.title, occasion: data.occasion ?? l.occasion, why: data.note ?? l.why, itemIds: itemIds.length ? itemIds : l.itemIds });
   }
   return out;
+}
+
+/** Copies set by hand on a suggested plan's pack list: whole numbers, at least one. */
+function handCopies(copies: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(copies).filter(([, n]) => Number(n) >= 1).map(([id, n]) => [id, Math.floor(Number(n))]));
 }

@@ -36,7 +36,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../../lib/amplify";
 import { formatTripRange, type Trip } from "../../../../../../lib/trip";
-import { isWearable } from "../../../../../../lib/wardrobe";
+import { isWearable, quantityOf } from "../../../../../../lib/wardrobe";
 import {
   TRIP_CAPACITIES,
   TRIP_CAPACITY_LABELS,
@@ -47,6 +47,7 @@ import {
   packCount,
   parseJsonField,
   picksOf,
+  planPicks,
   removeTripPlanItem,
   swapTripPlanItem,
   tripDates,
@@ -64,6 +65,7 @@ import {
   packEditSummary,
   pinTripLookPatch,
   shownTripPlan,
+  setPackCopiesPatch,
   togglePackedPatch,
   tripDayLabel,
   tripPlanOf,
@@ -139,9 +141,15 @@ export default function TripLooksScreen() {
   const feedback = (plan?.feedback ?? []).filter((x): x is string => !!x);
   const canUndo = !!plan?.previousPlan && !working;
   const closet = useMemo(() => mine.filter((i) => isWearable(i)), [mine]);
-  // Copies come from the picks on a PICKED plan, else from the looks.
-  const planPicks = ready?.mode === "PICKED" ? picksOf(ready) : null;
-  const copiesOf = (p: WardrobeItem) => packCount(p, looks, planPicks);
+  // Copies come from the picks on a PICKED plan, else from the looks; set by hand, the number wins.
+  const packPicks = ready ? planPicks(ready) : null;
+  const copiesOf = (p: WardrobeItem) => packCount(p, looks, packPicks);
+  // The pack list's − / +: copies of a piece owned more than once.
+  async function setPackCopies(it: WardrobeItem, n: number) {
+    const patch = plan && setPackCopiesPatch(plan, it, n);
+    if (!patch || !(await tp.savePlan(patch))) return;
+    if (plan.mode === "PICKED") form.setPicks({ itemIds: picksOf(plan).itemIds, copies: parseJsonField<Record<string, number>>(patch.pickedCopies, {}) });
+  }
   const review = ready?.mode === "PICKED" ? parseJsonField<TripReview | null>(ready.review, null) : null;
   const savedLook = (id?: string | null) => (id ? data.looks.find((l) => l.id === id) : undefined);
   // The setup form (luggage, picks, activities…): open to plan, folded into a
@@ -544,9 +552,21 @@ export default function TripLooksScreen() {
                                 <Ionicons name={on ? "checkbox" : "square-outline"} size={18} color={on ? "#2e7d43" : "#999"} />
                                 <Text style={[styles.packName, on && styles.packNameOn]} numberOfLines={2}>
                                   {p.name}
-                                  {(p.quantity ?? 1) > 1 && <Text style={{ color: "#888" }}> · pack {copiesOf(p)} of {p.quantity}</Text>}
                                 </Text>
                               </Pressable>
+                              {quantityOf(p) > 1 && (
+                                <View style={styles.copies}>
+                                  <Pressable onPress={() => void setPackCopies(p, copiesOf(p) - 1)} disabled={editBusy || copiesOf(p) <= 1} hitSlop={8} accessibilityLabel="Pack one fewer">
+                                    <Ionicons name="remove-circle-outline" size={18} color={copiesOf(p) <= 1 ? "#ccc" : ACCENT} />
+                                  </Pressable>
+                                  <Text style={styles.copiesText}>
+                                    pack {copiesOf(p)} of {quantityOf(p)}
+                                  </Text>
+                                  <Pressable onPress={() => void setPackCopies(p, copiesOf(p) + 1)} disabled={editBusy || copiesOf(p) >= quantityOf(p)} hitSlop={8} accessibilityLabel="Pack one more">
+                                    <Ionicons name="add-circle-outline" size={18} color={copiesOf(p) >= quantityOf(p) ? "#ccc" : ACCENT} />
+                                  </Pressable>
+                                </View>
+                              )}
                               <View style={styles.packActions}>
                                 <Pressable onPress={() => setPicker({ kind: "replace", item: p })} disabled={editBusy} hitSlop={6}>
                                   <Text style={styles.packAction}>Replace</Text>
@@ -790,6 +810,8 @@ const styles = StyleSheet.create({
   packName: { fontSize: 12, color: "#333", lineHeight: 15, flexShrink: 1 },
   packNameOn: { textDecorationLine: "line-through", color: "#999" },
   packActions: { flexDirection: "row", gap: 12, marginTop: 4 },
+  copies: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
+  copiesText: { fontSize: 12, color: "#555" },
   packAction: { fontSize: 12, color: ACCENT, fontWeight: "500" },
   tips: { backgroundColor: "#efeae7", borderRadius: 10, padding: 12, marginBottom: 12 },
   feedbackRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },

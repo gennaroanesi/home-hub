@@ -21,7 +21,7 @@ import { Switch } from "@heroui/switch";
 
 import { listAllPages } from "@/lib/list-all";
 import { photoUrl } from "@/lib/image-loader";
-import { isWearable, mainImage } from "@/lib/wardrobe";
+import { isWearable, mainImage, quantityOf } from "@/lib/wardrobe";
 import { formatTripRange } from "@/lib/trip";
 import {
   TRIP_CAPACITIES,
@@ -33,6 +33,7 @@ import {
   packCount,
   parseJsonField,
   picksOf,
+  planPicks,
   removeTripPlanItem,
   swapTripPlanItem,
   tripDates,
@@ -55,6 +56,7 @@ import {
   moveTripLookPatch,
   packEditSummary,
   pinTripLookPatch,
+  setPackCopiesPatch,
   shownTripPlan,
   sortTripsForPlanning,
   togglePackedPatch,
@@ -306,6 +308,12 @@ export function TripPanel({
   }
 
   const replaceItem = (from: WardrobeItem, to: WardrobeItem) => editPack((c) => swapTripPlanItem(c, from, to), `${to.name} replaces ${from.name}`, from.name);
+  // The pack list's − / +: copies of a piece owned more than once.
+  async function setPackCopies(it: WardrobeItem, n: number) {
+    const patch = plan && setPackCopiesPatch(plan, it, n);
+    if (!patch || !(await savePlan(patch))) return;
+    if (plan.mode === "PICKED") setPicks({ itemIds: picksOf(plan).itemIds, copies: parseJsonField<Record<string, number>>(patch.pickedCopies, {}) });
+  }
   const removeItem = (it: WardrobeItem) => editPack((c) => removeTripPlanItem(c, it.id), `${it.name} removed`, it.name);
   const addItem = (it: WardrobeItem) => editPack((c) => ({ plan: addTripPlanItem(c, it.id) }), `${it.name} added to the packing list`);
   async function moveLook(n: number, date: string | null) {
@@ -357,8 +365,8 @@ export function TripPanel({
   );
   const packGroups = useMemo(() => groupByCategory(pack), [pack]);
   // Copies come from the picks on a PICKED plan, else from the looks.
-  const planPicks = ready?.mode === "PICKED" ? picksOf(ready) : null;
-  const copiesOf = (p: WardrobeItem) => packCount(p, looks, planPicks);
+  const packPicks = ready ? planPicks(ready) : null;
+  const copiesOf = (p: WardrobeItem) => packCount(p, looks, packPicks);
   const review = ready?.mode === "PICKED" ? parseJsonField<TripReview | null>(ready.review, null) : null;
 
   if (tripsLoaded && !trips.length) {
@@ -666,11 +674,21 @@ export function TripPanel({
                           <input type="checkbox" checked={on} onChange={() => togglePacked(p.id)} className="mt-0.5" />
                           <span className={`line-clamp-2 ${on ? "line-through text-default-400" : ""}`}>
                             {p.name}
-                            {(p.quantity ?? 1) > 1 && (
-                              <span className="text-default-500"> · pack {copiesOf(p)} of {p.quantity}</span>
-                            )}
                           </span>
                         </label>
+                        {quantityOf(p) > 1 && (
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-default-600">
+                            <button type="button" aria-label="Pack one fewer" onClick={() => setPackCopies(p, copiesOf(p) - 1)} disabled={working || editBusy || copiesOf(p) <= 1} className="p-0.5 disabled:opacity-30">
+                              <FaMinus size={8} />
+                            </button>
+                            <span>
+                              pack {copiesOf(p)} of {quantityOf(p)}
+                            </span>
+                            <button type="button" aria-label="Pack one more" onClick={() => setPackCopies(p, copiesOf(p) + 1)} disabled={working || editBusy || copiesOf(p) >= quantityOf(p)} className="p-0.5 disabled:opacity-30">
+                              <FaPlus size={8} />
+                            </button>
+                          </div>
+                        )}
                         <div className="mt-1 flex items-center gap-2.5 text-[11px]">
                           <button
                             type="button"

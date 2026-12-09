@@ -28,7 +28,7 @@ import {
   describeTripDay,
   packCount,
   parseJsonField,
-  picksOf,
+  planPicks,
   type TripDayWeather,
   type TripLook,
   type TripReview,
@@ -413,7 +413,7 @@ export const getTripPlan = defineOp({
     const label = (id: string) => (byId.has(id) ? itemLabel(byId.get(id)) : null);
     const packed = new Set((plan.packedItemIds ?? []).filter(Boolean));
     const looks = parseJsonField<TripLook[]>(plan.looks, []);
-    const picks = plan.mode === "PICKED" ? picksOf(plan) : null;
+    const picks = planPicks(plan);
     const packList = (plan.packItemIds ?? []).filter((id: string | null): id is string => !!id && byId.has(id)).map((id: string) => byId.get(id));
     const review = parseJsonField<TripReview | null>(plan.review, null);
     const refs = (list: { itemId: string; why: string | null }[]) => list.filter((r) => byId.has(r.itemId)).map((r) => ({ piece: label(r.itemId)!, why: r.why }));
@@ -423,7 +423,7 @@ export const getTripPlan = defineOp({
       status: "READY",
       luggage: plan.capacity === "PIECES" ? `${plan.maxPieces} pieces` : plan.capacity,
       context: plan.context,
-      startedFrom: picks ? ("PICKED" as const) : ("SUGGESTED" as const),
+      startedFrom: plan.mode === "PICKED" ? ("PICKED" as const) : ("SUGGESTED" as const),
       perDay: plan.perDay !== false,
       counts: categoryCountsLabel(categoryCounts(packList, (it: any) => packCount(it, looks, picks))), // eslint-disable-line @typescript-eslint/no-explicit-any
       review: review
@@ -504,7 +504,7 @@ export const addTripPackToChecklist = defineOp({
     const skipped: string[] = [];
     for (const id of picked) {
       const item = byId.get(id);
-      const copies = packCount(item, looks, plan.mode === "PICKED" ? picksOf(plan) : null);
+      const copies = packCount(item, looks, planPicks(plan));
       const text = copies > 1 ? `${itemLabel(item)} ×${copies}` : itemLabel(item);
       if (have.has(text.toLowerCase())) {
         skipped.push(text);

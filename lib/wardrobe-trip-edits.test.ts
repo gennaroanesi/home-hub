@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { removeTripPlanItem, type TripLook, type TripPlanSnapshot } from "./wardrobe-trip";
+import { packCount, planPicks, removeTripPlanItem, type TripLook, type TripPlanSnapshot } from "./wardrobe-trip";
 import {
   editTripPlanPatch,
+  setPackCopiesPatch,
   forgetFeedbackPatch,
   groupByCategory,
   latestTripPlan,
@@ -147,5 +148,32 @@ describe("trip lists and labels", () => {
     ]);
     expect(packEditSummary(1, 0)).toBe("1 look changed");
     expect(packEditSummary(2, 1, "Oxford")).toBe("2 looks changed; 1 saved look keeps the Oxford");
+  });
+});
+
+describe("pack list − / +", () => {
+  const tee = { id: "tee", quantity: 3 };
+  const looks = [{ date: "2026-12-10", itemIds: ["tee"] }];
+  it("a suggested plan keeps the number, which wins over one per day worn", () => {
+    const row = { mode: "SUGGEST", pickedCopies: null };
+    const patch = setPackCopiesPatch(row, tee, 2)!;
+    expect(JSON.parse(patch.pickedCopies!)).toEqual({ tee: 2 });
+    expect(packCount(tee, looks, planPicks({ ...row, pickedCopies: patch.pickedCopies }))).toBe(2);
+    // Down to one is kept too, though the looks alone would say so.
+    expect(JSON.parse(setPackCopiesPatch({ ...row, pickedCopies: patch.pickedCopies }, tee, 1)!.pickedCopies!)).toEqual({ tee: 1 });
+    // Never past what's owned, nor below one.
+    expect(JSON.parse(setPackCopiesPatch(row, tee, 9)!.pickedCopies!)).toEqual({ tee: 3 });
+    expect(setPackCopiesPatch({ ...row, pickedCopies: '{"tee":1}' }, tee, 0)).toBeNull();
+  });
+  it("a picked plan changes its picks' copies, one being the default", () => {
+    const row = { mode: "PICKED", pickedItemIds: ["tee"], pickedCopies: '{"tee":2}' };
+    expect(JSON.parse(setPackCopiesPatch(row, tee, 1)!.pickedCopies!)).toEqual({});
+    expect(packCount(tee, looks, planPicks(row))).toBe(2);
+  });
+  it("copies set on a suggested plan follow the list's edits", () => {
+    const row = { mode: "SUGGEST", packItemIds: ["tee", "chino"], looks: [], pickedCopies: '{"tee":2,"chino":1}' };
+    const patch = editTripPlanPatch(row, { packItemIds: ["tee"], looks: [], tips: null });
+    expect(JSON.parse(patch.pickedCopies!)).toEqual({ tee: 2 });
+    expect(patch.pickedItemIds).toBeUndefined();
   });
 });

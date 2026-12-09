@@ -8,6 +8,7 @@
 // The model-backed changes (plan, tweak) go through the planTripOutfits
 // mutation; see lib/wardrobe-trip.ts.
 
+import { quantityOf } from "./wardrobe";
 import {
   moveTripLook,
   parseJsonField,
@@ -80,12 +81,31 @@ export function togglePackedPatch(row: TripPlanRow, id: string): TripPlanPatch {
   return { packedItemIds: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] };
 }
 
-/** For a PICKED plan, picks that match `packItemIds` (copies kept for pieces still picked). */
+/**
+ * Copies set by hand, kept for pieces still on the list; for a PICKED plan,
+ * also picks that match `packItemIds`.
+ */
 function picksPatch(row: TripPlanRow, packItemIds: string[]): Pick<TripPlanPatch, "pickedItemIds" | "pickedCopies"> {
-  if (row.mode !== "PICKED") return {};
   const copies = parseJsonField<Record<string, number>>(row.pickedCopies, {});
   const kept = Object.fromEntries(Object.entries(copies).filter(([id]) => packItemIds.includes(id)));
+  if (row.mode !== "PICKED") return Object.keys(copies).length ? { pickedCopies: JSON.stringify(kept) } : {};
   return { pickedItemIds: packItemIds, pickedCopies: JSON.stringify(kept) };
+}
+
+/**
+ * The pack list's − / +: how many copies of a piece to pack, between one and
+ * the copies owned (`quantity`). A PICKED plan changes its picks' copies (as
+ * My picks does); a suggested plan keeps the number on the row, where it wins
+ * over one per day worn (packCount). Null when nothing changes.
+ */
+export function setPackCopiesPatch(row: TripPlanRow, item: { id: string; quantity?: number | null }, copies: number): TripPlanPatch | null {
+  const n = Math.max(1, Math.min(quantityOf(item), Math.floor(copies)));
+  const cur = parseJsonField<Record<string, number>>(row.pickedCopies, {});
+  const { [item.id]: was, ...rest } = cur;
+  // A picked piece counts one unless set; a suggested one follows its looks unless set.
+  const next = row.mode === "PICKED" && n === 1 ? rest : { ...rest, [item.id]: n };
+  if (was === next[item.id]) return null;
+  return { pickedCopies: JSON.stringify(next) };
 }
 
 /**
