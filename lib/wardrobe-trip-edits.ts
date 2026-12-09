@@ -8,7 +8,7 @@
 // The model-backed changes (plan, tweak) go through the planTripOutfits
 // mutation; see lib/wardrobe-trip.ts.
 
-import { quantityOf } from "./wardrobe";
+import { compareByName, compareCategories, quantityOf } from "./wardrobe";
 import {
   moveTripLook,
   parseJsonField,
@@ -226,11 +226,18 @@ export function sortTripsForPlanning<T extends { startDate: string; endDate: str
   return [...live, ...past];
 }
 
-/** Packing-list pieces grouped by category, in list order. */
-export function groupByCategory<T extends { category: string }>(items: T[]): [string, T[]][] {
+/**
+ * Pieces grouped by category (the pack list, My picks): the groups in the
+ * closet's configured order (`categories`, compareCategories), the pieces in
+ * each by name.
+ */
+export function groupByCategory<T extends { category: string; name?: string | null; brand?: string | null }>(items: T[], categories: string[] = []): [string, T[]][] {
   const m = new Map<string, T[]>();
   for (const it of items) m.set(it.category, [...(m.get(it.category) ?? []), it]);
-  return Array.from(m.entries());
+  const byCategory = compareCategories(categories);
+  return Array.from(m.entries())
+    .sort(([a], [b]) => byCategory(a, b))
+    .map(([c, list]) => [c, list.slice().sort(compareByName)]);
 }
 
 /** The newest plan row (one per trip + person, but tolerate strays). */

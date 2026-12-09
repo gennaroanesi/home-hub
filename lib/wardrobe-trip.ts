@@ -17,7 +17,7 @@
 // mix-and-match looks instead of one per day.
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { addDaysYmd, categoryLeaf, isWearable, normalizeCategory, quantityOf, ymdInTz, type WardrobeItemLike } from "./wardrobe";
+import { addDaysYmd, categoryLeaf, compareCategories, isWearable, normalizeCategory, quantityOf, ymdInTz, type WardrobeItemLike } from "./wardrobe";
 import { listAllPages } from "./list-all";
 import { getHouseholdTimezone } from "./household-settings";
 import { SUGGEST_MODEL, fetchDayWeather, type DayWeather } from "./wardrobe-suggest";
@@ -682,14 +682,21 @@ export function pickedCopies(item: { id: string; quantity?: number | null }, pic
  * named by its own name ("Polos" for "Tops: Polos") unless another one in
  * the list has the same name ("Golf: Polos" next to "Tops: Polos").
  */
-export function categoryCounts<T extends { id: string; category?: string | null }>(items: T[], copies: (item: T) => number = () => 1): [string, number][] {
+export function categoryCounts<T extends { id: string; category?: string | null }>(
+  items: T[],
+  copies: (item: T) => number = () => 1,
+  // The closet's configured order (compareCategories); without it, the order categories first appear.
+  categories?: string[],
+): [string, number][] {
   const m = new Map<string, number>();
   for (const it of items) {
     const c = normalizeCategory(it.category ?? "") || "Other";
     m.set(c, (m.get(c) ?? 0) + copies(it));
   }
   const leaves = [...m.keys()].map((c) => categoryLeaf(c).toLowerCase());
-  return Array.from(m.entries()).map(([c, n]) => {
+  const entries = Array.from(m.entries());
+  if (categories) entries.sort(([a], [b]) => compareCategories(categories)(a, b));
+  return entries.map(([c, n]) => {
     const leaf = categoryLeaf(c);
     return [leaves.filter((l) => l === leaf.toLowerCase()).length > 1 ? c : leaf, n];
   });

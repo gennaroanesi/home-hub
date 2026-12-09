@@ -13,7 +13,18 @@ import { categoryCounts, categoryCountsLabel, pickedCopies, type TripPicks } fro
 import { groupByCategory } from "../../../lib/wardrobe-trip-edits";
 import { ACCENT, ItemThumb, wardrobeStyles as ws, type WardrobeItem } from "./shared";
 
-export function TripPicker({ closet, picks, onChange }: { closet: WardrobeItem[]; picks: TripPicks; onChange: (next: TripPicks) => void }) {
+export function TripPicker({
+  closet,
+  categories = [],
+  picks,
+  onChange,
+}: {
+  closet: WardrobeItem[];
+  /** The closet's configured category order (groups follow it). */
+  categories?: string[];
+  picks: TripPicks;
+  onChange: (next: TripPicks) => void;
+}) {
   const [query, setQuery] = useState("");
   const picked = useMemo(() => new Set(picks.itemIds), [picks.itemIds]);
   const shown = useMemo(() => {
@@ -23,7 +34,7 @@ export function TripPicker({ closet, picks, onChange }: { closet: WardrobeItem[]
       return words.every((w) => hay.includes(w));
     });
   }, [closet, query]);
-  const groups = groupByCategory(shown);
+  const groups = groupByCategory(shown, categories);
   const chosen = closet.filter((i) => picked.has(i.id));
   const copies = (i: WardrobeItem) => pickedCopies(i, picks);
   const total = chosen.reduce((n, i) => n + copies(i), 0);
@@ -46,7 +57,7 @@ export function TripPicker({ closet, picks, onChange }: { closet: WardrobeItem[]
     <View style={{ gap: 8 }}>
       <Text style={ws.body}>
         <Text style={{ fontWeight: "700" }}>{total}</Text> piece{total === 1 ? "" : "s"}
-        {chosen.length > 0 ? <Text style={{ color: "#666" }}> · {categoryCountsLabel(categoryCounts(chosen, copies))}</Text> : null}
+        {chosen.length > 0 ? <Text style={{ color: "#666" }}> · {categoryCountsLabel(categoryCounts(chosen, copies, categories))}</Text> : null}
       </Text>
       <TextInput style={ws.input} value={query} onChangeText={setQuery} placeholder="Search the closet" placeholderTextColor="#999" clearButtonMode="while-editing" />
       {groups.map(([cat, list]) => {

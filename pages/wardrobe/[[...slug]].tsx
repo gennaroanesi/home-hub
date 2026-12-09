@@ -735,6 +735,7 @@ export default function WardrobePage() {
             key={personId}
             personId={personId}
             personName={person.name}
+            categories={categories}
             tripId={tripId}
             onTripChange={setTripId}
             byId={byId}

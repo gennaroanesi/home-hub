@@ -174,6 +174,39 @@ export function categoryTree(list: string[]): CategoryNode[] {
 }
 
 /**
+ * Sorts category paths the way the closet lists them (the person's
+ * configured order, `categories`): each top-level category, then its
+ * sub-categories in their order; ones the list doesn't have go after the
+ * listed ones of their level, alphabetically.
+ */
+export function compareCategories(categories: string[]): (a: string, b: string) => number {
+  const tree = categoryTree(categories);
+  const rank = (c: string): [number, number, string] => {
+    const n = normalizeCategory(c);
+    const top = topCategory(n);
+    const ti = tree.findIndex((t) => sameCategory(t.name, top));
+    const node = tree[ti];
+    const si = !isSubCategory(n) ? -1 : (node?.subs.findIndex((x) => sameCategory(x, n)) ?? -1);
+    return [ti < 0 ? tree.length : ti, !isSubCategory(n) ? 0 : si < 0 ? 1 + (node?.subs.length ?? 0) : 1 + si, n.toLowerCase()];
+  };
+  return (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    if (x[0] !== y[0]) return x[0] - y[0];
+    // Two unlisted top-level categories: alphabetically.
+    if (x[0] === tree.length) {
+      const t = topCategory(x[2]).localeCompare(topCategory(y[2]));
+      if (t) return t;
+    }
+    return x[1] - y[1] || x[2].localeCompare(y[2]);
+  };
+}
+
+/** Pieces by name, then brand (the order inside a category group). */
+export function compareByName(a: { name?: string | null; brand?: string | null }, b: { name?: string | null; brand?: string | null }): number {
+  return (a.name ?? "").localeCompare(b.name ?? "", undefined, { sensitivity: "base" }) || (a.brand ?? "").localeCompare(b.brand ?? "");
+}
+
+/**
  * A top-level category's pieces split by sub-category, for the closet: the
  * ones filed straight under it first (heading null), then each sub-category
  * in order, then any the profile doesn't list. Without sub-categories, one part.

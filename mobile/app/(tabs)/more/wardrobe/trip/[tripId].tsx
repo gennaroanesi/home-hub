@@ -137,7 +137,7 @@ export default function TripLooksScreen() {
   const pack = (ready?.packItemIds ?? []).map((id) => (id ? data.byId.get(id) : undefined)).filter((x): x is WardrobeItem => !!x);
   const packIds = pack.map((p) => p.id);
   const packed = new Set((ready?.packedItemIds ?? []).filter((x): x is string => !!x));
-  const packGroups = groupByCategory(pack);
+  const packGroups = groupByCategory(pack, categories);
   const feedback = (plan?.feedback ?? []).filter((x): x is string => !!x);
   const canUndo = !!plan?.previousPlan && !working;
   const closet = useMemo(() => mine.filter((i) => isWearable(i)), [mine]);
@@ -371,7 +371,7 @@ export default function TripLooksScreen() {
               {form.mode === "PICKED" && (
                 <View style={{ gap: 6 }}>
                   <Text style={ws.meta}>Tap what you&apos;d pack. The looks use only these, and you get an opinion on whether they suit the weather, the days and the luggage.</Text>
-                  <TripPicker closet={closet} picks={form.picks} onChange={form.setPicks} />
+                  <TripPicker closet={closet} categories={categories} picks={form.picks} onChange={form.setPicks} />
                 </View>
               )}
 
@@ -524,7 +524,7 @@ export default function TripLooksScreen() {
                         ? ` · ${TRIP_CAPACITY_LABELS[ready.capacity as TripCapacity]}`
                         : ""}
                   </Text>
-                  {pack.length > 0 && <Text style={ws.body}>{categoryCountsLabel(categoryCounts(pack, copiesOf))}</Text>}
+                  {pack.length > 0 && <Text style={ws.body}>{categoryCountsLabel(categoryCounts(pack, copiesOf, categories))}</Text>}
                   <View style={styles.inline}>
                     <Pressable onPress={() => setPicker({ kind: "add" })} style={[ws.btn, ws.btnFlat, ws.btnSmall]} disabled={editBusy}>
                       <Ionicons name="add" size={14} color={ACCENT} />

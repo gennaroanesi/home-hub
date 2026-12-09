@@ -136,15 +136,15 @@ describe("trip lists and labels", () => {
     expect(sortTripsForPlanning(tripsForPerson(trips, "p1"), "2026-11-15").map((t) => t.id)).toEqual(["soon", "later", "past"]);
   });
 
-  it("groups pieces by category in list order and summarises edits", () => {
+  it("groups pieces by category (alphabetically with no configured order) and summarises edits", () => {
     const g = groupByCategory([
       { id: "a", category: "Tops" },
       { id: "b", category: "Shoes" },
       { id: "c", category: "Tops" },
     ]);
     expect(g.map(([c, l]) => [c, l.map((x) => x.id)])).toEqual([
-      ["Tops", ["a", "c"]],
       ["Shoes", ["b"]],
+      ["Tops", ["a", "c"]],
     ]);
     expect(packEditSummary(1, 0)).toBe("1 look changed");
     expect(packEditSummary(2, 1, "Oxford")).toBe("2 looks changed; 1 saved look keeps the Oxford");
@@ -175,5 +175,34 @@ describe("pack list − / +", () => {
     const patch = editTripPlanPatch(row, { packItemIds: ["tee"], looks: [], tips: null });
     expect(JSON.parse(patch.pickedCopies!)).toEqual({ tee: 2 });
     expect(patch.pickedItemIds).toBeUndefined();
+  });
+});
+
+describe("pack list order", () => {
+  it("groups follow the closet's configured categories, pieces by name", () => {
+    const items = [
+      { id: "1", category: "Shoes: Dress Shoes", name: "Oxfords" },
+      { id: "2", category: "Bottoms: Chinos", name: "Stone chinos" },
+      { id: "3", category: "Knitwear", name: "Merino crew" },
+      { id: "4", category: "Tops: Linen Shirts", name: "Sea linen" },
+      { id: "5", category: "Bottoms: Shorts", name: "Swim short" },
+      { id: "6", category: "Tops: Linen Shirts", name: "Irish linen" },
+      { id: "7", category: "Tops", name: "Polo" },
+      { id: "8", category: "Hats", name: "Cap" },
+      { id: "9", category: "Bottoms: Jeans", name: "501" },
+    ];
+    const categories = ["Tops", "Tops: Linen Shirts", "Bottoms", "Bottoms: Shorts", "Bottoms: Chinos", "Knitwear", "Shoes", "Shoes: Dress Shoes"];
+    const groups = groupByCategory(items, categories);
+    expect(groups.map(([c]) => c)).toEqual([
+      "Tops",
+      "Tops: Linen Shirts",
+      "Bottoms: Shorts",
+      "Bottoms: Chinos",
+      "Bottoms: Jeans", // not in the list: after its parent's listed ones
+      "Knitwear",
+      "Shoes: Dress Shoes",
+      "Hats", // not in the list: last
+    ]);
+    expect(groups[1][1].map((i) => i.name)).toEqual(["Irish linen", "Sea linen"]);
   });
 });

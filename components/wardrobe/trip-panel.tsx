@@ -96,7 +96,10 @@ export function TripPanel({
   onOpenItem,
   lookPreview,
   onOpenLook,
+  categories = [],
 }: {
+  /** The closet's categories in their configured order: the pack list's groups follow it. */
+  categories?: string[];
   personId: string;
   personName: string;
   tripId: string;
@@ -363,7 +366,7 @@ export function TripPanel({
     () => Array.from(byId.values()).filter((i) => i.ownerPersonId === personId && isWearable(i)),
     [byId, personId],
   );
-  const packGroups = useMemo(() => groupByCategory(pack), [pack]);
+  const packGroups = useMemo(() => groupByCategory(pack, categories), [pack, categories]);
   // Copies come from the picks on a PICKED plan, else from the looks.
   const packPicks = ready ? planPicks(ready) : null;
   const copiesOf = (p: WardrobeItem) => packCount(p, looks, packPicks);
@@ -481,7 +484,7 @@ export function TripPanel({
               <p className="text-xs text-default-500 mb-2">
                 Tick what you&apos;d pack. The looks use only these, and you get an opinion on whether they suit the weather, the days and the luggage.
               </p>
-              <TripPicker closet={closet} picks={picks} onChange={setPicks} disabled={working} />
+              <TripPicker closet={closet} categories={categories} picks={picks} onChange={setPicks} disabled={working} />
             </div>
           )}
         </div>
@@ -648,7 +651,7 @@ export function TripPanel({
                 )}
               </div>
             </div>
-            {pack.length > 0 && <p className="text-sm text-default-600 -mt-1">{categoryCountsLabel(categoryCounts(pack, copiesOf))}</p>}
+            {pack.length > 0 && <p className="text-sm text-default-600 -mt-1">{categoryCountsLabel(categoryCounts(pack, copiesOf, categories))}</p>}
             {packGroups.map(([cat, list]) => (
               <div key={cat}>
                 <p className="text-[11px] uppercase tracking-wider text-default-400 mb-1.5">{cat}</p>

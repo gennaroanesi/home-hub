@@ -36,6 +36,7 @@ import {
 import { tripPlanStillGenerating } from "../wardrobe-trip-edits";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
+import { groupByCategory } from "../wardrobe-trip-edits";
 import { resolvePerson } from "./people";
 
 const WARDROBE_PREFIX = "home/wardrobe/";
@@ -449,12 +450,18 @@ export const getTripPlan = defineOp({
       return { trip: trip.name, dates, status: plan?.status ?? "NONE", note: "No finished plan yet. Make one on the wardrobe page's Trip looks tab." };
     }
 
-    const byId = new Map((await itemsOf(ctx, p.id)).map((i) => [i.id, i]));
+    const closet = await itemsOf(ctx, p.id);
+    const byId = new Map(closet.map((i) => [i.id, i]));
     const label = (id: string) => (byId.has(id) ? itemLabel(byId.get(id)) : null);
     const packed = new Set((plan.packedItemIds ?? []).filter(Boolean));
     const looks = parseJsonField<TripLook[]>(plan.looks, []);
     const picks = planPicks(plan);
-    const packList = (plan.packItemIds ?? []).filter((id: string | null): id is string => !!id && byId.has(id)).map((id: string) => byId.get(id));
+    // In the closet's order: categories as configured, pieces by name (like the pages).
+    const categories = await categoriesOf(ctx, p.id, closet);
+    const packList = groupByCategory(
+      (plan.packItemIds ?? []).filter((id: string | null): id is string => !!id && byId.has(id)).map((id: string) => byId.get(id)),
+      categories,
+    ).flatMap(([, list]) => list);
     const review = parseJsonField<TripReview | null>(plan.review, null);
     const refs = (list: { itemId: string; why: string | null }[]) => list.filter((r) => byId.has(r.itemId)).map((r) => ({ piece: label(r.itemId)!, why: r.why }));
     return {
@@ -465,14 +472,12 @@ export const getTripPlan = defineOp({
       context: plan.context,
       startedFrom: plan.mode === "PICKED" ? ("PICKED" as const) : ("SUGGESTED" as const),
       perDay: plan.perDay !== false,
-      counts: categoryCountsLabel(categoryCounts(packList, (it: any) => packCount(it, looks, picks))), // eslint-disable-line @typescript-eslint/no-explicit-any
+      counts: categoryCountsLabel(categoryCounts(packList, (it: any) => packCount(it, looks, picks), categories)), // eslint-disable-line @typescript-eslint/no-explicit-any
       review: review
         ? { verdict: TRIP_REVIEW_LABELS[review.verdict] ?? review.verdict, summary: review.summary, concerns: review.concerns ?? [], add: refs(review.add ?? []), leaveHome: refs(review.leaveHome ?? []) }
         : null,
       weather: parseJsonField<TripDayWeather[]>(plan.weather, []).map((w) => ({ date: w.date, forecast: describeTripDay(w) })),
-      packingList: (plan.packItemIds ?? [])
-        .filter((id: string | null): id is string => !!id && byId.has(id))
-        .map((id: string) => ({ ...wardrobeItemForApi(byId.get(id)), copiesToPack: packCount(byId.get(id), looks, picks), packed: packed.has(id) })),
+      packingList: packList.map((it: any) => ({ ...wardrobeItemForApi(it), copiesToPack: packCount(it, looks, picks), packed: packed.has(it.id) })), // eslint-disable-line @typescript-eslint/no-explicit-any
       looks: looks.map((l) => ({
         date: l.date ?? null,
         title: l.title,

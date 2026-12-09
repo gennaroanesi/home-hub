@@ -15,11 +15,14 @@ import type { WardrobeItem } from "./shared";
 
 export function TripPicker({
   closet,
+  categories = [],
   picks,
   onChange,
   disabled,
 }: {
   closet: WardrobeItem[];
+  /** The closet's configured category order (groups follow it). */
+  categories?: string[];
   picks: TripPicks;
   onChange: (next: TripPicks) => void;
   disabled?: boolean;
@@ -33,7 +36,7 @@ export function TripPicker({
       return words.every((w) => hay.includes(w));
     });
   }, [closet, query]);
-  const groups = useMemo(() => groupByCategory(shown), [shown]);
+  const groups = useMemo(() => groupByCategory(shown, categories), [shown, categories]);
   const chosen = closet.filter((i) => picked.has(i.id));
   const copies = (i: WardrobeItem) => pickedCopies(i, picks);
   const total = chosen.reduce((n, i) => n + copies(i), 0);
@@ -67,7 +70,7 @@ export function TripPicker({
         />
         <span className="text-sm text-default-600">
           <b>{total}</b> piece{total === 1 ? "" : "s"}
-          {chosen.length > 0 && <span className="text-default-500"> · {categoryCountsLabel(categoryCounts(chosen, copies))}</span>}
+          {chosen.length > 0 && <span className="text-default-500"> · {categoryCountsLabel(categoryCounts(chosen, copies, categories))}</span>}
         </span>
         {chosen.length > 0 && (
           <button type="button" className="text-xs text-default-500 hover:text-danger" onClick={() => onChange({ itemIds: [], copies: {} })} disabled={disabled}>
