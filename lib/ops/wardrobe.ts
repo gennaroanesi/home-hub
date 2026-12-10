@@ -410,6 +410,7 @@ export const getTripPlan = defineOp({
     "Read the saved trip-looks plan for someone's trip (made on the wardrobe page's Trip looks tab): the packing list (with copies to pack, what's already ticked off as packed, and how it adds up by type, e.g. '4 T-Shirts · 3 Jeans'), the outfits (one per day and activity, or a set of mix-and-match looks), the weather used and packing tips. When the person picked the pieces themselves, `review` is the stylist's opinion of them: verdict, concerns, pieces to add and to leave at home. Answers 'what am I packing for Seattle?', 'what do I wear for the dinner on the London trip?'. Defaults to the next upcoming trip.",
   input: z.object({
     ...person,
+    tripId: z.string().optional().describe("The trip, by id. Or use tripName."),
     tripName: z.string().optional().describe("Fuzzy trip name or city, e.g. 'Seattle'. Defaults to the next upcoming trip."),
   }),
   output: z.object({

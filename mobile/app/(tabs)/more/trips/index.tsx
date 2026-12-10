@@ -29,6 +29,8 @@ import {
   shortLocation,
 } from "../../../../lib/trip";
 import { listAllPages } from "../../../../../lib/list-all";
+import { listOfflinePacks } from "../../../../lib/trip-offline";
+import { onlineNow } from "../../../../lib/use-online";
 
 export default function TripsList() {
   const { people } = usePeople();
@@ -37,6 +39,9 @@ export default function TripsList() {
   const [refreshing, setRefreshing] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // Trips saved on this phone for offline use; offline, the list is only those.
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
+  const [savedOnly, setSavedOnly] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -45,10 +50,24 @@ export default function TripsList() {
   }, [toast]);
 
   const load = useCallback(async () => {
-    const client = getClient();
-    const data = await listAllPages<Trip>(client.models.homeTrip);
-    setTrips(data ?? []);
-    setLoading(false);
+    const packs = await listOfflinePacks();
+    setSavedIds(new Set(packs.map((p) => p.tripId)));
+    const showSaved = () => {
+      setTrips(packs.map((p) => p.trip as unknown as Trip));
+      setSavedOnly(true);
+      setLoading(false);
+    };
+    if (packs.length > 0 && !(await onlineNow())) return showSaved();
+    try {
+      const data = await listAllPages<Trip>(getClient().models.homeTrip);
+      setTrips(data ?? []);
+      setSavedOnly(false);
+      setLoading(false);
+    } catch (e) {
+      if (packs.length > 0) return showSaved();
+      setLoading(false);
+      throw e;
+    }
   }, []);
 
   useEffect(() => {
@@ -125,6 +144,14 @@ export default function TripsList() {
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
+          ListHeaderComponent={
+            savedOnly ? (
+              <View style={styles.offlineBanner}>
+                <Ionicons name="cloud-offline-outline" size={16} color="#6b5a2a" />
+                <Text style={styles.offlineText}>Offline · showing the trips saved on this phone</Text>
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <Text style={styles.empty}>
               No trips yet. Add one on the web or ask Janet.
@@ -136,6 +163,7 @@ export default function TripsList() {
             ) : (
               <TripRow
                 trip={item.trip}
+                saved={savedIds.has(item.trip.id)}
                 onPress={() => router.push(`/more/trips/${item.trip.id}`)}
               />
             )
@@ -156,7 +184,7 @@ export default function TripsList() {
   );
 }
 
-function TripRow({ trip, onPress }: { trip: Trip; onPress: () => void }) {
+function TripRow({ trip, saved, onPress }: { trip: Trip; saved: boolean; onPress: () => void }) {
   const type = (trip.type as TripType | null) ?? null;
   const typeConfig = type ? TRIP_TYPE_CONFIG[type] : null;
   const dest = shortLocation(trip.destination);
@@ -171,6 +199,7 @@ function TripRow({ trip, onPress }: { trip: Trip; onPress: () => void }) {
           {dest ? `  •  ${dest}` : ""}
         </Text>
       </View>
+      {saved && <Ionicons name="cloud-done-outline" size={16} color="#999" />}
       {typeConfig && (
         <View style={[styles.typeChip, { backgroundColor: typeConfig.color }]}>
           <Text style={styles.typeChipText}>{typeConfig.label}</Text>
@@ -196,6 +225,8 @@ const styles = StyleSheet.create({
   heading: { fontSize: 28, fontWeight: "600" },
   headerSpacer: { flex: 1 },
   addBtn: { padding: 4 },
+  offlineBanner: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "#fbf3dc", borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 8 },
+  offlineText: { flex: 1, color: "#6b5a2a", fontSize: 13 },
 
   toast: {
     flexDirection: "row",

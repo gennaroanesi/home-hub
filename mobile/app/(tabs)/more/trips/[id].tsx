@@ -12,7 +12,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -30,23 +29,13 @@ import { usePeople } from "../../../../lib/use-people";
 import { TripFormModal } from "../../../../components/TripFormModal";
 import { TripLegFormModal } from "../../../../components/TripLegFormModal";
 import { TripReservationFormModal } from "../../../../components/TripReservationFormModal";
-import {
-  LEG_MODE_EMOJI,
-  LEG_MODE_LABEL,
-  RESERVATION_EMOJI,
-  TRIP_TYPE_CONFIG,
-  type LegMode,
-  type ReservationType,
-  type Trip,
-  type TripLeg,
-  type TripReservation,
-  type TripType,
-  formatLegDateShort,
-  formatLegTime,
-  formatTripRange,
-  shortLocation,
-} from "../../../../lib/trip";
-import { NotesText } from "../../../../components/NotesField";
+import { type Trip, type TripLeg, type TripReservation } from "../../../../lib/trip";
+import { LegRow, ReservationRow, TripHeader } from "../../../../components/TripRows";
+import { OfflineTripCard } from "../../../../components/OfflineTripCard";
+import { OfflineTripView } from "../../../../components/OfflineTripView";
+import { loadOfflinePack } from "../../../../lib/trip-offline";
+import { onlineNow } from "../../../../lib/use-online";
+import type { OfflineTripPack } from "../../../../../lib/trip-offline";
 import { TripChecklists } from "../../../../components/checklists/TripChecklists";
 import { TripPhotos } from "../../../../components/TripPhotos";
 import { AttachmentSection } from "../../../../components/AttachmentSection";
@@ -76,6 +65,8 @@ export default function TripDetail() {
     useState<TripReservation | null>(null);
   const [reservationModalOpen, setReservationModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // The copy saved on the phone, shown when offline or the trip can't load.
+  const [offline, setOffline] = useState<{ pack: OfflineTripPack; reason: "offline" | "failed" } | null>(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -85,12 +76,28 @@ export default function TripDetail() {
 
   const load = useCallback(async () => {
     if (!id) return;
+    const showSaved = async (reason: "offline" | "failed") => {
+      const pack = await loadOfflinePack(id);
+      if (!pack) return false;
+      setOffline({ pack, reason });
+      setLoading(false);
+      return true;
+    };
+    if (!(await onlineNow()) && (await showSaved("offline"))) return;
     const client = getClient();
-    const [tripRes, legsRes, resRes] = await Promise.all([
-      client.models.homeTrip.get({ id }),
-      listAllPages<TripLeg>(client.models.homeTripLeg, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
-      listAllPages<TripReservation>(client.models.homeTripReservation, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
-    ]);
+    let tripRes, legsRes, resRes;
+    try {
+      [tripRes, legsRes, resRes] = await Promise.all([
+        client.models.homeTrip.get({ id }),
+        listAllPages<TripLeg>(client.models.homeTripLeg, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
+        listAllPages<TripReservation>(client.models.homeTripReservation, { filter: { tripId: { eq: id } } }).then((data) => ({ data })),
+      ]);
+    } catch (e) {
+      if (await showSaved("failed")) return;
+      throw e;
+    }
+    if (!tripRes.data && tripRes.errors?.length && (await showSaved("failed"))) return;
+    setOffline(null);
     if (!tripRes.data) {
       setData(null);
       setLoading(false);
@@ -130,7 +137,7 @@ export default function TripDetail() {
           <Ionicons name="chevron-back" size={28} color="#735f55" />
         </Pressable>
         <Text style={styles.heading} numberOfLines={1}>
-          {data?.trip.name ?? "Trip"}
+          {data?.trip.name ?? offline?.pack.trip.name ?? "Trip"}
         </Text>
         {data && (
           <Pressable
@@ -153,6 +160,13 @@ export default function TripDetail() {
         <View style={styles.center}>
           <ActivityIndicator />
         </View>
+      ) : offline ? (
+        <ScrollView
+          contentContainerStyle={styles.body}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+        >
+          <OfflineTripView pack={offline.pack} reason={offline.reason} />
+        </ScrollView>
       ) : !data ? (
         <Text style={styles.empty}>Trip not found.</Text>
       ) : (
@@ -163,6 +177,7 @@ export default function TripDetail() {
           }
         >
           <TripHeader trip={data.trip} />
+          <OfflineTripCard trip={data.trip} />
 
           <Pressable
             onPress={() => router.push(`/more/wardrobe/trip/${data.trip.id}` as any)}
@@ -304,154 +319,10 @@ export default function TripDetail() {
   );
 }
 
-// ── Subcomponents ──────────────────────────────────────────────────────────
-
-function TripHeader({ trip }: { trip: Trip }) {
-  const type = (trip.type as TripType | null) ?? null;
-  const typeConfig = type ? TRIP_TYPE_CONFIG[type] : null;
-  const dest = shortLocation(trip.destination);
-  return (
-    <View style={styles.tripCard}>
-      <Text style={styles.tripName}>{trip.name}</Text>
-      <View style={styles.tripMetaRow}>
-        <Text style={styles.tripMeta}>
-          {formatTripRange(trip.startDate, trip.endDate)}
-        </Text>
-        {dest && (
-          <>
-            <Text style={styles.tripMetaSep}>•</Text>
-            <Text style={styles.tripMeta}>{dest}</Text>
-          </>
-        )}
-        {typeConfig && (
-          <View style={[styles.typeChip, { backgroundColor: typeConfig.color }]}>
-            <Text style={styles.typeChipText}>{typeConfig.label}</Text>
-          </View>
-        )}
-      </View>
-      <NotesText content={trip.notes} />
-    </View>
-  );
-}
-
-function LegRow({
-  leg,
-  divider,
-  onEdit,
-}: {
-  leg: TripLeg;
-  divider: boolean;
-  onEdit: () => void;
-}) {
-  const mode = (leg.mode as LegMode | null) ?? "OTHER";
-  const fromLabel = shortLocation(leg.fromLocation) ?? "—";
-  const toLabel = shortLocation(leg.toLocation) ?? "—";
-  const departDate = formatLegDateShort(leg.departAt);
-  const departTime = formatLegTime(leg.departAt);
-  const arriveTime = formatLegTime(leg.arriveAt);
-
-  // Headline depends on mode: flights pull airline + flight number,
-  // personal flights pull aircraft, others fall back to the mode label.
-  let headline = LEG_MODE_LABEL[mode];
-  if (mode === "COMMERCIAL_FLIGHT") {
-    const parts = [leg.airline, leg.flightNumber].filter(Boolean);
-    if (parts.length > 0) headline = parts.join(" ");
-  } else if (mode === "PERSONAL_FLIGHT" && leg.aircraft) {
-    headline = leg.aircraft;
-  }
-
-  return (
-    <Pressable
-      onPress={onEdit}
-      style={[styles.row, divider && styles.rowDivider]}
-    >
-      <Text style={styles.legEmoji}>{LEG_MODE_EMOJI[mode]}</Text>
-      <View style={styles.rowMain}>
-        <Text style={styles.rowTitle}>{headline}</Text>
-        <Text style={styles.rowMeta}>
-          {fromLabel} {departTime}
-          {arriveTime ? ` → ${toLabel} ${arriveTime}` : toLabel ? ` → ${toLabel}` : ""}
-        </Text>
-        {departDate && <Text style={styles.rowMetaQuiet}>{departDate}</Text>}
-        {!!leg.confirmationCode && (
-          <Text style={styles.confirmationCode} selectable>
-            Confirmation: {leg.confirmationCode}
-          </Text>
-        )}
-      </View>
-      {leg.url && (
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            Linking.openURL(leg.url!);
-          }}
-          hitSlop={12}
-          style={styles.openBtn}
-        >
-          <Ionicons name="open-outline" size={18} color="#735f55" />
-        </Pressable>
-      )}
-    </Pressable>
-  );
-}
-
-function ReservationRow({
-  reservation,
-  divider,
-  onEdit,
-}: {
-  reservation: TripReservation;
-  divider: boolean;
-  onEdit: () => void;
-}) {
-  const type = (reservation.type as ReservationType | null) ?? "OTHER";
-  const startDate = formatLegDateShort(reservation.startAt);
-  const endDate = formatLegDateShort(reservation.endAt);
-  const dateLabel =
-    startDate && endDate && startDate !== endDate
-      ? `${startDate} – ${endDate}`
-      : startDate || endDate;
-  const loc = shortLocation(reservation.location);
-
-  return (
-    <Pressable
-      onPress={onEdit}
-      style={[styles.row, divider && styles.rowDivider]}
-    >
-      <Text style={styles.legEmoji}>{RESERVATION_EMOJI[type]}</Text>
-      <View style={styles.rowMain}>
-        <Text style={styles.rowTitle}>{reservation.name}</Text>
-        <Text style={styles.rowMeta}>
-          {dateLabel}
-          {loc ? `${dateLabel ? "  •  " : ""}${loc}` : ""}
-        </Text>
-        {!!reservation.confirmationCode && (
-          <Text style={styles.confirmationCode} selectable>
-            Confirmation: {reservation.confirmationCode}
-          </Text>
-        )}
-      </View>
-      {reservation.url && (
-        <Pressable
-          onPress={(e) => {
-            e.stopPropagation();
-            Linking.openURL(reservation.url!);
-          }}
-          hitSlop={12}
-          style={styles.openBtn}
-        >
-          <Ionicons name="open-outline" size={18} color="#735f55" />
-        </Pressable>
-      )}
-    </Pressable>
-  );
-}
-
 // ── Styles ─────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f7f7f7" },
-
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -463,7 +334,6 @@ const styles = StyleSheet.create({
   backBtn: { padding: 4 },
   heading: { fontSize: 22, fontWeight: "600", flex: 1 },
   editBtn: { padding: 4 },
-
   toast: {
     flexDirection: "row",
     alignItems: "center",
@@ -482,7 +352,6 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   toastText: { color: "#fff", fontSize: 13, fontWeight: "500" },
-
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -490,29 +359,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 6,
   },
-
   body: { padding: 20, paddingBottom: 40 },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
   empty: { color: "#888", padding: 16, textAlign: "center" },
-
-  tripCard: {
-    backgroundColor: "#fff",
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "#e5e5e5",
-  },
-  tripName: { fontSize: 18, fontWeight: "600", color: "#222" },
-  tripMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: 4,
-  },
-  tripMeta: { color: "#666", fontSize: 13 },
-  tripMetaSep: { color: "#ccc", fontSize: 13 },
   tripNotes: { color: "#666", marginTop: 8, fontSize: 13, lineHeight: 19 },
   looksLink: {
     flexDirection: "row",
@@ -527,7 +376,6 @@ const styles = StyleSheet.create({
     borderColor: "#e5e5e5",
   },
   looksLinkText: { flex: 1, fontSize: 15, color: "#222", fontWeight: "500" },
-
   sectionLabel: {
     fontSize: 12,
     fontWeight: "600",
@@ -535,50 +383,11 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.5,
   },
-
   card: {
     backgroundColor: "#fff",
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "#e5e5e5",
     marginBottom: 8,
-  },
-
-  row: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    gap: 12,
-  },
-  rowDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#eee",
-  },
-  rowMain: { flex: 1 },
-  rowTitle: { fontSize: 15, color: "#222", fontWeight: "500" },
-  rowMeta: { fontSize: 13, color: "#666", marginTop: 2 },
-  rowMetaQuiet: { fontSize: 12, color: "#999", marginTop: 1 },
-  confirmationCode: {
-    fontSize: 12,
-    color: "#888",
-    marginTop: 4,
-    fontFamily: "Menlo",
-  },
-  legEmoji: { fontSize: 22, paddingTop: 2 },
-  openBtn: { padding: 4 },
-
-  typeChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-    marginLeft: 4,
-  },
-  typeChipText: {
-    color: "#fff",
-    fontSize: 10,
-    fontWeight: "600",
-    letterSpacing: 0.5,
-    textTransform: "uppercase",
   },
 });

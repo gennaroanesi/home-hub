@@ -55,11 +55,13 @@ function setup(actor: OpContext["actor"]) {
 describe("location ops", () => {
   it("records the caller's own report and answers where_is", async () => {
     const { ctx, t } = setup({ via: "mobile", username: "gen" });
-    const r: any = await runOp(ctx, "report_location", { crossings: [{ placeId: "work", kind: "ENTER", at: "2026-12-08T15:02:00Z" }] });
+    // An hour ago: where_is lists only recent visits, so a fixed date goes stale.
+    const at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const r: any = await runOp(ctx, "report_location", { crossings: [{ placeId: "work", kind: "ENTER", at }] });
     expect(r.result).toMatchObject({ sharing: true, placeName: "Work" });
     expect(t.homePersonLocation.rows[0]).toMatchObject({ id: "g", personId: "g", placeId: "work" });
     expect(t.homeLocationEvent.rows[0]).toMatchObject({ personId: "g", kind: "ENTER", placeName: "Work" });
-    expect(t.homeLocationEvent.rows[0].expiresAt).toBeGreaterThan(Date.parse("2026-12-08T15:02:00Z") / 1000);
+    expect(t.homeLocationEvent.rows[0].expiresAt).toBeGreaterThan(Date.parse(at) / 1000);
 
     const asked: any = await runOp({ ...ctx, actor: { via: "whatsapp", personName: "Cristine" } }, "where_is", { personName: "Gennaro" });
     expect(asked.result.people[0]).toMatchObject({ name: "Gennaro Anesi", sharing: "ON", placeName: "Work" });

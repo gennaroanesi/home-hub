@@ -11,6 +11,7 @@ import { configureNotificationHandler } from "../lib/push";
 import { ShareHandler } from "../components/ShareHandler";
 import { NotificationTapHandler } from "../components/NotificationTapHandler";
 import { UsageTracker } from "../components/UsageTracker";
+import { OfflineTripSync } from "../components/OfflineTripSync";
 
 export default function RootLayout() {
   // Amplify configure must run before any auth call, and the
@@ -37,6 +38,7 @@ export default function RootLayout() {
         <ShareHandler />
         <NotificationTapHandler />
         <UsageTracker />
+        <OfflineTripSync />
       </AppLockProvider>
     </ShareIntentProvider>
   );

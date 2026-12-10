@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DUO_TIMEOUT_MESSAGE, fetchDocumentContent, type ContentFetch } from "./document-content";
+import { DUO_TIMEOUT_MESSAGE, fetchDocumentContent, fetchDocumentsContent, type ContentFetch } from "./document-content";
 
 type Step = { status: number; body?: unknown; badJson?: boolean };
 
@@ -103,5 +103,55 @@ describe("fetchDocumentContent", () => {
       reason: "error",
       error: "Link your Duo account in /security first.",
     });
+  });
+});
+
+describe("fetchDocumentsContent", () => {
+  it("sends one push for the sensitive ones, polls the first, then fetches the rest with the same approval", async () => {
+    const { fetch, calls } = scripted([
+      { status: 202, body: { approval: "tok", duoUsername: "g", documentIds: ["p1", "p2"] } },
+      { status: 202, body: { status: "waiting" } },
+      { status: 200, body: { url: "https://s3/p1" } },
+      { status: 200, body: { url: "https://s3/open" } },
+      { status: 200, body: { url: "https://s3/p2", documentNumber: "X1" } },
+    ]);
+    const onDuoPush = vi.fn();
+    const r = await fetchDocumentsContent(["p1", "open", "p2"], { fetch, download: true, onDuoPush, ...clock() });
+    expect(r).toEqual({
+      ok: true,
+      contents: { p1: { url: "https://s3/p1" }, open: { url: "https://s3/open" }, p2: { url: "https://s3/p2", documentNumber: "X1" } },
+      failed: {},
+    });
+    expect(onDuoPush).toHaveBeenCalledTimes(1);
+    expect(calls[0].path).toBe("/api/documents/approval");
+    expect(JSON.parse(calls[0].init!.body!)).toEqual({ documentIds: ["p1", "open", "p2"] });
+    expect(calls.slice(1).map((c) => [c.path, c.init?.headers ?? null])).toEqual([
+      ["/api/documents/p1/content?download=1", { "X-Document-Approval": "tok" }],
+      ["/api/documents/p1/content?download=1", { "X-Document-Approval": "tok" }],
+      ["/api/documents/open/content?download=1", null],
+      ["/api/documents/p2/content?download=1", { "X-Document-Approval": "tok" }],
+    ]);
+  });
+
+  it("needs no push when none is sensitive, and reports the ones that fail", async () => {
+    const { fetch } = scripted([
+      { status: 200, body: { approval: null } },
+      { status: 200, body: { url: "https://s3/a" } },
+      { status: 404, body: { error: "This document has no file or number" } },
+    ]);
+    const onDuoPush = vi.fn();
+    const r = await fetchDocumentsContent(["a", "b"], { fetch, onDuoPush });
+    expect(r).toEqual({ ok: true, contents: { a: { url: "https://s3/a" } }, failed: { b: "This document has no file or number" } });
+    expect(onDuoPush).not.toHaveBeenCalled();
+  });
+
+  it("stops on a denied push or no answer", async () => {
+    const denied = scripted([
+      { status: 202, body: { approval: "tok", documentIds: ["p1"] } },
+      { status: 403, body: { error: "Duo push deny: Login request denied." } },
+    ]);
+    expect(await fetchDocumentsContent(["p1"], { fetch: denied.fetch, ...clock() })).toEqual({ ok: false, reason: "denied", error: "Duo push deny: Login request denied." });
+    const waiting = scripted([{ status: 202, body: { approval: "tok", documentIds: ["p1"] } }, ...Array.from({ length: 50 }, () => ({ status: 202, body: { status: "waiting" } }))]);
+    expect(await fetchDocumentsContent(["p1"], { fetch: waiting.fetch, timeoutMs: 10_000, ...clock() })).toEqual({ ok: false, reason: "timeout", error: DUO_TIMEOUT_MESSAGE });
   });
 });

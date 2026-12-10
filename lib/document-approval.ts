@@ -1,5 +1,6 @@
-// Proof that a Duo push was sent for one document to one caller, handed
-// back to the client by /api/documents/open and required on the follow-up
+// Proof that a Duo push was sent for one document (or, saving a trip for
+// offline, a set of them: `documentIds`, one push) to one caller, handed
+// back to the client by the approval routes and required on the follow-up
 // call. HMAC-signed so the client can't swap the txid, document or person;
 // expires with the push (5 min).
 
@@ -8,6 +9,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 export interface DocumentApproval {
   txid: string;
   documentId: string;
+  /** One push for several documents (POST /api/documents/approval); includes documentId. */
+  documentIds?: string[];
   sub: string; // Cognito sub of the caller who asked
   exp: number; // epoch ms
 }
@@ -36,7 +39,8 @@ export function verifyApproval(token: string, key: string, expect: { documentId:
   } catch {
     return null;
   }
-  if (a.documentId !== expect.documentId || a.sub !== expect.sub) return null;
+  const covers = a.documentId === expect.documentId || (Array.isArray(a.documentIds) && a.documentIds.includes(expect.documentId));
+  if (!covers || a.sub !== expect.sub) return null;
   if (!(a.exp > (expect.now ?? Date.now()))) return null;
   return a;
 }

@@ -18,4 +18,12 @@ describe("document approval tokens", () => {
     expect(verifyApproval(forged, "k", { documentId: "d2", sub: "u1", now: 1_000 })).toBeNull();
     expect(verifyApproval("junk", "k", { documentId: "d1", sub: "u1", now: 1_000 })).toBeNull();
   });
+
+  it("one push for several documents covers each of them, and only them", () => {
+    const many = signApproval({ txid: "tx2", documentId: "d1", documentIds: ["d1", "d2"], sub: "u1", exp: 2_000 }, "k");
+    expect(verifyApproval(many, "k", { documentId: "d2", sub: "u1", now: 1_000 })?.txid).toBe("tx2");
+    expect(verifyApproval(many, "k", { documentId: "d1", sub: "u1", now: 1_000 })?.txid).toBe("tx2");
+    expect(verifyApproval(many, "k", { documentId: "d3", sub: "u1", now: 1_000 })).toBeNull();
+    expect(verifyApproval(many, "k", { documentId: "d2", sub: "u2", now: 1_000 })).toBeNull();
+  });
 });

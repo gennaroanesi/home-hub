@@ -25,7 +25,7 @@ interface ResponseLike {
 
 export type ContentFetch = (
   path: string,
-  init?: { method?: string; headers?: Record<string, string> }
+  init?: { method?: string; headers?: Record<string, string>; body?: string }
 ) => Promise<ResponseLike>;
 
 export interface FetchDocumentContentOptions {
@@ -104,4 +104,74 @@ export async function fetchDocumentContent(
     return fail(res, res.status === 403 ? "denied" : "error");
   }
   return { ok: false, reason: "timeout", error: DUO_TIMEOUT_MESSAGE };
+}
+
+// ── Several documents, one push ───────────────────────────────────────────
+//
+// Saving a trip on the phone for offline use: POST /api/documents/approval
+// with every document sends ONE Duo push for the sensitive ones; the token
+// it returns opens each of them. The first sensitive one is polled until
+// the push is answered, the rest are fetched once.
+
+export type DocumentsContentResult =
+  | { ok: true; contents: Record<string, DocumentContent>; failed: Record<string, string> }
+  | { ok: false; reason: "denied" | "timeout" | "error"; error: string };
+
+export async function fetchDocumentsContent(
+  documentIds: string[],
+  opts: FetchDocumentContentOptions
+): Promise<DocumentsContentResult> {
+  const {
+    fetch,
+    download = false,
+    onDuoPush,
+    timeoutMs = 90_000,
+    intervalMs = 2000,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    now = Date.now,
+  } = opts;
+  const ids = [...new Set(documentIds)];
+  const contents: Record<string, DocumentContent> = {};
+  const failed: Record<string, string> = {};
+  if (ids.length === 0) return { ok: true, contents, failed };
+  const path = (id: string) => `/api/documents/${id}/content${download ? "?download=1" : ""}`;
+
+  const ask = await fetch("/api/documents/approval", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ documentIds: ids }),
+  });
+  const asked = (await ask.json().catch(() => ({}))) as { approval?: string | null; duoUsername?: string; documentIds?: string[]; error?: string };
+  if (!ask.ok) return { ok: false, reason: "error", error: asked.error ?? `Error ${ask.status}` };
+  const approval = asked.approval ?? null;
+  const gated = new Set(approval ? asked.documentIds ?? [] : []);
+  const headersFor = (id: string) => (approval && gated.has(id) ? { headers: { "X-Document-Approval": approval } } : undefined);
+
+  if (approval && gated.size > 0) {
+    onDuoPush?.(asked.duoUsername);
+    const first = ids.find((id) => gated.has(id))!;
+    const deadline = now() + timeoutMs;
+    let released = false;
+    while (now() < deadline) {
+      await sleep(intervalMs);
+      const res = await fetch(path(first), headersFor(first));
+      if (res.status === 202) continue;
+      if (!res.ok) {
+        const error = (await readDocumentResponse(res)).error ?? `Error ${res.status}`;
+        return { ok: false, reason: res.status === 403 ? "denied" : "error", error };
+      }
+      contents[first] = await res.json();
+      released = true;
+      break;
+    }
+    if (!released) return { ok: false, reason: "timeout", error: DUO_TIMEOUT_MESSAGE };
+  }
+
+  for (const id of ids) {
+    if (contents[id]) continue;
+    const res = await fetch(path(id), headersFor(id));
+    if (res.ok) contents[id] = await res.json();
+    else failed[id] = (await readDocumentResponse(res)).error ?? `Error ${res.status}`;
+  }
+  return { ok: true, contents, failed };
 }
