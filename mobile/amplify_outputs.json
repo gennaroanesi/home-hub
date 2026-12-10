@@ -5276,6 +5276,22 @@
               "attributes": [],
               "isArrayNullable": true
             },
+            "documentIds": {
+              "name": "documentIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
+            "noteIds": {
+              "name": "noteIds",
+              "isArray": true,
+              "type": "ID",
+              "isRequired": false,
+              "attributes": [],
+              "isArrayNullable": true
+            },
             "legs": {
               "name": "legs",
               "isArray": true,

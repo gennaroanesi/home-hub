@@ -10,6 +10,8 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { LegRow, ReservationRow, TripHeader } from "./TripRows";
 import { OfflineFileViewer, type ViewedFile } from "./OfflineFileViewer";
+import { NotesText } from "./NotesField";
+import { NotePageView } from "./NotePageView";
 import {
   offlineDocumentNumber,
   offlineFileUri,
@@ -27,6 +29,7 @@ export function OfflineTripView({ pack, reason }: { pack: OfflineTripPack; reaso
   const [ticks, setTicks] = useState<QueuedTick[]>([]);
   const [open, setOpen] = useState<string | null>(pack.checklists[0]?.id ?? null);
   const [packOpen, setPackOpen] = useState(false);
+  const [artifactOpen, setArtifactOpen] = useState<string | null>(null);
   const [viewing, setViewing] = useState<ViewedFile | null>(null);
   const [numbers, setNumbers] = useState<Record<string, string>>({});
 
@@ -211,6 +214,31 @@ export function OfflineTripView({ pack, reason }: { pack: OfflineTripPack; reaso
         </View>
       )}
 
+      {(pack.artifacts ?? []).length > 0 && <Text style={styles.sectionLabel}>Artifacts</Text>}
+      {(pack.artifacts ?? []).map((a) => {
+        const isOpen = artifactOpen === a.id;
+        return (
+          <View key={a.id} style={styles.card}>
+            <Pressable onPress={() => setArtifactOpen(isOpen ? null : a.id)} style={styles.cardHeader}>
+              <Ionicons name={isOpen ? "chevron-down" : "chevron-forward"} size={16} color="#999" />
+              <Text style={styles.cardTitle} numberOfLines={1}>
+                {a.title ?? (a.format === "PAGE" ? "Page" : "Untitled")}
+              </Text>
+            </Pressable>
+            {isOpen &&
+              (a.format === "PAGE" ? (
+                <View style={styles.page}>
+                  <NotePageView noteId={a.id} html={a.content} pageState={a.pageState ?? null} readOnly />
+                </View>
+              ) : (
+                <View style={styles.markdown}>
+                  <NotesText content={a.content} />
+                </View>
+              ))}
+          </View>
+        );
+      })}
+
       {attachments.length > 0 && (
         <>
           <Text style={styles.sectionLabel}>Files</Text>
@@ -249,6 +277,8 @@ const styles = StyleSheet.create({
   itemRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 8 },
   itemText: { flex: 1, fontSize: 15, color: "#222" },
   itemDone: { color: "#aaa", textDecorationLine: "line-through" },
+  page: { height: 520, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "#eee" },
+  markdown: { paddingHorizontal: 14, paddingBottom: 12 },
   lookRow: { paddingHorizontal: 14, paddingVertical: 6 },
   fileRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
   fileMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 12 },

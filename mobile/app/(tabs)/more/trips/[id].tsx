@@ -32,6 +32,7 @@ import { TripReservationFormModal } from "../../../../components/TripReservation
 import { type Trip, type TripLeg, type TripReservation } from "../../../../lib/trip";
 import { LegRow, ReservationRow, TripHeader } from "../../../../components/TripRows";
 import { OfflineTripCard } from "../../../../components/OfflineTripCard";
+import { TripLinksSection } from "../../../../components/TripLinksSection";
 import { OfflineTripView } from "../../../../components/OfflineTripView";
 import { loadOfflinePack } from "../../../../lib/trip-offline";
 import { onlineNow } from "../../../../lib/use-online";
@@ -259,7 +260,8 @@ export default function TripDetail() {
               participantIds: (data.trip.participantIds ?? []).filter((x): x is string => !!x),
             })}
           />
-          <LinkedNotesSection parentType="TRIP" parentId={data.trip.id} />
+          <LinkedNotesSection parentType="TRIP" parentId={data.trip.id} title="Artifacts" />
+          <TripLinksSection tripId={data.trip.id} onChanged={() => void load()} />
 
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionLabel}>Files</Text>

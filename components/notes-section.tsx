@@ -19,6 +19,7 @@ import { FaPen, FaPlus, FaStickyNote, FaTrash } from "react-icons/fa";
 
 import { NoteModal, type NoteParentType } from "@/components/note-modal";
 import type { Schema } from "@/amplify/data/resource";
+import { callOp } from "@/lib/ops-client";
 import { NotePageFrame } from "@/components/note-page-frame";
 import { isPageNote } from "@/lib/note-page";
 
@@ -37,7 +38,7 @@ interface NotesSectionProps {
   parentType: NoteParentType;
   /** ID of the parent record. */
   parentId: string | null | undefined;
-  /** Optional heading override. Defaults to "Notes". */
+  /** Optional heading override. Defaults to "Artifacts". */
   title?: string;
   /**
    * If `parentId` is falsy when "+ Add" is clicked, this callback is
@@ -50,7 +51,7 @@ interface NotesSectionProps {
 export function NotesSection({
   parentType,
   parentId,
-  title = "Notes",
+  title = "Artifacts",
   onBeforeAdd,
 }: NotesSectionProps) {
   const [notes, setNotes] = useState<Note[]>([]);
@@ -103,8 +104,9 @@ export function NotesSection({
   }
 
   async function handleDelete(n: Note) {
-    if (!confirm("Delete this note?")) return;
-    await client.models.homeNote.delete({ id: n.id });
+    if (!confirm("Delete this artifact?")) return;
+    const r = await callOp(client, "delete_note", { noteId: n.id });
+    if ("error" in r) return void alert(r.error);
     setNotes((prev) => prev.filter((x) => x.id !== n.id));
   }
 
@@ -136,7 +138,7 @@ export function NotesSection({
           startContent={<FaPlus size={10} />}
           onPress={openCreate}
         >
-          Add note
+          New artifact
         </Button>
       </div>
 

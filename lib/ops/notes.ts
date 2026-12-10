@@ -90,7 +90,7 @@ export const listNotes = defineOp({
   domain: "notes",
   access: "read",
   description:
-    "Search the household's notes, with their full markdown content: most recently edited first, or best match first with a query. Notes are standalone (lists and reference info, e.g. a list of clothing stores) or attached to a task, event, trip, medical visit or health provider. Each is the household's (owners empty) or belongs to some members. Answers 'what's on my clothing stores list?', 'do we have a note about the wifi?', 'what notes are on the Seattle trip?'. personId / personName narrows to that person's notes plus the household's (for 'my notes', pass the speaker). Use query to find a note by words in its title or content (every word must appear; case and accents ignored; title matches rank first, and each result carries a snippet); use it before save_note to get the noteId.",
+    "Search the household's artifacts (what the app calls notes and pages; the household says 'artifacts'), with their full markdown content: most recently edited first, or best match first with a query. Notes are standalone (lists and reference info, e.g. a list of clothing stores) or attached to a task, event, trip, medical visit or health provider. Each is the household's (owners empty) or belongs to some members. Answers 'what's on my clothing stores list?', 'do we have a note about the wifi?', 'what notes are on the Seattle trip?' (a trip's include the ones linked to it). personId / personName narrows to that person's notes plus the household's (for 'my notes', pass the speaker). Use query to find a note by words in its title or content (every word must appear; case and accents ignored; title matches rank first, and each result carries a snippet); use it before save_note to get the noteId.",
   input: z.object({
     noteId: z.string().optional().describe("Return just this note."),
     query: z.string().optional().describe("Words that must all appear in the title or content (any order, case and accents ignored)."),
@@ -114,10 +114,17 @@ export const listNotes = defineOp({
   async run(ctx, input) {
     const folks = await household(ctx);
     const person = input.personId ? memberById(folks, input.personId) : input.personName ? memberByName(folks, input.personName) : null;
+    // A trip's artifacts include those linked to it (homeTrip.noteIds, set_trip_links).
+    const linked = new Set<string>(
+      input.parentType === "TRIP" && input.parentId
+        ? (((await ctx.client.models.homeTrip.get({ id: input.parentId })).data?.noteIds ?? []) as (string | null)[]).filter((x): x is string => !!x)
+        : [],
+    );
     const out = (await allNotes(ctx)).filter((n) => {
       if (input.noteId && n.id !== input.noteId) return false;
       if (person && !noteVisibleTo(n, person.id)) return false;
       if (input.standalone && n.parentId) return false;
+      if (linked.has(n.id)) return true;
       if (input.parentType && n.parentType !== input.parentType) return false;
       return !(input.parentId && n.parentId !== input.parentId);
     });
@@ -139,7 +146,7 @@ export const saveNote = defineOp({
   domain: "notes",
   access: "write",
   description:
-    "Create a note or change one. A note is markdown, or with format 'page' a self-contained interactive HTML page (like a Claude artifact: HTML + CSS + JS in one file, libraries only from cdnjs / jsdelivr / unpkg; it has no network or app access, but its localStorage, or window.hh.state + hh.save(obj), is saved on the note so checkboxes and inputs keep their values; up to 350 KB). Use a page for charts, trackers, calculators or rich layouts the person asks for; when asked to update one with new data, rewrite its content. Without noteId it creates a note (content required), standalone unless parentType and parentId are given. With noteId it updates what's given: appendText adds a new line at the end, which is how to add to a list without retyping it; content replaces the whole note; title renames it (null clears it); ownerNames / ownerPersonIds says whose it is (replaces the owners; [] or ['household'] makes it the household's, which is the default on create; 'both' = the adults). On create it refuses a standalone note whose title already exists for the same people and returns that note; add to it with noteId and appendText, or pass allowDuplicate. For 'add X to my Y list': find the note with list_notes, then call this with noteId and appendText (e.g. '- X' for a bullet list). Content is markdown.",
+    "Create an artifact (a note) or change one. An artifact is markdown, or with format 'page' a self-contained interactive HTML page (like a Claude artifact: HTML + CSS + JS in one file, libraries only from cdnjs / jsdelivr / unpkg; it has no network or app access, but its localStorage, or window.hh.state + hh.save(obj), is saved on the note so checkboxes and inputs keep their values; up to 350 KB). Use a page for charts, trackers, calculators or rich layouts the person asks for; when asked to update one with new data, rewrite its content. Without noteId it creates a note (content required), standalone unless parentType and parentId are given. With noteId it updates what's given: appendText adds a new line at the end, which is how to add to a list without retyping it; content replaces the whole note; title renames it (null clears it); ownerNames / ownerPersonIds says whose it is (replaces the owners; [] or ['household'] makes it the household's, which is the default on create; 'both' = the adults). On create it refuses a standalone note whose title already exists for the same people and returns that note; add to it with noteId and appendText, or pass allowDuplicate. For 'add X to my Y list': find the note with list_notes, then call this with noteId and appendText (e.g. '- X' for a bullet list). Content is markdown.",
   input: z.object({
     noteId: z.string().optional().describe("Note to update. Leave out to create."),
     title: z.string().nullable().optional().describe("Optional headline."),

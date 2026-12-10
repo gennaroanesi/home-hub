@@ -3,6 +3,7 @@ import {
   formatSavedAgo,
   keepSensitiveFiles,
   localFileName,
+  offlineDocumentIds,
   packExpired,
   queueTick,
   shouldAutoSave,
@@ -26,6 +27,13 @@ describe("tripDocumentChoices", () => {
     const { offered, picked } = tripDocumentChoices(docs, trip);
     expect(offered.map((d) => d.id)).toEqual(["pass-old", "pass-me", "ins", "deed", "ge-other"]);
     expect(picked).toEqual(["pass-me", "ins"]);
+  });
+
+  it("starts from the documents linked to the trip when there are some", () => {
+    const { offered, picked } = tripDocumentChoices(docs, { ...trip, documentIds: ["deed", "ge-other"] });
+    expect(picked).toEqual(["deed", "ge-other"]);
+    expect(offered.slice(0, 2).map((d) => d.id)).toEqual(["deed", "ge-other"]);
+    expect(offlineDocumentIds(["pass-me"], { documentIds: ["deed", null, "pass-me"] })).toEqual(["pass-me", "deed"]);
   });
 
   it("takes anyone's travel documents when the trip names nobody", () => {

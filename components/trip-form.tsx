@@ -14,6 +14,7 @@ import { PeoplePicker } from "@/components/people-picker";
 import { ChecklistPanel } from "@/components/checklist-panel";
 import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
+import { TripLinksSection } from "@/components/trip-links-section";
 import { buildReminderDefaultsForTrip } from "@/lib/reminder-defaults";
 import { ensureTripPrepQuietly } from "@/lib/trip-prep";
 import { callOp } from "@/lib/ops-client";
@@ -363,6 +364,12 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
           }
         />
       </div>
+
+      {form.id && (
+        <div className="border-t border-default-200 pt-4">
+          <TripLinksSection tripId={form.id} />
+        </div>
+      )}
 
       {/* ── Legs editor ────────────────────────────────────────────────── */}
       <div className="border-t border-default-200 pt-4">

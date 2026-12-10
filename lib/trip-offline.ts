@@ -67,6 +67,21 @@ export interface OfflineTripPack {
   checklists: OfflineChecklist[];
   packList: OfflinePackList | null;
   files: OfflineFile[];
+  /** The trip's artifacts (its own notes and the linked ones), text as saved. */
+  artifacts?: OfflineArtifact[];
+}
+
+export interface OfflineArtifact {
+  id: string;
+  title: string | null;
+  format: "MARKDOWN" | "PAGE";
+  content: string;
+  pageState?: unknown;
+}
+
+/** Every document to save: the ones picked plus the ones linked to the trip. */
+export function offlineDocumentIds(picked: string[], trip: { documentIds?: (string | null)[] | null }): string[] {
+  return [...new Set([...picked, ...(trip.documentIds ?? []).filter((x): x is string => !!x)])];
 }
 
 // ── Default document picks ────────────────────────────────────────────────
@@ -85,15 +100,24 @@ export interface PickableDocument {
 const TRAVEL_TYPES = new Set(["ID", "TRAVEL"]);
 
 /**
- * Documents offered for a trip, travel ones first: IDs and travel documents
+ * Documents offered for a trip. With documents linked to the trip, those
+ * (and only those start ticked). Otherwise travel ones first: IDs and travel documents
  * of the trip's people (anyone's when the trip names nobody) and the
  * household's travel documents. `picked` is what starts ticked: those of
  * them that haven't expired before the trip ends.
  */
 export function tripDocumentChoices(
   docs: PickableDocument[],
-  trip: { startDate: string; endDate: string; participantIds?: (string | null)[] | null },
+  trip: { startDate: string; endDate: string; participantIds?: (string | null)[] | null; documentIds?: (string | null)[] | null },
 ): { offered: PickableDocument[]; picked: string[] } {
+  // Documents linked to the trip (set_trip_links) win: they're offered
+  // first and are what starts ticked.
+  const linked = (trip.documentIds ?? []).filter((x): x is string => !!x);
+  if (linked.length > 0) {
+    const has = new Set(linked);
+    const offered = [...docs].sort((a, b) => Number(has.has(b.id)) - Number(has.has(a.id)) || a.title.localeCompare(b.title));
+    return { offered, picked: offered.filter((d) => has.has(d.id)).map((d) => d.id) };
+  }
   const people = new Set((trip.participantIds ?? []).filter((x): x is string => !!x));
   const forTrip = (d: PickableDocument) =>
     TRAVEL_TYPES.has(d.type ?? "") &&

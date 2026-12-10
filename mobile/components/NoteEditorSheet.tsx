@@ -60,7 +60,7 @@ export function NoteEditorSheet({
 
   const toggle = (id: string) => setOwners(owners.includes(id) ? owners.filter((x) => x !== id) : [...owners, id]);
   return (
-    <FormSheet visible title={note.id ? "Edit note" : "New note"} onClose={onClose} onSave={() => void save()} busy={busy} canSave={isPage || !!content.trim()}>
+    <FormSheet visible title={note.id ? "Edit artifact" : "New artifact"} onClose={onClose} onSave={() => void save()} busy={busy} canSave={isPage || !!content.trim()}>
       <Field label="Title (optional)">
         <Input value={title} onChangeText={setTitle} placeholder="WiFi password, packing list, …" autoFocus={!note.id} />
       </Field>
@@ -75,7 +75,7 @@ export function NoteEditorSheet({
       {isPage ? (
         <Text style={fs.muted}>This note is an interactive page: change its content on the web, or ask Janet to update it.</Text>
       ) : (
-      <Field label="Note" hint="Markdown: # heading, - list, - [ ] checkbox, **bold**">
+      <Field label="Text" hint="Markdown: # heading, - list, - [ ] checkbox, **bold**">
         <TextInput
           value={content}
           onChangeText={setContent}

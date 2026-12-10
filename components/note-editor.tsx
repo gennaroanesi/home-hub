@@ -73,7 +73,7 @@ export function NoteEditor({ editing, parentType, parentId, height = 360, autoFo
 
   async function save() {
     if (!content.trim()) {
-      addToast({ title: "Note can't be empty", color: "warning" });
+      addToast({ title: "Artifact can't be empty", color: "warning" });
       return;
     }
     if (page) {
@@ -95,7 +95,7 @@ export function NoteEditor({ editing, parentType, parentId, height = 360, autoFo
             ...(parentId ? { parentId } : {}),
           });
       if ("error" in r) throw new Error(r.error);
-      addToast({ title: editing ? "Note updated" : "Note saved", color: "success" });
+      addToast({ title: editing ? "Artifact updated" : "Artifact saved", color: "success" });
       onSaved?.(r.result.note.id);
     } catch (err) {
       addToast({ title: "Save failed", description: err instanceof Error ? err.message : String(err), color: "danger" });
@@ -131,7 +131,7 @@ export function NoteEditor({ editing, parentType, parentId, height = 360, autoFo
       {page ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-default-500">
-            A self-contained HTML page (like a Claude artifact): paste it below or open an .html file. It runs in a sandbox with no access to the app; what it keeps in localStorage is saved on the note. Or ask Janet to make or update one.
+            A self-contained HTML page (like a Claude artifact): paste it below or open an .html file. It runs in a sandbox with no access to the app; what it keeps in localStorage is saved on the artifact. Or ask Janet to make or update one.
           </p>
           <div className="flex gap-2 items-center">
             <Button as="label" size="sm" variant="flat" className="cursor-pointer">

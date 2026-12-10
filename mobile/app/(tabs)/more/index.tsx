@@ -98,7 +98,7 @@ const FEATURE_SECTIONS: { label: string; rows: FeatureRow[] }[] = [
     label: "Files",
     rows: [
       { label: "Documents", icon: "document-text-outline", route: "/more/documents" },
-      { label: "Notes", icon: "document-outline", route: "/more/notes" },
+      { label: "Artifacts", icon: "document-outline", route: "/more/notes" },
       { label: "Attachments", icon: "attach-outline", route: "/more/attachments" },
     ],
   },

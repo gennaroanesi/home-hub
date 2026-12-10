@@ -113,7 +113,7 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Files",
     items: [
       { name: "Documents", href: "/documents", icon: FaFileAlt },
-      { name: "Notes", href: "/notes", icon: FaStickyNote },
+      { name: "Artifacts", href: "/notes", icon: FaStickyNote },
       { name: "Attachments", href: "/attachments", icon: FaPaperclip },
     ],
   },

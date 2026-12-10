@@ -30,6 +30,7 @@ import { NoteEditor, type NoteParentType } from "@/components/note-editor";
 import { NotePageFrame } from "@/components/note-page-frame";
 import { isPageNote } from "@/lib/note-page";
 import type { Schema } from "@/amplify/data/resource";
+import { callOp } from "@/lib/ops-client";
 import { householdMembers } from "@/lib/household";
 import { listAllPages } from "@/lib/list-all";
 import { noteOwnerIds, noteOwnerLabel, noteVisibleTo } from "@/lib/note-owners";
@@ -165,8 +166,9 @@ export default function NotesPage() {
   }
 
   async function handleDelete(n: Note) {
-    if (!confirm("Delete this note?")) return;
-    await client.models.homeNote.delete({ id: n.id });
+    if (!confirm("Delete this artifact?")) return;
+    const r = await callOp(client, "delete_note", { noteId: n.id });
+    if ("error" in r) return void alert(r.error);
     setNotes((prev) => prev.filter((x) => x.id !== n.id));
   }
 
@@ -191,7 +193,7 @@ export default function NotesPage() {
             <div>
               <h1 className="text-2xl font-bold flex items-center gap-2">
                 <FaStickyNote className="text-default-500" />
-                Notes
+                Artifacts
               </h1>
               <p className="text-xs text-default-500">
                 {filtered.length} of {notes.length} notes
@@ -204,7 +206,7 @@ export default function NotesPage() {
             startContent={<FaPlus size={10} />}
             onPress={openCreate}
           >
-            Add note
+            New artifact
           </Button>
         </div>
 
@@ -260,11 +262,11 @@ export default function NotesPage() {
           <Card>
             <CardBody className="text-center py-10 text-default-500">
               <p className="text-sm">
-                {notes.length === 0 ? "No notes yet." : "No notes match your search."}
+                {notes.length === 0 ? "No artifacts yet." : "No artifacts match your search."}
               </p>
               {notes.length === 0 && (
                 <p className="text-xs text-default-400 mt-1">
-                  Tap "Add note" above, or open a task / event / trip and add one
+                  Tap "New artifact" above, or open a task / event / trip and add one
                   there.
                 </p>
               )}
@@ -275,7 +277,7 @@ export default function NotesPage() {
         {onlyNote && (
           <div className="mb-2">
             <Button size="sm" variant="flat" onPress={() => setOnlyNote(null)}>
-              Show all notes
+              Show all artifacts
             </Button>
           </div>
         )}

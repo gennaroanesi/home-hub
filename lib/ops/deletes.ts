@@ -16,6 +16,7 @@ import { cascadeDeleteNotesFor } from "../note-parent";
 import { inHousehold } from "../people";
 import { cascadeDeleteRemindersFor } from "../reminder-parent";
 import type { OpContext } from "./context";
+import { dropTripLinks } from "./trip-links";
 import { OpError, defineOp } from "./define";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -92,6 +93,21 @@ async function mustGet(ctx: OpContext, model: string, id: string, what: string):
 
 const Done = z.object({ deleted: z.object({ id: z.string(), name: z.string().nullable() }) });
 
+export const deleteNote = defineOp({
+  name: "delete_note",
+  domain: "notes",
+  access: "write",
+  description: "Delete an artifact (a note or page) for good; it also leaves the trips it was linked to. Confirm with the user first.",
+  input: z.object({ noteId: z.string() }),
+  output: Done,
+  async run(ctx, { noteId }) {
+    const note = await mustGet(ctx, "homeNote", noteId, "artifact");
+    await dropTripLinks(ctx, { noteId });
+    await deleteRow(ctx, "homeNote", noteId);
+    return { deleted: { id: noteId, name: note.title ?? null } };
+  },
+});
+
 export const deleteTrip = defineOp({
   name: "delete_trip",
   domain: "trips",
@@ -143,6 +159,7 @@ export const deleteDocument = defineOp({
   async run(ctx, { documentId }) {
     const doc = await mustGet(ctx, "homeDocument", documentId, "document");
     await deleteChecklistsFor(ctx, documentId);
+    await dropTripLinks(ctx, { documentId });
     await deleteRow(ctx, "homeDocument", documentId);
     const fileDeleted = await deleteFile(ctx, doc.s3Key);
     return { deleted: { id: documentId, name: doc.title ?? null }, fileDeleted };
@@ -594,6 +611,7 @@ export const deleteWardrobeItems = defineOp({
 });
 
 export const deleteOps = [
+  deleteNote,
   deleteCameraEvent,
   deleteCameraVisitor,
   deleteBusiness,

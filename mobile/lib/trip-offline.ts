@@ -32,7 +32,9 @@ import {
   documentFileName,
   keepSensitiveFiles,
   localFileName,
+  offlineDocumentIds,
   queueTick,
+  type OfflineArtifact,
   type OfflineChecklist,
   type OfflineFile,
   type OfflinePackList,
@@ -184,7 +186,7 @@ export async function saveTripOffline(tripId: string, opts: SaveOptions): Promis
     )
   ).flat();
 
-  const packList = await loadPackList(tripId);
+  const [packList, artifacts] = await Promise.all([loadPackList(tripId), loadArtifacts(tripId)]);
 
   // Write into a fresh folder next to the old one, then swap, so a failed
   // save leaves the previous copy in place.
@@ -218,8 +220,8 @@ export async function saveTripOffline(tripId: string, opts: SaveOptions): Promis
     files.push(file);
   }
 
-  // Vault documents.
-  const wanted = [...new Set(opts.documentIds)];
+  // Vault documents: the ones picked here plus every one linked to the trip.
+  const wanted = offlineDocumentIds(opts.documentIds, trip as { documentIds?: (string | null)[] | null });
   if (wanted.length) {
     const all = await listTripDocuments();
     const docs = wanted.map((id) => all.find((d) => d.id === id)).filter((d): d is NonNullable<typeof d> => !!d);
@@ -296,7 +298,8 @@ export async function saveTripOffline(tripId: string, opts: SaveOptions): Promis
     version: OFFLINE_PACK_VERSION,
     tripId,
     savedAt: new Date().toISOString(),
-    documentIds: wanted,
+    // What the person picked; documents linked to the trip are added on every save.
+    documentIds: [...new Set(opts.documentIds)],
     auto: opts.auto ?? false,
     trip,
     legs,
@@ -304,6 +307,7 @@ export async function saveTripOffline(tripId: string, opts: SaveOptions): Promis
     checklists: offlineLists,
     packList,
     files,
+    artifacts,
   };
   new File(staging, PACK_FILE).write(JSON.stringify(pack));
   if (dir.exists) dir.delete();
@@ -344,6 +348,22 @@ async function loadPackList(tripId: string): Promise<OfflinePackList | null> {
     };
   } catch {
     return null;
+  }
+}
+
+async function loadArtifacts(tripId: string): Promise<OfflineArtifact[]> {
+  try {
+    const r = await callOp("list_notes", { parentType: "TRIP", parentId: tripId, withPageState: true, limit: 100 });
+    if ("error" in r) return [];
+    return r.result.notes.map((n) => ({
+      id: n.id,
+      title: n.title ?? null,
+      format: n.format === "page" ? "PAGE" : "MARKDOWN",
+      content: n.content,
+      pageState: n.pageState ?? null,
+    }));
+  } catch {
+    return [];
   }
 }
 

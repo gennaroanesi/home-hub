@@ -34,7 +34,7 @@ export function NoteModal({ isOpen, onOpenChange, parentType, parentId, editing,
       <ModalContent>
         {(onClose) => (
           <>
-            <ModalHeader>{editing ? "Edit note" : "New note"}</ModalHeader>
+            <ModalHeader>{editing ? "Edit artifact" : "New artifact"}</ModalHeader>
             <ModalBody className="pb-4">
               {/* Keyed so each open starts from the note as saved. */}
               <NoteEditor

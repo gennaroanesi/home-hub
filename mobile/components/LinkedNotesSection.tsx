@@ -12,7 +12,6 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "rea
 import { Ionicons } from "@expo/vector-icons";
 
 import { callOp, type OpCallResult } from "../lib/ops";
-import { getClient } from "../lib/amplify";
 import { usePeople } from "../lib/use-people";
 import { NoteEditorSheet, type EditableNote, type NoteParentType } from "./NoteEditorSheet";
 import { notePreview, noteText } from "../../lib/note-search";
@@ -26,11 +25,11 @@ export interface LinkedNotesSectionProps {
   parentType: NoteParentType;
   /** The saved record's id; nothing renders without one. */
   parentId: string | null | undefined;
-  /** Heading; "Notes" by default. */
+  /** Heading; "Artifacts" by default. */
   title?: string;
 }
 
-export function LinkedNotesSection({ parentType, parentId, title = "Notes" }: LinkedNotesSectionProps) {
+export function LinkedNotesSection({ parentType, parentId, title = "Artifacts" }: LinkedNotesSectionProps) {
   const { people } = usePeople();
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,14 +48,14 @@ export function LinkedNotesSection({ parentType, parentId, title = "Notes" }: Li
   }, [load]);
 
   function confirmDelete(n: Note) {
-    Alert.alert("Delete this note?", n.title ?? undefined, [
+    Alert.alert("Delete this artifact?", n.title ?? undefined, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const r = await getClient().models.homeNote.delete({ id: n.id });
-          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          const r = await callOp("delete_note", { noteId: n.id });
+          if ("error" in r) return Alert.alert("Couldn't delete", r.error);
           setNotes((prev) => (prev ?? []).filter((x) => x.id !== n.id));
         },
       },
@@ -74,7 +73,7 @@ export function LinkedNotesSection({ parentType, parentId, title = "Notes" }: Li
         </Text>
         <Pressable onPress={() => setEditing({ parentType, parentId })} hitSlop={8} style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}>
           <Ionicons name="add" size={14} color={ACCENT} />
-          <Text style={styles.addText}>Add note</Text>
+          <Text style={styles.addText}>New artifact</Text>
         </Pressable>
       </View>
 

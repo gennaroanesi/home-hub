@@ -25,8 +25,10 @@ function setup(notes: any[] = []) {
     },
   };
   const homePerson = { list: async () => ({ data: people, nextToken: null }) };
+  // Trips without linked artifacts (list_notes for a trip reads its noteIds).
+  const homeTrip = { get: async ({ id }: any) => ({ data: { id, noteIds: [] } }) };
   const ctx: OpContext = {
-    client: { models: { homeNote, homePerson } },
+    client: { models: { homeNote, homePerson, homeTrip } },
     storage: { storeFromUrl: async () => "", copyUpload: async () => "" },
     actor: { via: "whatsapp", personName: "Gennaro" },
   };

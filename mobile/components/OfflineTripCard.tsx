@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { listTripDocuments, loadOfflinePack, removeOfflinePack, saveTripOffline } from "../lib/trip-offline";
 import { documentIsSensitive } from "../../lib/documents";
-import { formatSavedAgo, tripDocumentChoices, type OfflineTripPack, type PickableDocument } from "../../lib/trip-offline";
+import { formatSavedAgo, offlineDocumentIds, tripDocumentChoices, type OfflineTripPack, type PickableDocument } from "../../lib/trip-offline";
 
 const ACCENT = "#735f55";
 
@@ -19,6 +19,7 @@ interface TripLike {
   startDate: string;
   endDate: string;
   participantIds?: (string | null)[] | null;
+  documentIds?: (string | null)[] | null;
 }
 
 export function OfflineTripCard({ trip }: { trip: TripLike }) {
@@ -81,7 +82,7 @@ function OfflineTripSheet({
       .then((all) => {
         const choice = tripDocumentChoices(all, trip);
         setDocs(choice.offered);
-        setPicked(new Set(pack ? pack.documentIds : choice.picked));
+        setPicked(new Set(pack ? offlineDocumentIds(pack.documentIds, trip) : choice.picked));
       })
       .catch((e) => {
         setDocs([]);
@@ -128,7 +129,7 @@ function OfflineTripSheet({
     ]);
   }
 
-  const sensitivePicked = (docs ?? []).filter((d) => picked.has(d.id) && documentIsSensitive(d)).length;
+  const sensitivePicked = (docs ?? []).filter((d) => (picked.has(d.id) || (trip.documentIds ?? []).includes(d.id)) && documentIsSensitive(d)).length;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -142,7 +143,7 @@ function OfflineTripSheet({
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
           <Text style={styles.help}>
-            Saves the trip, its flights and hotels, checklists, your pack list, the files attached to them and the documents you tick here on this
+            Saves the trip, its flights and hotels, checklists, artifacts, your pack list, the files attached to them and the documents ticked here on this
             phone. It refreshes on its own while you're online and is deleted the day after the trip ends. Checklist ticks made offline are sent when
             you're back online.
           </Text>
@@ -154,15 +155,18 @@ function OfflineTripSheet({
           ) : (
             <View style={styles.list}>
               {docs.map((d, i) => {
-                const on = picked.has(d.id);
+                // Documents linked to the trip are always saved (unlink them on the trip to leave them out).
+                const linked = (trip.documentIds ?? []).includes(d.id);
+                const on = linked || picked.has(d.id);
                 const saved = pack?.files.find((f) => f.documentId === d.id);
                 return (
-                  <Pressable key={d.id} onPress={() => toggle(d.id)} style={[styles.row, i < docs.length - 1 && styles.divider]} disabled={busy}>
+                  <Pressable key={d.id} onPress={() => toggle(d.id)} style={[styles.row, i < docs.length - 1 && styles.divider]} disabled={busy || linked}>
                     <Ionicons name={on ? "checkbox" : "square-outline"} size={22} color={on ? ACCENT : "#bbb"} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.rowTitle}>{d.title}</Text>
                       <Text style={styles.meta}>
                         {[
+                          linked ? "Linked to the trip" : null,
                           documentIsSensitive(d) ? "Sensitive · Face ID offline" : null,
                           d.expiresDate ? (d.expiresDate < trip.endDate ? `expires ${d.expiresDate}, before the trip ends` : `expires ${d.expiresDate}`) : null,
                           saved ? (saved.localName || saved.hasNumber ? "saved" : saved.error ?? "not saved") : null,

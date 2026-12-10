@@ -36,7 +36,7 @@ import { PeoplePicker } from "@/components/people-picker";
 import { ChecklistPanel } from "@/components/checklist-panel";
 import { listAllPages } from "@/lib/list-all";
 import { callOp } from "@/lib/ops-client";
-import { documentIsSensitive } from "@/lib/documents";
+import { documentIsSensitive, needsLooseningApproval } from "@/lib/documents";
 import { fetchDocumentContent, readDocumentResponse } from "@/lib/document-content";
 import { resolveCurrentPerson } from "@/lib/current-person";
 import type { Schema } from "@/amplify/data/resource";
@@ -410,8 +410,9 @@ export default function DocumentsPage() {
       addToast({ title: "Personal documents need an owner", color: "warning" });
       return;
     }
-    // Loosening protection (now opens without Duo) needs a Duo push first.
-    const loosening = !form.isSensitive && (!editingDoc || documentIsSensitive(editingDoc));
+    // Loosening an existing document's protection (now opens without Duo)
+    // needs a Duo push first; a new one saved not sensitive doesn't.
+    const loosening = needsLooseningApproval(editingDoc, form.isSensitive);
     if (loosening && !myDuoUsername) {
       addToast({ title: "Duo not linked", description: "Marking a document not sensitive needs Duo. Link it in /security first.", color: "warning" });
       return;
@@ -821,9 +822,9 @@ export default function DocumentsPage() {
                   <span className="block text-xs text-default-500">
                     {form.isSensitive
                       ? "Opening the file or number needs Duo approval (Face ID on the phone)."
-                      : editingDoc && !documentIsSensitive(editingDoc)
-                      ? "Opens without Duo, on the web, the phone and from Janet."
-                      : "Opens without Duo, on the web, the phone and from Janet. Saving asks for a Duo push."}
+                      : needsLooseningApproval(editingDoc, false)
+                      ? "Opens without Duo, on the web, the phone and from Janet. Saving asks for a Duo push."
+                      : "Opens without Duo, on the web, the phone and from Janet."}
                   </span>
                 </Switch>
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">

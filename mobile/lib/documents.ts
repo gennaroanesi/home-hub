@@ -8,7 +8,7 @@
 import type { Schema } from "../../amplify/data/resource";
 import { type Person } from "./use-people";
 
-export { documentIsSensitive } from "../../lib/documents";
+export { documentIsSensitive, needsLooseningApproval } from "../../lib/documents";
 export {
   fetchDocumentContent,
   readDocumentResponse,

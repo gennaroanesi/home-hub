@@ -41,6 +41,7 @@ import {
   type Document,
   type DocumentType,
   documentIsSensitive,
+  needsLooseningApproval,
 } from "../lib/documents";
 import {
   approveMarkNotSensitive,
@@ -200,10 +201,10 @@ export function DocumentFormModal({
       }
     }
 
-    // Loosening protection (now opens without Duo) needs a Duo push
-    // first, like the web. A new doc saved not sensitive counts too;
-    // turning it back on needs nothing.
-    const loosening = !isSensitive && (!doc || documentIsSensitive(doc));
+    // Loosening an existing document's protection (now opens without Duo)
+    // needs a Duo push first, like the web; a new one saved not sensitive
+    // and turning it back on need nothing.
+    const loosening = needsLooseningApproval(doc, isSensitive);
 
     setBusy(true);
     try {
@@ -454,9 +455,9 @@ export function DocumentFormModal({
           <Text style={styles.hint}>
             {isSensitive
               ? "Opening the file or number needs Face ID and a Duo push."
-              : doc && !documentIsSensitive(doc)
-                ? "Opens without Face ID or Duo, here, on the web and from Janet."
-                : "Opens without Face ID or Duo, here, on the web and from Janet. Saving asks for a Duo push."}
+              : needsLooseningApproval(doc, false)
+                ? "Opens without Face ID or Duo, here, on the web and from Janet. Saving asks for a Duo push."
+                : "Opens without Face ID or Duo, here, on the web and from Janet."}
           </Text>
 
           {uploading && (

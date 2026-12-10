@@ -962,6 +962,11 @@ const schema = a
         destination: locationCustomType,
         notes: a.string(),
         participantIds: a.id().array(), // FK array → homePerson.id
+        // Vault documents (homeDocument) and artifacts (homeNote) linked to
+        // the trip, beyond the notes whose parent it is: set_trip_links
+        // (lib/ops/trip-links.ts); the delete ops drop removed ids.
+        documentIds: a.id().array(),
+        noteIds: a.id().array(),
         legs: a.hasMany("homeTripLeg", "tripId"),
         reservations: a.hasMany("homeTripReservation", "tripId"),
       })

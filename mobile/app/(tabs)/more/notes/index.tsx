@@ -50,7 +50,7 @@ export default function NotesList() {
 
   return (
     <SafeAreaView style={fs.screen} edges={["top"]}>
-      <FinanceHeader title="Notes" right={<HeaderButton icon="add" onPress={() => setCreating(true)} />} />
+      <FinanceHeader title="Artifacts" right={<HeaderButton icon="add" onPress={() => setCreating(true)} />} />
       <View style={{ paddingHorizontal: 16, gap: 8, paddingBottom: 8 }}>
         <TextInput
           value={query}

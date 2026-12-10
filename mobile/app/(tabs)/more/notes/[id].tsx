@@ -8,7 +8,6 @@ import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp, type OpCallResult } from "../../../../lib/ops";
-import { getClient } from "../../../../lib/amplify";
 import { usePeople } from "../../../../lib/use-people";
 import { FinanceHeader, HeaderButton, fs } from "../../../../components/finance/ui";
 import { Markdown } from "../../../../components/Markdown";
@@ -41,14 +40,14 @@ export default function NoteScreen() {
 
   function remove() {
     if (!note) return;
-    Alert.alert("Delete this note?", note.title ?? undefined, [
+    Alert.alert("Delete this artifact?", note.title ?? undefined, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
         style: "destructive",
         onPress: async () => {
-          const r = await getClient().models.homeNote.delete({ id: note.id });
-          if (r.errors?.length) return Alert.alert("Couldn't delete", r.errors[0].message);
+          const r = await callOp("delete_note", { noteId: note.id });
+          if ("error" in r) return Alert.alert("Couldn't delete", r.error);
           leave();
         },
       },
@@ -58,7 +57,7 @@ export default function NoteScreen() {
   return (
     <SafeAreaView style={fs.screen} edges={["top"]}>
       <FinanceHeader
-        title={note?.title?.trim() || "Note"}
+        title={note?.title?.trim() || "Artifact"}
         right={
           note ? (
             <View style={{ flexDirection: "row" }}>
