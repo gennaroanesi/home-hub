@@ -16,6 +16,8 @@ export interface OpImageStorage {
   copyStored?(key: string, prefix: string): Promise<string>;
   /** Stores image bytes already in hand (a small base64 image from the API). */
   storeBytes?(img: { data: Buffer; contentType: string }, prefix: string): Promise<string>;
+  /** Stores image bytes at an exact key (a camera snapshot's thumbnail beside it). */
+  putBytes?(img: { data: Buffer; contentType: string }, key: string): Promise<void>;
   /** Deletes a stored file (lib/ops/deletes.ts, only its own prefixes). */
   deleteObject?(key: string): Promise<void>;
 }
@@ -40,7 +42,7 @@ export interface OpCameras {
   /** The camera's current frame from Home Assistant. */
   snapshot?(camera: string): Promise<{ data: Buffer; contentType: string }>;
   /** The camera's frame at a past moment, from Unifi Protect's recording (through Home Assistant). */
-  frameAt?(camera: string, atIso: string): Promise<{ data: Buffer; contentType: string }>;
+  frameAt?(camera: string, atIso: string, opts?: { width?: number }): Promise<{ data: Buffer; contentType: string }>;
   /** The household's enrolled faces (the photos collection). */
   searchEnrolled?(image: Buffer): Promise<FaceSearch>;
   /** Visitors' faces (their own collection). */

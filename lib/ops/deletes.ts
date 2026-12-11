@@ -11,6 +11,7 @@
 
 import { z } from "zod/v4";
 import { eventEditable } from "../calendar-feeds";
+import { cameraThumbKey } from "../cameras";
 import { listAllPages } from "../list-all";
 import { cascadeDeleteNotesFor } from "../note-parent";
 import { inHousehold } from "../people";
@@ -530,10 +531,11 @@ export const deleteBusiness = defineOp({
   },
 });
 
-/** A camera event and its snapshot. */
+/** A camera event, its snapshot and the snapshot's small copy. */
 export async function removeCameraEvent(ctx: OpContext, e: Row): Promise<void> {
   await deleteRow(ctx, "homeCameraEvent", e.id);
   await deleteFile(ctx, e.snapshotKey);
+  if (e.snapshotKey) await deleteFile(ctx, cameraThumbKey(e.snapshotKey));
 }
 
 /**

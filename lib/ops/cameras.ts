@@ -55,6 +55,8 @@ import {
   type VisitorStatus,
   type Who,
   cameraEventLink,
+  cameraThumbKey,
+  THUMB_WIDTH,
 } from "../cameras";
 import type { FaceSearch, OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -425,6 +427,23 @@ async function recordedFrames(ctx: OpContext, camera: string, times: string[]): 
 const frameKey = (f: Frame) => `${f.data.length}:${f.data.subarray(0, 64).toString("base64")}:${f.data.subarray(-64).toString("base64")}`;
 
 /**
+ * The small copy of a stored snapshot the lists show, beside it (`cameraThumbKey`).
+ * Protect scales a recorded frame itself (`?width=`), so no image library here; a
+ * live picture has no moment to ask for again, so it gets none (the lists fall
+ * back to the full one), and neither does a frame Protect didn't scale.
+ */
+async function storeThumb(ctx: OpContext, camera: string, frame: Frame & { at?: string }, snapshotKey: string): Promise<void> {
+  if (!frame.at || !ctx.cameras?.frameAt || !ctx.storage.putBytes) return;
+  try {
+    const small = await ctx.cameras.frameAt(camera, frame.at, { width: THUMB_WIDTH });
+    if (!small.data.length || small.data.length >= frame.data.length * 0.6) return;
+    await ctx.storage.putBytes(small, cameraThumbKey(snapshotKey));
+  } catch (err) {
+    console.warn("[cameras] thumbnail:", err);
+  }
+}
+
+/**
  * The frames looked at for an event (lib/cameras.ts, "Picking the best
  * frame"): the one at the moment Unifi saw it, and when that doesn't show
  * enough, the recording around it; else the camera's live frame.
@@ -533,6 +552,8 @@ export async function analyzeCameraEvent(
     }
   }
 
+  if (snapshotKey) await storeThumb(ctx, event.camera, chosen!.frame, snapshotKey);
+
   let found: Awaited<ReturnType<typeof identify>> = { personId: null, visitor: null, similarity: null, faceFound: false, newlyFrequent: false };
   if (image && looksForFaces(kind) && (chosen?.search || !problems.some((p) => p.startsWith("Face search")))) {
     try {
@@ -579,6 +600,7 @@ export async function analyzeCameraEvent(
 
   if (opts.replay && event.snapshotKey && snapshotKey && event.snapshotKey !== snapshotKey) {
     await ctx.storage.deleteObject?.(event.snapshotKey).catch((err: unknown) => console.warn("[cameras] old snapshot:", err));
+    await ctx.storage.deleteObject?.(cameraThumbKey(event.snapshotKey)).catch(() => undefined);
   }
   let notified = opts.replay ? !!event.notified : false;
   if (notify && !opts.replay) {

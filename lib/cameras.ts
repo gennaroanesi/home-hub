@@ -455,3 +455,13 @@ export function faceCandidates(frames: ScoredFrame[], n = FACE_FRAMES): number[]
 
 /** The web link a camera event's push opens (the phone maps it, lib/deep-link.ts). */
 export const cameraEventLink = (eventId: string) => `/cameras?event=${encodeURIComponent(eventId)}`;
+
+/** Width of the small copy of a camera snapshot the lists show (the full picture is only for the detail). */
+export const THUMB_WIDTH = 480;
+
+/** Where a snapshot's small copy is stored, beside it: `<key without extension>.thumb.jpg`. */
+export function cameraThumbKey(snapshotKey: string): string {
+  const slash = snapshotKey.lastIndexOf("/");
+  const dot = snapshotKey.lastIndexOf(".");
+  return `${dot > slash ? snapshotKey.slice(0, dot) : snapshotKey}.thumb.jpg`;
+}

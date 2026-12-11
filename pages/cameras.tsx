@@ -29,7 +29,7 @@ import { useUrlDetail, useUrlList, useUrlState } from "@/components/use-url-stat
 import { ShareLinkButton } from "@/components/share-link";
 import { useFileLinks } from "@/components/file-links";
 import { SearchSelect, type SearchOption } from "@/components/search-select";
-import { CAMERA_KINDS, type CameraKind } from "@/lib/cameras";
+import { CAMERA_KINDS, cameraThumbKey, type CameraKind } from "@/lib/cameras";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
 
@@ -137,7 +137,11 @@ export default function CamerasPage() {
     return out;
   }, [shown]);
 
-  const linkKeys = useMemo(() => [...shown.slice(0, 200).map((e) => e.snapshotKey ?? ""), ...visitors.map((v) => v.photoKey ?? "")].filter(Boolean), [shown, visitors]);
+  // The lists show each snapshot's small copy (the full picture only when opened).
+  const linkKeys = useMemo(
+    () => [...shown.slice(0, 200).flatMap((e) => (e.snapshotKey ? [cameraThumbKey(e.snapshotKey), e.snapshotKey] : [])), ...visitors.map((v) => v.photoKey ?? "")].filter(Boolean),
+    [shown, visitors],
+  );
   const links = useFileLinks(linkKeys);
 
   const removeEvent = async (e: CameraEvent) => {
@@ -216,7 +220,7 @@ export default function CamerasPage() {
                       <button key={e.id} type="button" onClick={() => openEvent(e)} className={`text-left rounded-lg overflow-hidden bg-content1 border border-default-200 hover:border-primary ${e.confirmed === false ? "opacity-60" : ""}`}>
                         <div className="aspect-video bg-default-100 flex items-center justify-center">
                           {e.snapshotKey && links[e.snapshotKey] ? (
-                            <img src={links[e.snapshotKey]} alt={e.summary} className="w-full h-full object-cover" loading="lazy" />
+                            <SnapshotThumb thumb={links[cameraThumbKey(e.snapshotKey)]} full={links[e.snapshotKey]} alt={e.summary} />
                           ) : (
                             <FaVideo className="text-default-300" />
                           )}
@@ -417,4 +421,10 @@ function VisitorCard({ v, photo, options, sameAs, reload }: { v: Visitor; photo?
       </CardBody>
     </Card>
   );
+}
+
+/** A snapshot's small copy, or the full picture when it has none (older events, a live picture). */
+function SnapshotThumb({ thumb, full, alt }: { thumb?: string; full: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  return <img src={thumb && !failed ? thumb : full} alt={alt} className="w-full h-full object-cover" loading="lazy" onError={() => setFailed(true)} />;
 }

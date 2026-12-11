@@ -152,10 +152,10 @@ export function createCameraServices(opts: {
         nvr = null;
         throw err;
       }));
-    services.frameAt = async (camera, atIso) => {
+    services.frameAt = async (camera, atIso, frameOpts) => {
       if (!/^camera\.[a-z0-9_]+$/.test(camera)) throw new Error(`"${camera}" isn't a camera entity`);
       const at = new Date(atIso).toISOString();
-      const url = `${base}/api/unifiprotect/snapshot/${encodeURIComponent(await nvrId())}/${camera}/${encodeURIComponent(at)}`;
+      const url = `${base}/api/unifiprotect/snapshot/${encodeURIComponent(await nvrId())}/${camera}/${encodeURIComponent(at)}${frameOpts?.width ? `?width=${Math.round(frameOpts.width)}` : ""}`;
       const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`Protect frame of ${camera} at ${at}: HTTP ${res.status}`);
       const data = Buffer.from(await res.arrayBuffer());

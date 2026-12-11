@@ -16,7 +16,7 @@ import { fetchFileLinks } from "../../../lib/file-links";
 import { ScreenHeader } from "../../../components/ScreenHeader";
 import { useLinkParam } from "../../../components/useLinkParam";
 import { ACCENT, Chip, DANGER, fs, type OpResultOf } from "../../../components/finance/ui";
-import { CAMERA_KINDS, type CameraKind } from "../../../../lib/cameras";
+import { CAMERA_KINDS, cameraThumbKey, type CameraKind } from "../../../../lib/cameras";
 import { isHouseholdMember } from "../../../../lib/household";
 import { listAllPages } from "../../../../lib/list-all";
 import { getClient } from "../../../lib/amplify";
@@ -47,6 +47,8 @@ export default function CamerasScreen() {
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [frequent, setFrequent] = useState(0);
   const [links, setLinks] = useState<Record<string, string>>({});
+  // Events whose small copy failed to load (none stored): their list tile shows the full picture.
+  const [noThumb, setNoThumb] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +75,7 @@ export default function CamerasScreen() {
     setEvents(ev.result.events);
     setVisitors(vi.result.visitors);
     setFrequent(vi.result.counts.frequent);
-    const keys = [...new Set([...ev.result.events.map((e) => e.snapshotKey), ...vi.result.visitors.map((v) => v.photoKey)].filter((k): k is string => !!k))];
+    const keys = [...new Set([...ev.result.events.flatMap((e) => (e.snapshotKey ? [cameraThumbKey(e.snapshotKey), e.snapshotKey] : [])), ...vi.result.visitors.map((v) => v.photoKey)].filter((k): k is string => !!k))];
     for (let i = 0; i < keys.length; i += 100) {
       fetchFileLinks(keys.slice(i, i + 100))
         .then((f) => setLinks((l) => ({ ...l, ...f.links })))
@@ -167,7 +169,11 @@ export default function CamerasScreen() {
                     {rows.map((e) => (
                       <Pressable key={e.id} style={[styles.tile, e.confirmed === false && { opacity: 0.6 }]} onPress={() => setOpen(e)}>
                         {e.snapshotKey && links[e.snapshotKey] ? (
-                          <Image source={{ uri: links[e.snapshotKey] }} style={styles.thumb} />
+                          <Image
+                            source={{ uri: links[cameraThumbKey(e.snapshotKey)] && !noThumb.has(e.id) ? links[cameraThumbKey(e.snapshotKey)] : links[e.snapshotKey] }}
+                            style={styles.thumb}
+                            onError={() => setNoThumb((s) => (s.has(e.id) ? s : new Set(s).add(e.id)))}
+                          />
                         ) : (
                           <View style={[styles.thumb, styles.noThumb]}>
                             <Ionicons name="videocam-outline" size={22} color="#bbb" />

@@ -176,6 +176,31 @@ describe("record_camera_event", () => {
     expect(out.result.event).toMatchObject({ confirmed: true, who: "visitor" });
   });
 
+  it("stores a small copy of the snapshot beside it, and deletes both with the event", async () => {
+    const f = fakeCtx(seed());
+    const put: { key: string; size: number }[] = [];
+    f.ctx.storage.putBytes = async (img, key) => void put.push({ key, size: img.data.length });
+    const widths: (number | undefined)[] = [];
+    f.ctx.cameras!.frameAt = async (_cam, _t, o) => (widths.push(o?.width), { data: Buffer.alloc(o?.width ? 10 : 100), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Person", confidence: 99, area: 0.2 }];
+    const out: any = await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    const key = out.result.event.snapshotKey as string;
+    expect(widths).toEqual([undefined, 480]);
+    expect(put).toEqual([{ key: key.replace(/\.jpg$/, ".thumb.jpg"), size: 10 }]);
+    await runOp(f.ctx, "delete_camera_event", { eventId: out.result.event.id });
+    expect(f.log.deletedFiles).toEqual([key, key.replace(/\.jpg$/, ".thumb.jpg")]);
+  });
+
+  it("keeps no small copy when Protect didn't scale the frame", async () => {
+    const f = fakeCtx(seed());
+    const put: string[] = [];
+    f.ctx.storage.putBytes = async (_img, key) => void put.push(key);
+    f.ctx.cameras!.frameAt = async () => ({ data: Buffer.alloc(100), contentType: "image/jpeg" });
+    f.ctx.cameras!.detectLabels = async () => [{ name: "Person", confidence: 99, area: 0.2 }];
+    await runOp(f.ctx, "record_camera_event", { camera: "camera.front_door_high", kind: "person", occurredAt: "2026-12-06T15:00:10Z" });
+    expect(put).toEqual([]);
+  });
+
   it("samples the frames around an event for tuning, without touching it", async () => {
     const f = fakeCtx(seed());
     const at = Date.parse("2026-12-06T15:00:10Z");
@@ -253,7 +278,7 @@ describe("record_camera_event", () => {
     const out: any = await runOp(f.ctx, "reanalyze_camera_event", { eventId: "e1" });
     expect(out.result).toMatchObject({ replaced: true, before: { confirmed: false }, event: { confirmed: true, who: "visitor", notified: false } });
     expect(out.result.event.snapshotKey).not.toBe(old.snapshotKey);
-    expect(f.log.deletedFiles).toEqual([old.snapshotKey]);
+    expect(f.log.deletedFiles).toEqual([old.snapshotKey, old.snapshotKey.replace(/\.jpg$/, ".thumb.jpg")]);
     expect(f.log.pushes).toEqual([]);
 
     f.table("homeCameraEvent").set("e2", { ...old, id: "e2" });
