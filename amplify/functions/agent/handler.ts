@@ -781,29 +781,6 @@ const legacyTools: Anthropic.Tool[] = [
     },
   },
   {
-    name: "list_checklists",
-    description:
-      "List checklists and their items for a given entity (or all entities of a type). Returns checklist names, item texts, and done status.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        entityType: {
-          type: "string",
-          enum: ["TRIP", "EVENT", "DOCUMENT", "TASK", "PREGNANCY", "TEMPLATE", "OTHER"],
-          description: "Optional. Filter by entity type. Use TEMPLATE to list saved templates.",
-        },
-        entityId: {
-          type: "string",
-          description: "Optional. If provided, returns checklists for this specific entity. If only entityType is given, returns all checklists of that type (entityType=PREGNANCY alone returns the active pregnancy's checklists).",
-        },
-        personName: {
-          type: "string",
-          description: "With entityType=PREGNANCY and no entityId: whose pregnancy. Omit when there's only one active pregnancy.",
-        },
-      },
-    },
-  },
-  {
     name: "attach_file",
     description:
       "Attach a file the user sent with THIS message (image, PDF, video, audio) to a record so it's kept there: a medical visit (ultrasound stills/clips, recordings), lab result (the report), care item, pregnancy, person, pet / pet medication / pet vaccine, trip, trip leg, reservation, event or task. A photo of a person meant for their contact is their profile picture: use save_contact photoFromMessage, not this. Pick files by fileIndex from the '[Files sent with this message]' list; omit fileIndex to attach all of them. For a lab panel, attach to one of its lab result rows. If the user sends a scan or clip from an appointment, find the visit (get_medical_history) and attach it there; log the visit first if it doesn't exist.",
@@ -2704,57 +2681,6 @@ async function executeTool(
     }
 
     // ── Checklist tools ─────────────────────────────────────────────────
-
-    case "list_checklists": {
-      let checklists: Schema["homeChecklist"]["type"][];
-      if (input.entityType === "PREGNANCY" && !input.entityId) {
-        const res = await resolveActivePregnancy(input.personName);
-        if ("error" in res) return JSON.stringify({ error: res.error });
-        input.entityId = res.pregnancy.id;
-      }
-
-      if (input.entityId) {
-        const { data } = await client.models.homeChecklist.list({
-          filter: { entityId: { eq: input.entityId } }, limit: 500,
-        });
-        checklists = data ?? [];
-      } else if (input.entityType) {
-        const { data } = await client.models.homeChecklist.list({
-          filter: { entityType: { eq: input.entityType } }, limit: 500,
-        });
-        checklists = data ?? [];
-      } else {
-        const { data } = await client.models.homeChecklist.list();
-        checklists = data ?? [];
-      }
-
-      // Fetch items for each checklist
-      const results = await Promise.all(
-        checklists.map(async (cl) => {
-          const { data: items } = await client.models.homeChecklistItem.list({
-            filter: { checklistId: { eq: cl.id } }, limit: 500,
-          });
-          const sortedItems = (items ?? []).sort(
-            (a: Schema["homeChecklistItem"]["type"], b: Schema["homeChecklistItem"]["type"]) =>
-              (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
-          );
-          return {
-            id: cl.id,
-            entityType: cl.entityType,
-            entityId: cl.entityId,
-            name: cl.name,
-            items: sortedItems.map((i: Schema["homeChecklistItem"]["type"]) => ({
-              id: i.id,
-              text: i.text,
-              isDone: i.isDone,
-              doneAt: i.doneAt,
-            })),
-          };
-        })
-      );
-
-      return JSON.stringify({ checklists: results });
-    }
 
     case "attach_file": {
       // Files come from the current message only — never a model-supplied

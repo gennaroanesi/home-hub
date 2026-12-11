@@ -9,7 +9,7 @@
 // The tool names are Janet's old ones, kept for API clients.
 
 import { z } from "zod/v4";
-import { TEMPLATE_ENTITY_ID, archivePatch, copyChecklist, moveToSectionPatch, nextItemSortOrder } from "../checklist";
+import { TEMPLATE_ENTITY_ID, archivePatch, buildSectionGroups, copyChecklist, deriveSectionOrder, moveToSectionPatch, nextItemSortOrder } from "../checklist";
 import { listAllPages } from "../list-all";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
@@ -148,16 +148,19 @@ export const manageChecklistItems = defineOp({
   domain: "checklists",
   access: "write",
   description:
-    "Add, toggle (or set done), rename, move to a section, or remove items of a checklist. Supports BATCH: pass 'items' to add / toggle / remove several in one call " +
-    "(much faster than one call per item). New items go last in their section, in the order given. Items can belong to a section ('Clothes'); null = General.",
+    "Add, toggle (or set done), rename, move, or remove items of a checklist. Supports BATCH: pass 'items' to add / toggle / move / remove several in one call " +
+    "(much faster than one call per item). New items go last in their section, in the order given. Items can belong to a section ('Clothes'); null = General. " +
+    "move: to another section (`section`), and with `toChecklistId` to another checklist (the same items, done or not, last in their section there; " +
+    "without `section` they keep the one they had). list_checklists shows each item's section.",
   input: z.object({
     action: z.enum(["add", "toggle", "rename", "remove", "move"]),
     checklistId: z.string(),
     itemId: z.string().optional().describe("toggle / rename / move / remove of one item"),
     text: z.string().optional().describe("add / rename of one item"),
     section: z.string().nullable().optional().describe("add: its section; move: the section to move to (null = General)"),
+    toChecklistId: z.string().optional().describe("move: the checklist to move the items to (default: this one)"),
     done: z.boolean().optional().describe("toggle: set done (true) or not done (false) instead of flipping"),
-    items: z.array(ItemRef).optional().describe("Batch: add [{text, section?}], toggle / remove [{itemId, done?}]"),
+    items: z.array(ItemRef).optional().describe("Batch: add [{text, section?}], toggle / remove [{itemId, done?}], move [{itemId, section?}]"),
   }),
   output: z.object({
     success: z.boolean(),
@@ -211,11 +214,30 @@ export const manageChecklistItems = defineOp({
         return { success: true, changed: [{ itemId: it.id, text }] };
       }
       case "move": {
-        const it = mine(input.itemId);
-        const section = input.section?.trim() || null;
-        const patch = moveToSectionPatch(existing, it.id, section);
-        if (patch) ok(await M.homeChecklistItem.update({ id: it.id, ...patch }));
-        return { success: true, changed: [{ itemId: it.id, section }] };
+        const toOther = !!input.toChecklistId && input.toChecklistId !== input.checklistId;
+        const target = toOther ? await itemsOf(ctx, (await mustList(ctx, input.toChecklistId, "toChecklistId")).id) : null;
+        const changed = [];
+        for (const b of batch) {
+          const it = mine(b.itemId);
+          const asked = b.section !== undefined ? b.section : input.section;
+          if (target) {
+            // To another list: the section asked for, else the one it had; last there.
+            const section = (asked === undefined ? it.section : asked)?.trim() || null;
+            const sortOrder = nextItemSortOrder(target, section);
+            ok(await M.homeChecklistItem.update({ id: it.id, checklistId: input.toChecklistId!, section, sortOrder }));
+            target.push({ ...it, checklistId: input.toChecklistId, section, sortOrder });
+            changed.push({ itemId: it.id, section });
+            continue;
+          }
+          const section = asked?.trim() || null;
+          const patch = moveToSectionPatch(existing, it.id, section);
+          if (patch) {
+            ok(await M.homeChecklistItem.update({ id: it.id, ...patch }));
+            Object.assign(it, patch);
+          }
+          changed.push({ itemId: it.id, section });
+        }
+        return { success: true, changed };
       }
       case "remove": {
         let removed = 0;
@@ -230,4 +252,76 @@ export const manageChecklistItems = defineOp({
   },
 });
 
-export const checklistOps = [manageChecklist, manageChecklistItems] as const;
+const ListedItem = z.object({ id: z.string(), text: z.string(), isDone: z.boolean(), doneAt: z.string().nullable(), section: z.string().nullable() });
+
+export const listChecklists = defineOp({
+  name: "list_checklists",
+  domain: "checklists",
+  access: "read",
+  description:
+    "List checklists and their items for a given entity (or all entities of a type, or one list by checklistId). Items come in the order the app shows them, " +
+    "grouped by section like the screen: `sections` lists each section with its items (section null = General, first); `items` is the same flat, each with its `section`. " +
+    "Use `section` with manage_checklist_items to move an item.",
+  input: z.object({
+    checklistId: z.string().optional().describe("One checklist"),
+    entityType: z.enum(ENTITY_TYPES).optional().describe("Filter by entity type. Use TEMPLATE to list saved templates."),
+    entityId: z
+      .string()
+      .optional()
+      .describe("Checklists of this entity. With only entityType, every checklist of that type (entityType=PREGNANCY alone returns the active pregnancy's checklists)."),
+    personName: z.string().optional().describe("With entityType=PREGNANCY and no entityId: whose pregnancy. Omit when there's only one active pregnancy."),
+    includeArchived: z.boolean().optional().describe("Also archived lists (default true, they're marked isArchived)"),
+  }),
+  output: z.object({
+    checklists: z.array(
+      z.object({
+        id: z.string(),
+        entityType: z.string().nullable(),
+        entityId: z.string(),
+        name: z.string(),
+        isArchived: z.boolean(),
+        done: z.number(),
+        total: z.number(),
+        sections: z.array(z.object({ section: z.string().nullable(), items: z.array(ListedItem) })),
+        items: z.array(ListedItem),
+      }),
+    ),
+  }),
+  async run(ctx, input) {
+    const M = ctx.client.models as any;
+    let lists: any[];
+    if (input.checklistId) lists = [await mustList(ctx, input.checklistId)];
+    else {
+      let entityId = input.entityId;
+      if (input.entityType === "PREGNANCY" && !entityId) entityId = await activePregnancyId(ctx, input.personName);
+      const filter = entityId ? { entityId: { eq: entityId } } : input.entityType ? { entityType: { eq: input.entityType } } : undefined;
+      lists = await listAllPages<any>(M.homeChecklist, filter ? { filter } : {});
+    }
+    if (input.includeArchived === false) lists = lists.filter((l) => !l.isArchived);
+    lists.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || String(a.name).localeCompare(String(b.name)));
+    const checklists = await Promise.all(
+      lists.map(async (cl) => {
+        const rows = await listAllPages<any>(M.homeChecklistItem, { filter: { checklistId: { eq: cl.id } } });
+        const sections = buildSectionGroups(rows, deriveSectionOrder(rows)).map((g) => ({
+          section: g.items[0]?.section || null,
+          items: g.items.map((i: any) => ({ id: i.id, text: i.text, isDone: !!i.isDone, doneAt: i.doneAt ?? null, section: i.section || null })),
+        }));
+        const items = sections.flatMap((g) => g.items);
+        return {
+          id: cl.id,
+          entityType: cl.entityType ?? null,
+          entityId: cl.entityId,
+          name: cl.name,
+          isArchived: !!cl.isArchived,
+          done: items.filter((i) => i.isDone).length,
+          total: items.length,
+          sections,
+          items,
+        };
+      }),
+    );
+    return { checklists };
+  },
+});
+
+export const checklistOps = [listChecklists, manageChecklist, manageChecklistItems] as const;

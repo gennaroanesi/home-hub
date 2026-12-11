@@ -339,6 +339,61 @@ describe("checklist ops", () => {
     expect(f.rows("homeChecklistItem").map((i) => i.text)).toEqual(["Socks"]);
   });
 
+  it("lists a checklist's items by section, in the order the screen shows them", async () => {
+    const f = fakeCtx({
+      homeChecklist: [{ id: "c1", name: "Carry-on", entityType: "TRIP", entityId: "t1" }],
+      homeChecklistItem: [
+        { id: "i1", checklistId: "c1", text: "Charger", section: null, sortOrder: 5, isDone: false },
+        { id: "i2", checklistId: "c1", text: "Tee", section: "Wearing", sortOrder: 1, isDone: true, doneAt: "2026-12-10T10:00:00Z" },
+        { id: "i3", checklistId: "c1", text: "Jeans", section: "Wearing", sortOrder: 2, isDone: false },
+        { id: "i4", checklistId: "c1", text: "Toothbrush", section: "Toiletries", sortOrder: 3, isDone: false },
+      ],
+    });
+    const out: any = await runOp(f.ctx, "list_checklists", { entityId: "t1" });
+    const [cl] = out.result.checklists;
+    expect(cl.sections.map((s: any) => [s.section, s.items.map((i: any) => i.text)])).toEqual([
+      [null, ["Charger"]],
+      ["Wearing", ["Tee", "Jeans"]],
+      ["Toiletries", ["Toothbrush"]],
+    ]);
+    expect(cl.items.map((i: any) => i.section)).toEqual([null, "Wearing", "Wearing", "Toiletries"]);
+    expect(cl).toMatchObject({ done: 1, total: 4 });
+  });
+
+  it("moves items to another checklist in one call, last in their section there, done state kept", async () => {
+    const f = fakeCtx({
+      homeChecklist: [
+        { id: "c1", name: "Carry-on", entityType: "TRIP", entityId: "t1" },
+        { id: "c2", name: "Before trip", entityType: "TRIP", entityId: "t1" },
+      ],
+      homeChecklistItem: [
+        { id: "i1", checklistId: "c1", text: "Tee", section: "Wearing", sortOrder: 1, isDone: true },
+        { id: "i2", checklistId: "c1", text: "Jeans", section: "Wearing", sortOrder: 2, isDone: false },
+        { id: "i3", checklistId: "c1", text: "Charger", section: null, sortOrder: 3, isDone: false },
+        { id: "j1", checklistId: "c2", text: "Water plants", section: null, sortOrder: 0, isDone: false },
+        { id: "j2", checklistId: "c2", text: "Shoes", section: "Wearing on travel day", sortOrder: 4, isDone: false },
+      ],
+    });
+    const out: any = await runOp(f.ctx, "manage_checklist_items", {
+      action: "move",
+      checklistId: "c1",
+      toChecklistId: "c2",
+      section: "Wearing on travel day",
+      items: [{ itemId: "i1" }, { itemId: "i2" }],
+    });
+    expect(out.result.changed).toHaveLength(2);
+    const before: any = await runOp(f.ctx, "list_checklists", { checklistId: "c2" });
+    expect(before.result.checklists[0].sections.map((s: any) => [s.section, s.items.map((i: any) => [i.text, i.isDone])])).toEqual([
+      [null, [["Water plants", false]]],
+      ["Wearing on travel day", [["Shoes", false], ["Tee", true], ["Jeans", false]]],
+    ]);
+    const carry: any = await runOp(f.ctx, "list_checklists", { checklistId: "c1" });
+    expect(carry.result.checklists[0].items.map((i: any) => i.text)).toEqual(["Charger"]);
+    // Within one list, several at once.
+    await runOp(f.ctx, "manage_checklist_items", { action: "move", checklistId: "c2", items: [{ itemId: "i1", section: null }, { itemId: "i2", section: null }] });
+    expect(f.tables.homeChecklistItem.get("i2").sortOrder).toBeGreaterThan(f.tables.homeChecklistItem.get("i1").sortOrder);
+  });
+
   it("archives, and only a template is added to every trip", async () => {
     const f = fakeCtx({ homeChecklist: [{ id: "c1", name: "Packing", entityType: "TRIP", entityId: "t1" }] });
     await runOp(f.ctx, "manage_checklist", { action: "archive", checklistId: "c1" });
