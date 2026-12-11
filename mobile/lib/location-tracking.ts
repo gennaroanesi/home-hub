@@ -1,8 +1,8 @@
 // Location sharing on the phone (docs/location.md). iOS watches the
 // household's places as geofences (up to 20, the closest; that costs no
 // battery) and the app also asks for positions: occasional rough ones, or,
-// for someone keeping a trail, GPS fixes every ~50 m while moving
-// (`startPositionUpdates`, restarted on every wake since iOS pauses them). Both wake the app
+// for someone keeping a trail, GPS fixes every ~50 m while away from a saved
+// place, never paused so iOS keeps the app running (`startPositionUpdates`). Both wake the app
 // in the background, even when it was closed, and go to the server through
 // report_location, which decides arrivals and departures (lib/location.ts).
 // Crossings that couldn't be sent wait in AsyncStorage for the next report.
@@ -42,6 +42,10 @@ const ENABLED_KEY = "location.enabled";
 const TRAIL_DAYS_KEY = "location.trailDays";
 /** Positions waiting to go up as the trail. */
 const TRAIL_KEY = "location.trail";
+/** The saved place the phone is at ("" = none / moving), from the last report or geofence crossing. */
+const AT_PLACE_KEY = "location.atPlace";
+/** The settings the position updates last ran with (see positionMode). */
+const MODE_KEY = "location.positionMode";
 const MAX_TRAIL_BUFFER = 1000;
 /** Positions are sent at most this often, unless the phone moved far. */
 const SEND_EVERY_MS = 5 * 60 * 1000;
@@ -79,37 +83,69 @@ function metersBetween(a: { latitude: number; longitude: number }, b: { latitude
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-/**
- * Starts (or restarts) the position updates. iOS pauses them when it thinks
- * the phone stopped moving and never resumes them by itself, so this runs on
- * every wake (app open, leaving a place, the trail setting changing).
- * With a trail kept: GPS fixes every ~50 m, paused only after a long stop
- * (the navigation activity type), so a drive is drawn along the roads. Without
- * one: occasional rough positions, which is all "where is" needs.
- */
-async function startPositionUpdates(): Promise<void> {
-  if (!Location) return;
+type PositionMode = "rough" | "place" | "moving";
+
+/** How positions are collected: no trail = rough; with a trail, light at a saved place and GPS when away. */
+async function positionMode(): Promise<PositionMode> {
   const trail = Number((await AsyncStorage.getItem(TRAIL_DAYS_KEY)) ?? 0) > 0;
-  await Location.startLocationUpdatesAsync(
-    POSITION_TASK,
-    trail
-      ? {
-          accuracy: Location.Accuracy.High,
-          distanceInterval: 50,
-          deferredUpdatesInterval: 60 * 1000,
-          pausesUpdatesAutomatically: true,
-          activityType: Location.ActivityType.AutomotiveNavigation,
-          showsBackgroundLocationIndicator: false,
-        }
-      : {
-          accuracy: Location.Accuracy.Balanced,
-          distanceInterval: 250,
-          deferredUpdatesInterval: 60 * 1000,
-          pausesUpdatesAutomatically: true,
-          activityType: Location.ActivityType.Other,
-          showsBackgroundLocationIndicator: false,
-        },
-  );
+  if (!trail) return "rough";
+  return (await AsyncStorage.getItem(AT_PLACE_KEY)) ? "place" : "moving";
+}
+
+/**
+ * Starts the position updates, or changes their settings on the running ones
+ * (iOS keeps the same session: expo-location only updates its options).
+ *
+ * iOS keeps the app running in the background only for updates started while
+ * the app was open, and only as long as they're never paused: updates started
+ * from a background wake (leaving a place) last about 10 seconds, which drew a
+ * drive as a few points every 5 minutes. So with a trail they never pause;
+ * at a saved place they drop to rough positions every 100 m (little battery),
+ * and once away GPS fixes every 50 m. Without a trail: occasional rough
+ * positions that iOS may pause, which is all "where is" needs.
+ * Runs on app open (`force`, restarts anything paused) and whenever the mode changes.
+ */
+async function startPositionUpdates(force = true): Promise<void> {
+  if (!Location) return;
+  const mode = await positionMode();
+  if (!force && (await AsyncStorage.getItem(MODE_KEY)) === mode && (await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false))) return;
+  const L = Location;
+  const options: LocationNS.LocationTaskOptions = {
+    rough: {
+      accuracy: L.Accuracy.Balanced,
+      distanceInterval: 250,
+      deferredUpdatesInterval: 60 * 1000,
+      pausesUpdatesAutomatically: true,
+      activityType: L.ActivityType.Other,
+      showsBackgroundLocationIndicator: false,
+    },
+    place: {
+      accuracy: L.Accuracy.Balanced,
+      distanceInterval: 100,
+      deferredUpdatesInterval: 60 * 1000,
+      pausesUpdatesAutomatically: false,
+      activityType: L.ActivityType.Other,
+      showsBackgroundLocationIndicator: false,
+    },
+    moving: {
+      accuracy: L.Accuracy.High,
+      distanceInterval: 50,
+      deferredUpdatesInterval: 60 * 1000,
+      pausesUpdatesAutomatically: false,
+      activityType: L.ActivityType.Other,
+      showsBackgroundLocationIndicator: false,
+    },
+  }[mode];
+  await L.startLocationUpdatesAsync(POSITION_TASK, options);
+  await AsyncStorage.setItem(MODE_KEY, mode);
+}
+
+/** Records whether the phone is at a saved place; switches the position settings when that changes. */
+async function setAtPlace(placeId: string | null): Promise<void> {
+  const before = (await AsyncStorage.getItem(AT_PLACE_KEY)) ?? "";
+  if (before === (placeId ?? "")) return;
+  await AsyncStorage.setItem(AT_PLACE_KEY, placeId ?? "");
+  if ((await AsyncStorage.getItem(ENABLED_KEY)) === "1") await startPositionUpdates(false).catch(() => {});
 }
 
 let sending: Promise<void> | null = null;
@@ -141,8 +177,11 @@ async function send(position: Pos | null, newCrossings: Crossing[] = []): Promis
   await AsyncStorage.setItem(TRAIL_KEY, JSON.stringify(rest));
   const before = Number((await AsyncStorage.getItem(TRAIL_DAYS_KEY)) ?? 0);
   await AsyncStorage.setItem(TRAIL_DAYS_KEY, String(r.result.trailDays));
-  // The trail was turned on / off from another device: switch how positions are collected.
-  if (r.result.sharing && before > 0 !== r.result.trailDays > 0) await startPositionUpdates().catch(() => {});
+  if (r.result.sharing) {
+    await setAtPlace(r.result.placeId);
+    // The trail was turned on / off from another device: switch how positions are collected.
+    if (before > 0 !== r.result.trailDays > 0) await startPositionUpdates(false).catch(() => {});
+  }
   if (position) await AsyncStorage.setItem(LAST_SENT_KEY, JSON.stringify(position));
   // Sharing was paused from another device: stop asking iOS for updates.
   if (!r.result.sharing) await stopTracking({ tellServer: false });
@@ -163,8 +202,8 @@ if (Location && TaskManager) {
     const crossing: Crossing = { placeId: String(data.region.identifier), kind, at: new Date().toISOString() };
     const last = await L.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 }).catch(() => null);
     await queue(() => send(last ? posOf(last) : null, [crossing]));
-    // Leaving a place starts a trip: make sure position updates are running (iOS may have paused them).
-    if (kind === "EXIT" && (await AsyncStorage.getItem(ENABLED_KEY)) === "1") await startPositionUpdates().catch(() => {});
+    // Arriving: light positions while there; leaving: GPS for the way (same session, see startPositionUpdates).
+    await setAtPlace(kind === "ENTER" ? crossing.placeId : null);
   });
 
   TaskManager.defineTask(POSITION_TASK, async ({ data, error }: any) => {
@@ -238,7 +277,7 @@ export async function startTracking(): Promise<string | null> {
 
 /** Turns sharing off on this phone; by default also tells the server (which forgets where you are). */
 export async function stopTracking({ tellServer = true }: { tellServer?: boolean } = {}): Promise<string | null> {
-  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY, TRAIL_KEY].map((k) => AsyncStorage.removeItem(k)));
+  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY, TRAIL_KEY, AT_PLACE_KEY, MODE_KEY].map((k) => AsyncStorage.removeItem(k)));
   if (Location) {
     if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
     if (await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(POSITION_TASK);

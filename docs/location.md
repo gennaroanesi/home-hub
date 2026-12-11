@@ -35,11 +35,17 @@ Nothing polls. Sharing on asks iOS for "Always" location, then:
    `placesToWatch`) and wakes the app (even closed) on crossing one; the app
    sends the crossing at once with its last known position.
 2. **Positions**: `startLocationUpdatesAsync` (`startPositionUpdates`): at
-   Balanced accuracy every 250 m of movement, or, for someone keeping a trail,
-   High accuracy every 50 m with the navigation activity type (iOS pauses it
-   only after a long stop). iOS never resumes paused updates by itself, so the
-   app restarts them on every wake: opening the app, leaving a place (geofence
-   exit), the trail setting changing. The app sends one at most every 5
+   Balanced accuracy every 250 m of movement (iOS may pause them), or, for
+   someone keeping a trail, never paused: Balanced every 100 m while at a saved
+   place (the place from the last report or geofence crossing, `setAtPlace`)
+   and High accuracy every 50 m once away. iOS keeps the app running in the
+   background only for updates started while the app was open and never
+   paused; updates started from a background wake (a geofence exit) last about
+   10 seconds, which drew a drive as a burst every 5 minutes (the
+   significant-change wakes). So the mode is switched on the running session
+   (expo-location only updates its options) and the app restarts them on open.
+   If iOS ends the app (memory, a reboot), the trail is patchy until it's next
+   opened. The app sends one at most every 5
    minutes unless it moved 1 km. The day map draws a stretch with no positions
    (over 3 minutes and 1 km) as a thin dashed line (`trailSegments`).
 
