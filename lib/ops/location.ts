@@ -259,6 +259,9 @@ const Diag = z.object({
   lowPowerMode: z.boolean().nullable().optional(),
   fixes: z.number().int().min(0).optional(),
   appVersion: z.string().max(40).nullable().optional(),
+  permission: z.string().max(20).nullable().optional(),
+  appState: z.string().max(20).nullable().optional(),
+  updatesRunning: z.boolean().nullable().optional(),
 });
 
 /** Logs one report's diagnostics (best effort: a report never fails over its log). */
@@ -276,6 +279,9 @@ async function saveLog(ctx: OpContext, personId: string, diag: z.infer<typeof Di
       fixes: diag.fixes ?? null,
       trailPoints,
       appVersion: diag.appVersion ?? null,
+      permission: diag.permission ?? null,
+      appState: diag.appState ?? null,
+      updatesRunning: diag.updatesRunning ?? null,
       expiresAt: Math.floor(now / 1000) + LOCATION_LOG_DAYS * 86400,
     });
   } catch (e) {
@@ -290,7 +296,7 @@ async function loadLogs(ctx: OpContext, personId: string, sinceIso: string): Pro
     return (await listAllPages<any>(client.models.homeLocationLog)).filter((r) => r.personId === personId && r.at >= sinceIso).sort((a, b) => a.at.localeCompare(b.at));
   }
   const query = `query Q($personId: String!, $at: ModelStringKeyConditionInput, $nextToken: String) {
-    listHomeLocationLogByPersonIdAndAt(personId: $personId, at: $at, sortDirection: ASC, limit: 1000, nextToken: $nextToken) { items { at mode trigger batteryLevel batteryState lowPowerMode fixes trailPoints appVersion } nextToken }
+    listHomeLocationLogByPersonIdAndAt(personId: $personId, at: $at, sortDirection: ASC, limit: 1000, nextToken: $nextToken) { items { at mode trigger batteryLevel batteryState lowPowerMode fixes trailPoints appVersion permission appState updatesRunning } nextToken }
   }`;
   const rows: any[] = [];
   let nextToken: string | null = null;
@@ -576,7 +582,7 @@ export const getLocationLog = defineOp({
   domain: "location",
   access: "read",
   description:
-    "What location tracking costs on a person's phone: one row per report from their phone (collection mode rough / place / moving, battery level and charging, Low Power Mode, fixes received) for the last days, and per mode the battery used per hour while unplugged and fixes per hour. Battery levels need an app build with battery support (null before). Private to the household: never in a group chat.",
+    "What location tracking costs on a person's phone: one row per report from their phone (collection mode rough / place / moving, battery level and charging, Low Power Mode, fixes received, iOS permission always / whenInUse, whether the app was open and the updates running) for the last days, and per mode the battery used per hour while unplugged and fixes per hour. Battery levels need an app build with battery support (null before). Private to the household: never in a group chat.",
   input: z.object({
     personName: z.string().optional().describe("Name or first name; default the caller"),
     days: z.number().int().min(1).max(LOCATION_LOG_DAYS).optional().describe("How many days back; default 2"),
@@ -599,6 +605,9 @@ export const getLocationLog = defineOp({
         fixes: z.number().nullable(),
         trailPoints: z.number().nullable(),
         appVersion: z.string().nullable(),
+        permission: z.string().nullable(),
+        appState: z.string().nullable(),
+        updatesRunning: z.boolean().nullable(),
       }),
     ),
   }),
@@ -629,6 +638,9 @@ export const getLocationLog = defineOp({
               fixes: r.fixes ?? null,
               trailPoints: r.trailPoints ?? null,
               appVersion: r.appVersion ?? null,
+              permission: r.permission ?? null,
+              appState: r.appState ?? null,
+              updatesRunning: r.updatesRunning ?? null,
             })),
     };
   },

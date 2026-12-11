@@ -1906,6 +1906,9 @@ const schema = a
         fixes: a.integer(), // positions iOS handed the app since the last report
         trailPoints: a.integer(), // trail points sent with this report
         appVersion: a.string(),
+        permission: a.string(), // iOS location permission: always | whenInUse | none
+        appState: a.string(), // active | background | inactive when the report was made
+        updatesRunning: a.boolean(), // position updates registered with iOS
         expiresAt: a.integer(),
       })
       .secondaryIndexes((index) => [index("personId").sortKeys(["at"])])

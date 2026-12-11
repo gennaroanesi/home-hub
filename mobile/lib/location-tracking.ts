@@ -16,6 +16,7 @@
 // imports this file at the top.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { AppState } from "react-native";
 import type * as LocationNS from "expo-location";
 import type * as TaskManagerNS from "expo-task-manager";
 
@@ -138,13 +139,16 @@ async function startPositionUpdates(force = true): Promise<void> {
       activityType: L.ActivityType.Other,
       showsBackgroundLocationIndicator: false,
     },
+    // The blue location pill while away: iOS keeps delivering background
+    // fixes to an app showing it even when it treats the permission as While
+    // Using (without it, a drive stopped ~10 s after the app left the screen).
     moving: {
       accuracy: L.Accuracy.High,
       distanceInterval: 50,
       deferredUpdatesInterval: 60 * 1000,
       pausesUpdatesAutomatically: false,
       activityType: L.ActivityType.Other,
-      showsBackgroundLocationIndicator: false,
+      showsBackgroundLocationIndicator: true,
     },
   }[mode];
   await L.startLocationUpdatesAsync(POSITION_TASK, options);
@@ -187,7 +191,24 @@ async function diagnostics(trigger: Trigger, fixes: number) {
   }
   const mode = (await AsyncStorage.getItem(MODE_KEY)) ?? (await positionMode());
   const update = Updates.updateId ? Updates.updateId.slice(0, 8) : "embedded";
-  return { mode, trigger, batteryLevel, batteryState, lowPowerMode, fixes, appVersion: `${Updates.runtimeVersion ?? "?"}/${update}` };
+  let permission: string | null = null;
+  let updatesRunning: boolean | null = null;
+  if (Location) {
+    permission = (await Location.getForegroundPermissionsAsync().catch(() => null))?.ios?.scope ?? null;
+    updatesRunning = await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => null);
+  }
+  return {
+    mode,
+    trigger,
+    batteryLevel,
+    batteryState,
+    lowPowerMode,
+    fixes,
+    appVersion: `${Updates.runtimeVersion ?? "?"}/${update}`,
+    permission,
+    appState: AppState.currentState ?? null,
+    updatesRunning,
+  };
 }
 
 /** Sends waiting crossings, the held trail and the position (if any). Crossings and trail stay held when it fails. */

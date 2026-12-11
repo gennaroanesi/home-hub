@@ -38,7 +38,10 @@ Nothing polls. Sharing on asks iOS for "Always" location, then:
    Balanced accuracy every 250 m of movement (iOS may pause them), or, for
    someone keeping a trail, never paused: Balanced every 100 m while at a saved
    place (the place from the last report or geofence crossing, `setAtPlace`)
-   and High accuracy every 50 m once away. iOS keeps the app running in the
+   and High accuracy every 50 m once away, with iOS's blue location indicator
+   (a drive still stopped ~10 s after the app left the screen without it: iOS
+   keeps background fixes coming to an app showing it even when it treats the
+   permission as While Using). iOS keeps the app running in the
    background only for updates started while the app was open and never
    paused; updates started from a background wake (a geofence exit) last about
    10 seconds, which drew a drive as a burst every 5 minutes (the
@@ -86,7 +89,8 @@ Every report from the phone carries `diag` (mobile/lib/location-tracking.ts
 `diagnostics`): the collection mode (`rough` / `place` / `moving`), what sent
 it (`position`, `geofence`, `open`, `start`), the battery level, state and Low
 Power Mode (expo-battery; null on builds without it), the fixes iOS handed the
-app since the last report, and the app's runtime / update. `report_location`
+app since the last report, and the app's runtime / update, the iOS permission (`always` / `whenInUse`), the
+app state (active / background) and whether the updates were running. `report_location`
 saves it as a `homeLocationLog` row (kept 30 days, best effort: a report never
 fails over its log). `get_location_log` (caller by default, or `personName`;
 `days` up to 30) returns the rows and, per mode, the battery used per hour
