@@ -242,3 +242,62 @@ export function pointNear<P extends { at: string }>(points: P[], at: string, wit
   for (const p of points) if (!best || Math.abs(Date.parse(p.at) - t) < Math.abs(Date.parse(best.at) - t)) best = p;
   return best && Math.abs(Date.parse(best.at) - t) <= withinMin * 60000 ? best : null;
 }
+
+// ── Battery log (homeLocationLog) ───────────────────────────────────────────
+
+/** How long the report logs are kept, in days. */
+export const LOCATION_LOG_DAYS = 30;
+
+export type LocationLogRow = {
+  at: string;
+  mode: string | null;
+  batteryLevel: number | null;
+  batteryState: string | null;
+  lowPowerMode: boolean | null;
+  fixes: number | null;
+};
+
+export type ModeUsage = { mode: string; hours: number; batteryPercent: number; percentPerHour: number | null; fixes: number; fixesPerHour: number | null };
+
+/** Stretches longer than this between two reports aren't counted (the app was likely closed). Sitting at a place reports only now and then, hence 12 h. */
+const MAX_LOG_GAP_MS = 12 * 3600 * 1000;
+
+/**
+ * Battery used per collection mode: each stretch between two reports, both
+ * unplugged with a known level and not rising (a rise means it charged in
+ * between), counts its hours and its drop for the earlier report's mode.
+ * Fixes are counted for every stretch, plugged in or not.
+ */
+export function batteryUsage(rows: LocationLogRow[]): ModeUsage[] {
+  const sorted = [...rows].sort((a, b) => a.at.localeCompare(b.at));
+  const by = new Map<string, { ms: number; drop: number; fixMs: number; fixes: number }>();
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1];
+    const b = sorted[i];
+    const ms = Date.parse(b.at) - Date.parse(a.at);
+    if (!(ms > 0) || ms > MAX_LOG_GAP_MS) continue;
+    const mode = a.mode ?? "unknown";
+    const m = by.get(mode) ?? { ms: 0, drop: 0, fixMs: 0, fixes: 0 };
+    m.fixMs += ms;
+    m.fixes += b.fixes ?? 0;
+    const unplugged = a.batteryState === "unplugged" && b.batteryState === "unplugged";
+    if (unplugged && a.batteryLevel != null && b.batteryLevel != null && b.batteryLevel <= a.batteryLevel) {
+      m.ms += ms;
+      m.drop += a.batteryLevel - b.batteryLevel;
+    }
+    by.set(mode, m);
+  }
+  const round = (n: number, d = 1) => Math.round(n * 10 ** d) / 10 ** d;
+  return [...by.entries()].map(([mode, m]) => {
+    const hours = m.ms / 3600000;
+    const fixHours = m.fixMs / 3600000;
+    return {
+      mode,
+      hours: round(hours),
+      batteryPercent: round(m.drop * 100),
+      percentPerHour: hours >= 0.25 ? round((m.drop * 100) / hours) : null,
+      fixes: m.fixes,
+      fixesPerHour: fixHours >= 0.25 ? round(m.fixes / fixHours) : null,
+    };
+  });
+}

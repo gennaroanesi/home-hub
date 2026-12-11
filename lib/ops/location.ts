@@ -21,6 +21,8 @@ import {
   pointNear,
   trailKm,
   trailToKeep,
+  batteryUsage,
+  LOCATION_LOG_DAYS,
   clockText,
   mapsLink,
   placeRadius,
@@ -249,6 +251,58 @@ const PositionIn = z.object({
   at: z.string(),
 });
 
+const Diag = z.object({
+  mode: z.string().max(20).optional(),
+  trigger: z.string().max(20).optional(),
+  batteryLevel: z.number().min(0).max(1).nullable().optional(),
+  batteryState: z.string().max(20).nullable().optional(),
+  lowPowerMode: z.boolean().nullable().optional(),
+  fixes: z.number().int().min(0).optional(),
+  appVersion: z.string().max(40).nullable().optional(),
+});
+
+/** Logs one report's diagnostics (best effort: a report never fails over its log). */
+async function saveLog(ctx: OpContext, personId: string, diag: z.infer<typeof Diag>, trailPoints: number): Promise<void> {
+  try {
+    const now = Date.now();
+    await ctx.client.models.homeLocationLog.create({
+      personId,
+      at: new Date(now).toISOString(),
+      mode: diag.mode ?? null,
+      trigger: diag.trigger ?? null,
+      batteryLevel: diag.batteryLevel ?? null,
+      batteryState: diag.batteryState ?? null,
+      lowPowerMode: diag.lowPowerMode ?? null,
+      fixes: diag.fixes ?? null,
+      trailPoints,
+      appVersion: diag.appVersion ?? null,
+      expiresAt: Math.floor(now / 1000) + LOCATION_LOG_DAYS * 86400,
+    });
+  } catch (e) {
+    console.warn("[location] log not saved:", e);
+  }
+}
+
+/** A person's report logs since `sinceIso`, oldest first (the personId + at index). */
+async function loadLogs(ctx: OpContext, personId: string, sinceIso: string): Promise<any[]> {
+  const client = ctx.client;
+  if (typeof client.graphql !== "function") {
+    return (await listAllPages<any>(client.models.homeLocationLog)).filter((r) => r.personId === personId && r.at >= sinceIso).sort((a, b) => a.at.localeCompare(b.at));
+  }
+  const query = `query Q($personId: String!, $at: ModelStringKeyConditionInput, $nextToken: String) {
+    listHomeLocationLogByPersonIdAndAt(personId: $personId, at: $at, sortDirection: ASC, limit: 1000, nextToken: $nextToken) { items { at mode trigger batteryLevel batteryState lowPowerMode fixes trailPoints appVersion } nextToken }
+  }`;
+  const rows: any[] = [];
+  let nextToken: string | null = null;
+  do {
+    const res: any = await client.graphql({ query, variables: { personId, at: { ge: sinceIso }, nextToken } });
+    const conn = res?.data?.listHomeLocationLogByPersonIdAndAt;
+    rows.push(...(conn?.items ?? []));
+    nextToken = conn?.nextToken ?? null;
+  } while (nextToken && rows.length < 20000);
+  return rows;
+}
+
 export const reportLocation = defineOp({
   name: "report_location",
   domain: "location",
@@ -259,6 +313,7 @@ export const reportLocation = defineOp({
     crossings: z.array(Crossing).max(50).optional(),
     position: PositionIn.nullable().optional(),
     trail: z.array(PositionIn).max(1000).optional().describe("Every position since the last report, kept only when the person keeps a trail"),
+    diag: Diag.optional().describe("How the phone is collecting and its battery, logged for get_location_log"),
   }),
   output: z.object({
     sharing: z.boolean(),
@@ -307,6 +362,7 @@ export const reportLocation = defineOp({
         ),
       );
     }
+    if (input.diag) await saveLog(ctx, me.id, input.diag, keep.length);
     return { sharing: true, trailDays, placeId: state.placeId, placeName: state.placeName, visits };
   },
 });
@@ -515,4 +571,67 @@ export const getLocationTrail = defineOp({
   },
 });
 
-export const locationOps = [listPlaces, savePlace, deletePlace, reportLocation, setLocationSharing, setLocationTrail, getLocationTrail, whereIs] as const;
+export const getLocationLog = defineOp({
+  name: "get_location_log",
+  domain: "location",
+  access: "read",
+  description:
+    "What location tracking costs on a person's phone: one row per report from their phone (collection mode rough / place / moving, battery level and charging, Low Power Mode, fixes received) for the last days, and per mode the battery used per hour while unplugged and fixes per hour. Battery levels need an app build with battery support (null before). Private to the household: never in a group chat.",
+  input: z.object({
+    personName: z.string().optional().describe("Name or first name; default the caller"),
+    days: z.number().int().min(1).max(LOCATION_LOG_DAYS).optional().describe("How many days back; default 2"),
+    rows: z.boolean().optional().describe("Also return every row (default true)"),
+  }),
+  output: z.object({
+    name: z.string(),
+    since: z.string(),
+    reports: z.number(),
+    byMode: z.array(z.object({ mode: z.string(), hours: z.number(), batteryPercent: z.number(), percentPerHour: z.number().nullable(), fixes: z.number(), fixesPerHour: z.number().nullable() })),
+    rows: z.array(
+      z.object({
+        at: z.string(),
+        time: z.string(),
+        mode: z.string().nullable(),
+        trigger: z.string().nullable(),
+        batteryPercent: z.number().nullable(),
+        batteryState: z.string().nullable(),
+        lowPowerMode: z.boolean().nullable(),
+        fixes: z.number().nullable(),
+        trailPoints: z.number().nullable(),
+        appVersion: z.string().nullable(),
+      }),
+    ),
+  }),
+  async run(ctx, input) {
+    noGroupChat(ctx);
+    const [people, timeZone] = await Promise.all([loadPeople(ctx), getHouseholdTimezone(ctx.client)]);
+    const p = input.personName ? personByName(people, input.personName) : callerOf(ctx, people);
+    if (!p) throw new OpError(input.personName ? `I don't know who ${input.personName} is.` : "Say whose log (personName).");
+    const now = new Date();
+    const since = new Date(now.getTime() - (input.days ?? 2) * 86400000).toISOString();
+    const logs = await loadLogs(ctx, p.id, since);
+    return {
+      name: p.name ?? "",
+      since,
+      reports: logs.length,
+      byMode: batteryUsage(logs),
+      rows:
+        input.rows === false
+          ? []
+          : logs.map((r) => ({
+              at: r.at,
+              time: clockText(r.at, now, timeZone),
+              mode: r.mode ?? null,
+              trigger: r.trigger ?? null,
+              batteryPercent: r.batteryLevel == null ? null : Math.round(r.batteryLevel * 100),
+              batteryState: r.batteryState ?? null,
+              lowPowerMode: r.lowPowerMode ?? null,
+              fixes: r.fixes ?? null,
+              trailPoints: r.trailPoints ?? null,
+              appVersion: r.appVersion ?? null,
+            })),
+    };
+  },
+});
+
+export const locationOps = [listPlaces, savePlace, deletePlace, reportLocation, setLocationSharing, setLocationTrail, getLocationTrail, getLocationLog, whereIs] as const;

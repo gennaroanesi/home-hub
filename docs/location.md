@@ -79,3 +79,18 @@ who paused shows as not sharing.
   (`relativeTo: PLACE`), e.g. the store's shopping list at Target.
 - A fresh position on demand: a silent push asking the phone to report when
   someone asks and the last position is old.
+
+## Battery log
+
+Every report from the phone carries `diag` (mobile/lib/location-tracking.ts
+`diagnostics`): the collection mode (`rough` / `place` / `moving`), what sent
+it (`position`, `geofence`, `open`, `start`), the battery level, state and Low
+Power Mode (expo-battery; null on builds without it), the fixes iOS handed the
+app since the last report, and the app's runtime / update. `report_location`
+saves it as a `homeLocationLog` row (kept 30 days, best effort: a report never
+fails over its log). `get_location_log` (caller by default, or `personName`;
+`days` up to 30) returns the rows and, per mode, the battery used per hour
+while unplugged and fixes per hour (`batteryUsage`, lib/location.ts: each
+stretch between two reports counts for the earlier one's mode; stretches over
+12 h, charging or a rising level are left out of the battery figures).
+

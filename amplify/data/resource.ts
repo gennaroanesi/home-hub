@@ -1890,6 +1890,27 @@ const schema = a
       .secondaryIndexes((index) => [index("personId").sortKeys(["at"])])
       .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
 
+    // One row per location report from a phone, to understand what tracking
+    // costs in battery: the collection mode, battery level / charging / Low
+    // Power Mode, and fixes received since the last report. Kept 30 days
+    // (DynamoDB TTL on expiresAt, backend.ts); read with get_location_log.
+    homeLocationLog: a
+      .model({
+        personId: a.string().required(),
+        at: a.datetime().required(),
+        mode: a.string(), // rough | place | moving (mobile/lib/location-tracking.ts)
+        trigger: a.string(), // position | geofence | open | start
+        batteryLevel: a.float(), // 0–1; null on builds without expo-battery
+        batteryState: a.string(), // charging | full | unplugged | unknown
+        lowPowerMode: a.boolean(),
+        fixes: a.integer(), // positions iOS handed the app since the last report
+        trailPoints: a.integer(), // trail points sent with this report
+        appVersion: a.string(),
+        expiresAt: a.integer(),
+      })
+      .secondaryIndexes((index) => [index("personId").sortKeys(["at"])])
+      .authorization((allow) => [allow.group("home-users"), allow.authenticated("identityPool")]),
+
     // Arrivals at and departures from places, kept 30 days (DynamoDB TTL on
     // expiresAt, backend.ts).
     homeLocationEvent: a

@@ -646,6 +646,11 @@ backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationPoint"].t
   attributeName: "expiresAt",
   enabled: true,
 };
+// Location report logs expire after 30 days (homeLocationLog.expiresAt).
+backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationLog"].timeToLiveAttribute = {
+  attributeName: "expiresAt",
+  enabled: true,
+};
 // Place visits expire 30 days after they happen (homeLocationEvent.expiresAt).
 backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationEvent"].timeToLiveAttribute = {
   attributeName: "expiresAt",

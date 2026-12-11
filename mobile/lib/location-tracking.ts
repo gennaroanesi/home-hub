@@ -19,8 +19,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type * as LocationNS from "expo-location";
 import type * as TaskManagerNS from "expo-task-manager";
 
+import * as Updates from "expo-updates";
 import { callOp } from "./ops";
 import { placesToWatch, placeRadius } from "../../lib/location";
+
+// expo-battery arrived after the location build: builds without it log no battery level.
+let Battery: any = null;
+try {
+  Battery = require("expo-battery");
+} catch {
+  Battery = null;
+}
 
 let Location: typeof LocationNS | null = null;
 let TaskManager: typeof TaskManagerNS | null = null;
@@ -46,6 +55,8 @@ const TRAIL_KEY = "location.trail";
 const AT_PLACE_KEY = "location.atPlace";
 /** The settings the position updates last ran with (see positionMode). */
 const MODE_KEY = "location.positionMode";
+/** Fixes iOS handed the app since the last report (for the battery log). */
+const FIXES_KEY = "location.fixes";
 const MAX_TRAIL_BUFFER = 1000;
 /** Positions are sent at most this often, unless the phone moved far. */
 const SEND_EVERY_MS = 5 * 60 * 1000;
@@ -157,18 +168,45 @@ async function bufferTrail(points: Pos[]): Promise<void> {
   await AsyncStorage.setItem(TRAIL_KEY, JSON.stringify([...held, ...points].slice(-MAX_TRAIL_BUFFER)));
 }
 
+type Trigger = "position" | "geofence" | "open" | "start";
+
+/** Battery and collection settings for the battery log (get_location_log). Never throws. */
+async function diagnostics(trigger: Trigger, fixes: number) {
+  let batteryLevel: number | null = null;
+  let batteryState: string | null = null;
+  let lowPowerMode: boolean | null = null;
+  if (Battery) {
+    try {
+      const [level, state, low] = await Promise.all([Battery.getBatteryLevelAsync(), Battery.getBatteryStateAsync(), Battery.isLowPowerModeEnabledAsync()]);
+      batteryLevel = typeof level === "number" && level >= 0 ? level : null;
+      batteryState = ({ 1: "unplugged", 2: "charging", 3: "full" } as Record<number, string>)[state] ?? "unknown";
+      lowPowerMode = !!low;
+    } catch {
+      /* not on this build */
+    }
+  }
+  const mode = (await AsyncStorage.getItem(MODE_KEY)) ?? (await positionMode());
+  const update = Updates.updateId ? Updates.updateId.slice(0, 8) : "embedded";
+  return { mode, trigger, batteryLevel, batteryState, lowPowerMode, fixes, appVersion: `${Updates.runtimeVersion ?? "?"}/${update}` };
+}
+
 /** Sends waiting crossings, the held trail and the position (if any). Crossings and trail stay held when it fails. */
-async function send(position: Pos | null, newCrossings: Crossing[] = []): Promise<void> {
+async function send(position: Pos | null, newCrossings: Crossing[] = [], trigger: Trigger = "position"): Promise<void> {
   const queued = await readJson<Crossing[]>(PENDING_KEY, []);
   const crossings = [...queued, ...newCrossings].slice(-50);
   if (newCrossings.length) await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(crossings));
   const trail = await readJson<Pos[]>(TRAIL_KEY, []);
   if (!crossings.length && !position && !trail.length) return;
-  const r = await callOp("report_location", { crossings, position, ...(trail.length ? { trail } : {}) });
+  const fixes = Number((await AsyncStorage.getItem(FIXES_KEY)) ?? 0) || 0;
+  const diag = await diagnostics(trigger, fixes);
+  const r = await callOp("report_location", { crossings, position, ...(trail.length ? { trail } : {}), diag });
   if ("error" in r) {
     console.warn("[location] report failed:", r.error);
     return;
   }
+  // Fixes counted while this report was on its way stay for the next one.
+  const fixesNow = Number((await AsyncStorage.getItem(FIXES_KEY)) ?? 0) || 0;
+  await AsyncStorage.setItem(FIXES_KEY, String(Math.max(0, fixesNow - fixes)));
   await AsyncStorage.removeItem(PENDING_KEY);
   // Points held while this report was on its way stay for the next one.
   const held = await readJson<Pos[]>(TRAIL_KEY, []);
@@ -201,7 +239,7 @@ if (Location && TaskManager) {
     if (!kind) return;
     const crossing: Crossing = { placeId: String(data.region.identifier), kind, at: new Date().toISOString() };
     const last = await L.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 }).catch(() => null);
-    await queue(() => send(last ? posOf(last) : null, [crossing]));
+    await queue(() => send(last ? posOf(last) : null, [crossing], "geofence"));
     // Arriving: light positions while there; leaving: GPS for the way (same session, see startPositionUpdates).
     await setAtPlace(kind === "ENTER" ? crossing.placeId : null);
   });
@@ -209,6 +247,8 @@ if (Location && TaskManager) {
   TaskManager.defineTask(POSITION_TASK, async ({ data, error }: any) => {
     const locations: LocationNS.LocationObject[] | undefined = data?.locations;
     if (error || !locations?.length) return;
+    const counted = Number((await AsyncStorage.getItem(FIXES_KEY)) ?? 0) || 0;
+    await AsyncStorage.setItem(FIXES_KEY, String(counted + locations.length));
     await bufferTrail(locations.map(posOf));
     const pos = posOf(locations[locations.length - 1]);
     const last = await readJson<Pos | null>(LAST_SENT_KEY, null);
@@ -271,13 +311,13 @@ export async function startTracking(): Promise<string | null> {
   const here = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
   await refreshWatchedPlaces(here?.coords ?? null);
   await startPositionUpdates();
-  if (here) await queue(() => send(posOf(here)));
+  if (here) await queue(() => send(posOf(here), [], "start"));
   return null;
 }
 
 /** Turns sharing off on this phone; by default also tells the server (which forgets where you are). */
 export async function stopTracking({ tellServer = true }: { tellServer?: boolean } = {}): Promise<string | null> {
-  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY, TRAIL_KEY, AT_PLACE_KEY, MODE_KEY].map((k) => AsyncStorage.removeItem(k)));
+  await Promise.all([ENABLED_KEY, PENDING_KEY, LAST_SENT_KEY, TRAIL_KEY, AT_PLACE_KEY, MODE_KEY, FIXES_KEY].map((k) => AsyncStorage.removeItem(k)));
   if (Location) {
     if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) await Location.stopGeofencingAsync(GEOFENCE_TASK);
     if (await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false)) await Location.stopLocationUpdatesAsync(POSITION_TASK);
@@ -300,7 +340,7 @@ export async function resumeTracking(): Promise<void> {
   await refreshWatchedPlaces(here?.coords ?? null).catch(() => {});
   // Always (re)start: iOS may have paused the updates, and they don't resume on their own.
   await startPositionUpdates().catch(() => {});
-  if (here) await queue(() => send(posOf(here)));
+  if (here) await queue(() => send(posOf(here), [], "open"));
 }
 
 /** Where the phone is now, for "use my location" when adding a place. */
