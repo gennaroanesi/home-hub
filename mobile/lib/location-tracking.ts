@@ -1,7 +1,8 @@
 // Location sharing on the phone (docs/location.md). iOS watches the
 // household's places as geofences (up to 20, the closest; that costs no
-// battery) and the app also asks for occasional positions (Balanced
-// accuracy, every few hundred meters, paused when still). Both wake the app
+// battery) and the app also asks for positions: occasional rough ones, or,
+// for someone keeping a trail, GPS fixes every ~50 m while moving
+// (`startPositionUpdates`, restarted on every wake since iOS pauses them). Both wake the app
 // in the background, even when it was closed, and go to the server through
 // report_location, which decides arrivals and departures (lib/location.ts).
 // Crossings that couldn't be sent wait in AsyncStorage for the next report.
@@ -78,6 +79,39 @@ function metersBetween(a: { latitude: number; longitude: number }, b: { latitude
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/**
+ * Starts (or restarts) the position updates. iOS pauses them when it thinks
+ * the phone stopped moving and never resumes them by itself, so this runs on
+ * every wake (app open, leaving a place, the trail setting changing).
+ * With a trail kept: GPS fixes every ~50 m, paused only after a long stop
+ * (the navigation activity type), so a drive is drawn along the roads. Without
+ * one: occasional rough positions, which is all "where is" needs.
+ */
+async function startPositionUpdates(): Promise<void> {
+  if (!Location) return;
+  const trail = Number((await AsyncStorage.getItem(TRAIL_DAYS_KEY)) ?? 0) > 0;
+  await Location.startLocationUpdatesAsync(
+    POSITION_TASK,
+    trail
+      ? {
+          accuracy: Location.Accuracy.High,
+          distanceInterval: 50,
+          deferredUpdatesInterval: 60 * 1000,
+          pausesUpdatesAutomatically: true,
+          activityType: Location.ActivityType.AutomotiveNavigation,
+          showsBackgroundLocationIndicator: false,
+        }
+      : {
+          accuracy: Location.Accuracy.Balanced,
+          distanceInterval: 250,
+          deferredUpdatesInterval: 60 * 1000,
+          pausesUpdatesAutomatically: true,
+          activityType: Location.ActivityType.Other,
+          showsBackgroundLocationIndicator: false,
+        },
+  );
+}
+
 let sending: Promise<void> | null = null;
 
 /** Holds positions for the trail until the next report (only while a trail is kept). */
@@ -105,7 +139,10 @@ async function send(position: Pos | null, newCrossings: Crossing[] = []): Promis
   const sentUpTo = trail.length ? trail[trail.length - 1].at : null;
   const rest = r.result.trailDays > 0 && sentUpTo ? held.filter((p) => p.at > sentUpTo) : [];
   await AsyncStorage.setItem(TRAIL_KEY, JSON.stringify(rest));
+  const before = Number((await AsyncStorage.getItem(TRAIL_DAYS_KEY)) ?? 0);
   await AsyncStorage.setItem(TRAIL_DAYS_KEY, String(r.result.trailDays));
+  // The trail was turned on / off from another device: switch how positions are collected.
+  if (r.result.sharing && before > 0 !== r.result.trailDays > 0) await startPositionUpdates().catch(() => {});
   if (position) await AsyncStorage.setItem(LAST_SENT_KEY, JSON.stringify(position));
   // Sharing was paused from another device: stop asking iOS for updates.
   if (!r.result.sharing) await stopTracking({ tellServer: false });
@@ -126,6 +163,8 @@ if (Location && TaskManager) {
     const crossing: Crossing = { placeId: String(data.region.identifier), kind, at: new Date().toISOString() };
     const last = await L.getLastKnownPositionAsync({ maxAge: 5 * 60 * 1000 }).catch(() => null);
     await queue(() => send(last ? posOf(last) : null, [crossing]));
+    // Leaving a place starts a trip: make sure position updates are running (iOS may have paused them).
+    if (kind === "EXIT" && (await AsyncStorage.getItem(ENABLED_KEY)) === "1") await startPositionUpdates().catch(() => {});
   });
 
   TaskManager.defineTask(POSITION_TASK, async ({ data, error }: any) => {
@@ -192,14 +231,7 @@ export async function startTracking(): Promise<string | null> {
 
   const here = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
   await refreshWatchedPlaces(here?.coords ?? null);
-  await Location.startLocationUpdatesAsync(POSITION_TASK, {
-    accuracy: Location.Accuracy.Balanced,
-    distanceInterval: 250,
-    deferredUpdatesInterval: 60 * 1000,
-    pausesUpdatesAutomatically: true,
-    activityType: Location.ActivityType.Other,
-    showsBackgroundLocationIndicator: false,
-  });
+  await startPositionUpdates();
   if (here) await queue(() => send(posOf(here)));
   return null;
 }
@@ -227,16 +259,8 @@ export async function resumeTracking(): Promise<void> {
   if (bg.status !== "granted") return;
   const here = await Location.getLastKnownPositionAsync({ maxAge: 10 * 60 * 1000 }).catch(() => null);
   await refreshWatchedPlaces(here?.coords ?? null).catch(() => {});
-  if (!(await Location.hasStartedLocationUpdatesAsync(POSITION_TASK).catch(() => false))) {
-    await Location.startLocationUpdatesAsync(POSITION_TASK, {
-      accuracy: Location.Accuracy.Balanced,
-      distanceInterval: 250,
-      deferredUpdatesInterval: 60 * 1000,
-      pausesUpdatesAutomatically: true,
-      activityType: Location.ActivityType.Other,
-      showsBackgroundLocationIndicator: false,
-    }).catch(() => {});
-  }
+  // Always (re)start: iOS may have paused the updates, and they don't resume on their own.
+  await startPositionUpdates().catch(() => {});
   if (here) await queue(() => send(posOf(here)));
 }
 
@@ -267,5 +291,6 @@ export async function setTrailDays(days: 0 | 7 | 30 | 90): Promise<string | null
   if ("error" in r) return r.error;
   await AsyncStorage.setItem(TRAIL_DAYS_KEY, String(days));
   if (!days) await AsyncStorage.removeItem(TRAIL_KEY);
+  if ((await AsyncStorage.getItem(ENABLED_KEY)) === "1") await startPositionUpdates().catch(() => {});
   return null;
 }
