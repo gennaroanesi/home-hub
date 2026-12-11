@@ -26,6 +26,8 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { LIVE_MODELS } from "../../../../../lib/live-refresh";
+import { useLiveRefresh } from "../../../../lib/useLiveRefresh";
 import { callOp } from "../../../../lib/ops";
 import { listAllPages } from "../../../../../lib/list-all";
 import { ChecklistBody, openChecklistMenu } from "../../../../components/checklists/ChecklistBody";
@@ -177,6 +179,8 @@ export default function ChecklistsList() {
       void load();
     }, [load])
   );
+  // Ticked, added or renamed elsewhere: keep the counts live.
+  useLiveRefresh(LIVE_MODELS.checklists, load);
 
   useEffect(() => {
     void load();
@@ -314,8 +318,8 @@ export default function ChecklistsList() {
     setItemsByList((prev) => ({ ...prev, [id]: update(prev[id] ?? []) }));
 
   async function reloadList(id: string) {
-    const { data } = await getClient().models.homeChecklistItem.list({ filter: { checklistId: { eq: id } }, limit: 1000 });
-    setItemsByList((prev) => ({ ...prev, [id]: data ?? [] }));
+    const data = await listAllPages<ChecklistItem>(getClient().models.homeChecklistItem, { filter: { checklistId: { eq: id } } });
+    setItemsByList((prev) => ({ ...prev, [id]: data }));
   }
 
   const renderCard = (cl: ChecklistRow) => (

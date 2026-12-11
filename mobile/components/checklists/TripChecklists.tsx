@@ -11,6 +11,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
 import { getClient } from "../../lib/amplify";
+import { LIVE_MODELS } from "../../../lib/live-refresh";
+import { useLiveRefresh } from "../../lib/useLiveRefresh";
 import { callOp } from "../../lib/ops";
 import { listAllPages } from "../../../lib/list-all";
 import { checklistNameFromTemplate, isArchived, progress, type Checklist, type ChecklistItem } from "../../../lib/checklist";
@@ -44,6 +46,8 @@ export function TripChecklists({ entityType, entityId, entityName }: { entityTyp
   useEffect(() => {
     void load();
   }, [load]);
+  // Ticked or added elsewhere: show it here too.
+  useLiveRefresh(LIVE_MODELS.checklists, load);
 
   async function create(template: Checklist | null) {
     const make = async (name: string) => {

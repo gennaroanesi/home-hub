@@ -8,6 +8,8 @@
 import React, { useState, useEffect } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import { useRouter } from "next/router";
 import { Spinner } from "@heroui/react";
 import { Link } from "@heroui/link";
@@ -107,6 +109,9 @@ export default function ChecklistsPage() {
       await loadAll();
     })();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Lists added, renamed or archived elsewhere (items: ChecklistPanel).
+  useLiveRefresh(client, ["homeChecklist"], () => loadAll());
 
   async function loadAll() {
     try {

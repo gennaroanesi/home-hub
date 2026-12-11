@@ -5,6 +5,8 @@ import { callOp } from "@/lib/ops-client";
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import { useRouter } from "next/router";
 import { Calendar, dayjsLocalizer, Views, View } from "react-big-calendar";
 import dayjs from "dayjs";
@@ -198,6 +200,10 @@ export default function CalendarPage() {
       }
     })();
   }, []);
+
+  // Events and day statuses changed elsewhere (another device, Janet, the
+  // calendar sync): reload. loadAll is redefined each render, hence the arrow.
+  useLiveRefresh(client, LIVE_MODELS.calendar, () => loadAll());
 
   async function loadAll() {
     setLoading(true);

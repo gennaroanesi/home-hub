@@ -11,6 +11,9 @@ import { useBack } from "../../../../lib/tab-home";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../../lib/amplify";
+import { listAllPages } from "../../../../../lib/list-all";
+import { LIVE_MODELS } from "../../../../../lib/live-refresh";
+import { useLiveRefresh } from "../../../../lib/useLiveRefresh";
 import { AUTO_ATTACH_LABEL, progress, type Checklist, type ChecklistItem } from "../../../../lib/checklist";
 import { ChecklistBody, openChecklistMenu } from "../../../../components/checklists/ChecklistBody";
 
@@ -26,18 +29,21 @@ export default function ChecklistDetail() {
   const load = useCallback(async () => {
     if (!checklistId) return;
     const client = getClient();
-    const [{ data: cl }, { data: its }] = await Promise.all([
+    // Every page: a filtered list reads one page of the table, then filters it.
+    const [{ data: cl }, its] = await Promise.all([
       client.models.homeChecklist.get({ id: checklistId }),
-      client.models.homeChecklistItem.list({ filter: { checklistId: { eq: checklistId } }, limit: 1000 }),
+      listAllPages<ChecklistItem>(client.models.homeChecklistItem, { filter: { checklistId: { eq: checklistId } } }),
     ]);
     setChecklist(cl ?? null);
-    setItems(its ?? []);
+    setItems(its);
     setLoading(false);
   }, [checklistId]);
 
   useEffect(() => {
     void load();
   }, [load]);
+  // Someone else ticks or adds an item: show it here too.
+  useLiveRefresh(LIVE_MODELS.checklists, load);
 
   const stats = useMemo(() => progress(items), [items]);
 

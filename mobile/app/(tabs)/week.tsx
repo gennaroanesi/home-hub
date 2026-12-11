@@ -13,6 +13,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { callOp, type OpCallResult } from "../../lib/ops";
 import { getClient } from "../../lib/amplify";
+import { LIVE_MODELS } from "../../../lib/live-refresh";
+import { useLiveRefresh } from "../../lib/useLiveRefresh";
 import type { Schema } from "../../../amplify/data/resource";
 import { usePerson } from "../../lib/use-person";
 import { usePeople } from "../../lib/use-people";
@@ -89,6 +91,8 @@ export default function WeekPlanner() {
   useEffect(() => {
     void load();
   }, [load]);
+  // Events, day statuses and tasks changed elsewhere: reload the plan.
+  useLiveRefresh([...LIVE_MODELS.calendar, ...LIVE_MODELS.tasks], load);
 
   // A half-typed draft belongs to its week: drop it when the week changes
   // (reloads of the same week, e.g. after setting a status, keep it).

@@ -18,6 +18,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { getClient } from "../../../lib/amplify";
+import { LIVE_MODELS } from "../../../../lib/live-refresh";
+import { useLiveRefresh } from "../../../lib/useLiveRefresh";
 import { callOp } from "../../../lib/ops";
 import { resolveCurrentPerson } from "../../../lib/current-person";
 import { formatRecurrence } from "../../../lib/recurrence";
@@ -77,6 +79,8 @@ export default function Tasks() {
   useEffect(() => {
     void load();
   }, [load]);
+  // Another person / device adds, edits or ticks a task: show it here too.
+  useLiveRefresh(LIVE_MODELS.tasks, load);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

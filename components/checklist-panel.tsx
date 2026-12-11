@@ -35,6 +35,9 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { callOp } from "@/lib/ops-client";
+import { listAllPages } from "@/lib/list-all";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import {
   AUTO_ATTACH_HINT,
   AUTO_ATTACH_LABEL,
@@ -341,14 +344,15 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
 
   const loadData = useCallback(async () => {
     try {
-      const { data: clData } = await client.models.homeChecklist.list({ filter: { entityId: { eq: entityId } }, limit: 500 });
-      const lists = (clData ?? []).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
+      // Every page: a filtered list reads one page of the table, then filters it.
+      const clData = await listAllPages<Checklist>(client.models.homeChecklist, { filter: { entityId: { eq: entityId } } });
+      const lists = clData.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name));
       setChecklists(lists);
       const grouped: Record<string, ChecklistItem[]> = {};
       await Promise.all(
         lists.map(async (cl) => {
-          const { data: items } = await client.models.homeChecklistItem.list({ filter: { checklistId: { eq: cl.id } }, limit: 500 });
-          grouped[cl.id] = (items ?? []).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+          const items = await listAllPages<ChecklistItem>(client.models.homeChecklistItem, { filter: { checklistId: { eq: cl.id } } });
+          grouped[cl.id] = items.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
         }),
       );
       setItemsByChecklist(grouped);
@@ -371,8 +375,8 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
 
   const loadTemplates = useCallback(async () => {
     try {
-      const { data } = await client.models.homeChecklist.list({ filter: { entityType: { eq: "TEMPLATE" as any } }, limit: 500 });
-      setTemplates((data ?? []).filter((t) => t.isArchived !== true).sort((a, b) => a.name.localeCompare(b.name)));
+      const data = await listAllPages<Checklist>(client.models.homeChecklist, { filter: { entityType: { eq: "TEMPLATE" as any } } });
+      setTemplates(data.filter((t) => t.isArchived !== true).sort((a, b) => a.name.localeCompare(b.name)));
     } catch {
       /* none yet */
     }
@@ -382,6 +386,9 @@ export function ChecklistPanel({ entityType, entityId, archiveFilter = "ALL", on
     loadData();
     if (!isTemplates) loadTemplates();
   }, [loadData, loadTemplates, isTemplates]);
+
+  // Someone else ticks, adds or moves an item: show it here too. Not mid-drag.
+  useLiveRefresh(client, LIVE_MODELS.checklists, loadData, { enabled: !activeItem });
 
   // Scroll the list asked for into view once it's there.
   useEffect(() => {

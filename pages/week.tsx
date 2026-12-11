@@ -10,6 +10,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentUser } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import { useRouter } from "next/router";
 import { Button } from "@heroui/button";
 import { Card, CardBody, CardHeader } from "@heroui/card";
@@ -122,6 +124,9 @@ export default function WeekPage() {
     setTrips(tripRows.data ?? []);
     setLooks(folks.map((p) => ({ id: p.id, name: p.name, color: p.color, emoji: p.emoji })));
   }, [weekParam]);
+
+  // Events, day statuses and tasks changed elsewhere: reload the plan.
+  useLiveRefresh(client, [...LIVE_MODELS.calendar, ...LIVE_MODELS.tasks], load);
 
   // Quick actions: new event on a day (for someone), edit an event, new task, tick a task, add to a shopping list.
   const newEvent = (date: string, personIds: string[] = [], time = "09:00") => setEventModal({ event: null, defaults: { startAt: `${date}T${time}`, assignedPersonIds: personIds } });

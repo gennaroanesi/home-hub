@@ -15,6 +15,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import NextLink from "next/link";
 import { getCurrentUser, fetchUserAttributes } from "aws-amplify/auth";
 import { generateClient } from "aws-amplify/data";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import { useRouter } from "next/router";
 import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Button } from "@heroui/button";
@@ -149,6 +151,11 @@ export default function HomeDashboard() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Changes made elsewhere reload just their card.
+  useLiveRefresh(client, LIVE_MODELS.tasks, () => loadTasks());
+  useLiveRefresh(client, LIVE_MODELS.calendar, () => loadEvents());
+  useLiveRefresh(client, LIVE_MODELS.checklists, () => loadChecklists());
 
   function loadAll() {
     const peopleP = listAllPages<Person>(client.models.homePerson).then((rows) => {

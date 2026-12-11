@@ -20,6 +20,8 @@ import { PeoplePicker } from "@/components/people-picker";
 import { callOp } from "@/lib/ops-client";
 import type { Schema } from "@/amplify/data/resource";
 import { listAllPages } from "@/lib/list-all";
+import { LIVE_MODELS } from "@/lib/live-refresh";
+import { useLiveRefresh } from "@/components/use-live-refresh";
 import { loginHref } from "@/lib/login-redirect";
 import { useUrlDetail, useUrlState } from "@/components/use-url-state";
 import { sortTasks } from "@/lib/task-order";
@@ -80,6 +82,9 @@ export default function TasksPage() {
     setTasks(sorted);
     setLastClosedAt(lastByTask);
   }, []);
+
+  // Another person / device adds, edits or ticks a task: show it here too.
+  useLiveRefresh(client, LIVE_MODELS.tasks, loadTasks);
 
   function getAssignedIds(task: Task): string[] {
     return (task.assignedPersonIds ?? []).filter((id): id is string => !!id);

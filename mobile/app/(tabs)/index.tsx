@@ -28,6 +28,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { RRule } from "rrule";
 
 import { getClient } from "../../lib/amplify";
+import { useLiveRefresh } from "../../lib/useLiveRefresh";
 import { loadCalendarEvents } from "../../lib/calendar";
 import { registerForPushNotifications } from "../../lib/push";
 import { usePeople } from "../../lib/use-people";
@@ -149,6 +150,8 @@ export default function Today() {
     void load();
     void registerForPushNotifications(personState.person.id);
   }, [personState, load]);
+  // Tasks and events changed elsewhere: keep Today live.
+  useLiveRefresh(["homeTask", "homeCalendarEvent"], load, { enabled: personState.status === "found" });
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);

@@ -33,6 +33,8 @@ import {
 import { formatAssignees, usePeople, type Person } from "../../lib/use-people";
 import { EventFormModal } from "../../components/EventFormModal";
 import type { Schema } from "../../../amplify/data/resource";
+import { LIVE_MODELS } from "../../../lib/live-refresh";
+import { useLiveRefresh } from "../../lib/useLiveRefresh";
 import { useLinkParam } from "../../components/useLinkParam";
 
 type Event = Schema["homeCalendarEvent"]["type"];
@@ -67,6 +69,8 @@ export default function Calendar() {
   useEffect(() => {
     void load();
   }, [load]);
+  // Events added or changed elsewhere (another device, Janet, the sync).
+  useLiveRefresh(["homeCalendarEvent"], load);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
