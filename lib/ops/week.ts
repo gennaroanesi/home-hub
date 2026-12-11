@@ -512,4 +512,115 @@ export const setWeekNotes = defineOp({
   },
 });
 
-export const weekOps = [getWeekPlan, setDayStatus, assignEventPeople, setPetDay, markWeekReviewed, setWeekNotes] as const;
+/** A stored place (the location custom type), as the read ops return it. */
+export const PlaceOut = z.object({
+  city: z.string().nullable(),
+  country: z.string().nullable(),
+  latitude: z.number().nullable(),
+  longitude: z.number().nullable(),
+  timezone: z.string().nullable(),
+  airportCode: z.string().nullable(),
+});
+
+export function placeOut(raw: unknown): z.infer<typeof PlaceOut> | null {
+  let v: any = raw;
+  if (typeof v === "string") {
+    try {
+      v = JSON.parse(v);
+    } catch {
+      return null;
+    }
+  }
+  if (!v || typeof v !== "object") return null;
+  const str = (x: unknown) => (typeof x === "string" && x ? x : null);
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const out = { city: str(v.city), country: str(v.country), latitude: num(v.latitude), longitude: num(v.longitude), timezone: str(v.timezone), airportCode: str(v.airportCode) };
+  return Object.values(out).some((x) => x !== null) ? out : null;
+}
+
+export const listCalendarDays = defineOp({
+  name: "list_calendar_days",
+  domain: "calendar",
+  access: "read",
+  description:
+    "List calendar day rows: where each person is that day (office / home / PTO / care status, location, notes) per date. " +
+    "Filter by date range with fromDate / toDate (both inclusive, YYYY-MM-DD; fromDate defaults to today in the household's time zone) and optionally a person. " +
+    "Days with no row aren't listed (get_week_plan fills in the defaults).",
+  input: z.object({
+    fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Earliest date, YYYY-MM-DD. Defaults to today."),
+    toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Latest date, YYYY-MM-DD (inclusive)."),
+    person: z.string().optional().describe("Optional person name filter."),
+  }),
+  output: z.object({
+    days: z.array(
+      z.object({
+        id: z.string(),
+        date: z.string(),
+        personId: z.string(),
+        person: z.string().nullable(),
+        status: z.string().nullable(),
+        location: PlaceOut.nullable(),
+        timezone: z.string().nullable(),
+        ptoFraction: z.number().nullable(),
+        tripId: z.string().nullable(),
+        notes: z.string().nullable(),
+      }),
+    ),
+  }),
+  async run(ctx, input) {
+    const tz = await getHouseholdTimezone(ctx.client);
+    const from = input.fromDate ?? todayIso(tz);
+    const filter: Record<string, unknown> = input.toDate ? { date: { between: [from, input.toDate] } } : { date: { ge: from } };
+    const [rows, people] = await Promise.all([
+      listAllPages<any>(ctx.client.models.homeCalendarDay, { filter }),
+      listAllPages<any>(ctx.client.models.homePerson),
+    ]);
+    let who: Set<string> | null = null;
+    if (input.person?.trim()) {
+      const q = input.person.trim().toLowerCase();
+      const match = people.filter((p) => p.name?.toLowerCase() === q || p.name?.toLowerCase().split(/\s+/)[0] === q);
+      if (!match.length) throw new OpError(`No one called "${input.person}"`);
+      who = new Set(match.map((p) => p.id));
+    }
+    const names = new Map(people.map((p) => [p.id, p.name as string]));
+    const days = rows
+      .filter((d) => d.date >= from && (!input.toDate || d.date <= input.toDate) && (!who || who.has(d.personId)))
+      .sort((a, b) => a.date.localeCompare(b.date) || String(names.get(a.personId) ?? "").localeCompare(String(names.get(b.personId) ?? "")))
+      .map((d) => ({
+        id: d.id,
+        date: d.date,
+        personId: d.personId,
+        person: names.get(d.personId) ?? null,
+        status: d.status ?? null,
+        location: placeOut(d.location),
+        timezone: d.timezone ?? null,
+        ptoFraction: d.ptoFraction ?? null,
+        tripId: d.tripId ?? null,
+        notes: d.notes ?? null,
+      }));
+    return { days };
+  },
+});
+
+export const setCalendarDay = defineOp({
+  name: "set_calendar_day",
+  domain: "calendar",
+  access: "write",
+  description: "Set one person's day (one date): status, notes, PTO, trip, place. The same as set_day_status for a single date (kept for API clients); prefer set_day_status.",
+  input: z.object({
+    date: DATE,
+    person: z.string().describe("Person name"),
+    status: setDayStatus.input.shape.status,
+    notes: setDayStatus.input.shape.notes,
+    ptoFraction: setDayStatus.input.shape.ptoFraction,
+    tripId: setDayStatus.input.shape.tripId,
+    location: setDayStatus.input.shape.location,
+    timezone: setDayStatus.input.shape.timezone,
+  }),
+  output: setDayStatus.output,
+  async run(ctx, { date, person, ...rest }) {
+    return setDayStatus.run(ctx, { dates: [date], personName: person, ...rest });
+  },
+});
+
+export const weekOps = [listCalendarDays, getWeekPlan, setDayStatus, setCalendarDay, assignEventPeople, setPetDay, markWeekReviewed, setWeekNotes] as const;

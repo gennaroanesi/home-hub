@@ -1,7 +1,12 @@
 # Operations layer (`lib/ops/`)
 
-Status: pilot, 2026-10-31. Wardrobe, notes, inventory categories, household finance and the week planner (2026-11-09) are on it; everything else
-still runs through the legacy tool code in `amplify/functions/agent/handler.ts`.
+Status: 2026-12-11. Almost every domain is on it: tasks, trips (`list_trips`, `create_trip` / `update_trip`
+used by the web and phone forms too), calendar days, shopping, checklists, the document vault's metadata
+reads and more. What's left as legacy tools in `amplify/functions/agent/handler.ts` is Janet-only by nature
+(Duo pushes and their follow-ups, files sent in the WhatsApp message: `request_document_download`,
+`check_document_auth`, `control_device`, `check_device_auth`, `send_photos`, `attach_file`) plus calendar
+events, home devices, weather, attachments, the health tools and `suggest_outfit`; they read every page
+(`listAllPages`) and use the household's time zone, like the ops.
 
 ## Why
 

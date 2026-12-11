@@ -16,7 +16,6 @@ import { RemindersSection } from "@/components/reminders-section";
 import { NotesSection } from "@/components/notes-section";
 import { TripLinksSection } from "@/components/trip-links-section";
 import { buildReminderDefaultsForTrip } from "@/lib/reminder-defaults";
-import { ensureTripPrepQuietly } from "@/lib/trip-prep";
 import { callOp } from "@/lib/ops-client";
 import { tzAbbreviation } from "@/lib/timezone";
 import { AttachmentSection } from "@/components/attachment-section";
@@ -135,31 +134,23 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
           }
         : null;
 
-    let saved: Trip | null = null;
-    if (form.id) {
-      const { data } = await client.models.homeTrip.update({
-        id: form.id,
-        name: form.name,
-        type: form.type,
-        startDate: form.startDate,
-        endDate: form.endDate,
-        destination,
-        notes: form.notes || null,
-        participantIds: form.participantIds,
-      });
-      saved = (data as Trip) ?? null;
-    } else {
-      const { data } = await client.models.homeTrip.create({
-        name: form.name,
-        type: form.type,
-        startDate: form.startDate,
-        endDate: form.endDate,
-        destination,
-        notes: form.notes || null,
-        participantIds: form.participantIds,
-      });
-      saved = (data as Trip) ?? null;
+    // The trip itself through the shared op (dates, people, trip prep): lib/ops/trip-items.ts.
+    const fields = {
+      name: form.name,
+      type: form.type,
+      startDate: form.startDate,
+      endDate: form.endDate,
+      destination,
+      notes: form.notes || null,
+      participantIds: form.participantIds,
+    };
+    const res = form.id ? await callOp(client, "update_trip", { tripId: form.id, ...fields }) : await callOp(client, "create_trip", fields);
+    if ("error" in res) {
+      addToast({ title: "Couldn't save the trip", description: res.error, color: "danger" });
+      return null;
     }
+    const checklistsAdded = res.result.checklistsAdded;
+    const saved: Trip | null = ((await client.models.homeTrip.get({ id: res.result.trip.id })).data as Trip) ?? null;
 
     if (saved?.id) {
       try {
@@ -168,9 +159,8 @@ export const TripForm = React.forwardRef<TripFormHandle, TripFormProps>(function
       } catch (err) {
         addToast({ title: "Trip saved, but a leg or reservation wasn't", description: err instanceof Error ? err.message : String(err), color: "danger" });
       }
-      // Auto checklists + the "last look" reminder before departure.
-      const prep = await ensureTripPrepQuietly(client, saved.id);
-      if (prep?.checklistsAdded.length) addToast({ title: "Checklists added", description: prep.checklistsAdded.join(", ") });
+      // Auto checklists + the "last look" reminder before departure (run by the op, and again by each leg change).
+      if (checklistsAdded.length) addToast({ title: "Checklists added", description: checklistsAdded.join(", ") });
       // Promote create → edit locally so subsequent actions in the
       // same modal (e.g. adding a reminder after saving) see the
       // trip's id without waiting for the parent to re-pass `trip`.

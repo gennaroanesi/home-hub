@@ -30,10 +30,8 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import DateTimePicker from "@react-native-community/datetimepicker";
 
-import { getClient } from "../lib/amplify";
 import { callOp } from "../lib/ops";
 import { CityField, type Geo, NO_GEO, geoOf } from "./CityField";
-import { ensureTripPrepQuietly } from "../../lib/trip-prep";
 import { type Person, useAllPeople } from "../lib/use-people";
 import { PeoplePicker } from "./PeoplePicker";
 import {
@@ -143,37 +141,26 @@ export function TripFormModal({ visible, trip, people, onClose, onSaved }: Props
     }
     setBusy(true);
     try {
-      const client = getClient();
       const destination = {
         city: destCity.trim() || null,
         country: destCountry.trim() || null,
         airportCode: destAirport.trim() || null,
         ...(destCity.trim() ? destGeo : NO_GEO),
       };
-      const payload = {
+      // The trip through the shared op (dates, people, trip prep): lib/ops/trip-items.ts.
+      const fields = {
         name: name.trim(),
         type,
         startDate,
         endDate,
         destination,
         notes: notes.trim() || null,
-        participantIds: participantIds.length > 0 ? participantIds : null,
+        participantIds,
       };
-      if (trip) {
-        const { errors } = await client.models.homeTrip.update({
-          id: trip.id,
-          ...payload,
-        });
-        if (errors?.length) throw new Error(errors[0].message);
-        await ensureTripPrepQuietly(client, trip.id);
-        onSaved({ toast: "Trip updated" });
-      } else {
-        const { data: created, errors } = await client.models.homeTrip.create(payload);
-        if (errors?.length) throw new Error(errors[0].message);
-        // Auto checklists + the "last look" reminder before departure (lib/trip-prep.ts).
-        const prep = created ? await ensureTripPrepQuietly(client, created.id) : null;
-        onSaved({ toast: prep?.checklistsAdded.length ? `Trip created · added ${prep.checklistsAdded.join(", ")}` : "Trip created" });
-      }
+      const res = trip ? await callOp("update_trip", { tripId: trip.id, ...fields }) : await callOp("create_trip", fields);
+      if ("error" in res) throw new Error(res.error);
+      const added = res.result.checklistsAdded;
+      onSaved({ toast: trip ? "Trip updated" : added.length ? `Trip created · added ${added.join(", ")}` : "Trip created" });
       onClose();
     } catch (err: any) {
       Alert.alert("Save failed", err?.message ?? String(err));

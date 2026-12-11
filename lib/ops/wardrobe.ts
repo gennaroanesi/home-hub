@@ -677,7 +677,7 @@ export const saveWardrobeLook = defineOp({
   domain: "wardrobe",
   access: "write",
   description:
-    "Save an outfit as a look on someone's wardrobe page, or change one. Without lookId it creates a look (title and itemIds required); with lookId it updates only what's given. itemIds are pieces from that person's closet (ids from list_wardrobe or suggest_outfit's pieces looked up there), at least two, in the order to show them; on update they replace the pieces. To keep a suggest_outfit result, save it with source SUGGESTED and its why as the note.",
+    "Save an outfit as a look on someone's wardrobe page, or change one. Without lookId it creates a look (title and itemIds required); with lookId it updates only what's given. itemIds are pieces from that person's closet (ids from list_wardrobe, or a suggest_outfit outfit's itemIds), at least two, in the order to show them; on update they replace the pieces. To keep a suggest_outfit result, save it with source SUGGESTED and its why as the note.",
   input: z.object({
     ...person,
     lookId: z.string().optional().describe("Look to change. Leave out to create."),

@@ -21,6 +21,7 @@ import { albumOps } from "./albums";
 import { shoppingOps } from "./shopping";
 import { financeRuleOps } from "./finance-rules";
 import { checklistOps } from "./checklists";
+import { documentOps } from "./documents";
 import { tripBriefOps } from "./trip-briefs";
 import { wardrobeOps } from "./wardrobe";
 import { usageOps } from "./usage";
@@ -30,7 +31,7 @@ import { weekOps } from "./week";
 import { locationOps } from "./location";
 import { tripLinkOps } from "./trip-links";
 
-export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps, ...financeRuleOps, ...checklistOps, ...cameraOps, ...faceCollectionOps, ...locationOps, ...tripLinkOps] as const;
+export const OPS = [...wardrobeOps, ...notesOps, ...inventoryOps, ...inventoryItemOps, ...financeOps, ...invoiceOps, ...netWorthOps, ...weekOps, ...reminderOps, ...contactsOps, ...usageOps, ...briefingOps, ...tripBriefOps, ...deleteOps, ...taskOps, ...eventOps, ...tripItemOps, ...albumOps, ...shoppingOps, ...financeRuleOps, ...checklistOps, ...cameraOps, ...faceCollectionOps, ...locationOps, ...tripLinkOps, ...documentOps] as const;
 
 export type AnyOp = (typeof OPS)[number];
 export type OpName = AnyOp["name"];

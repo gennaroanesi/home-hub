@@ -17,7 +17,6 @@ import {
   pauseRemindersFor,
 } from "../../../lib/reminder-parent.js";
 import { cascadeDeleteNotesFor } from "../../../lib/note-parent.js";
-import { ensureTripPrepQuietly } from "../../../lib/trip-prep.js";
 import {
   DEFAULT_ICAO,
   fetchAirportWeather,
@@ -53,6 +52,7 @@ import {
 import { isHouseholdMember } from "../../../lib/household.js";
 import { loadSuggestContext, suggestOutfits } from "../../../lib/wardrobe-suggest.js";
 import { listAllPages } from "../../../lib/list-all.js";
+import { getHouseholdTimezone } from "../../../lib/household-settings.js";
 import { eventEditable, eventsFor, type FeedSettings } from "../../../lib/calendar-feeds.js";
 import { ReplyChunker } from "../../../lib/reply-chunker.js";
 import { labResultLines, saveLabResults } from "../../../lib/lab-results.js";
@@ -332,7 +332,7 @@ let _peopleCache: PersonLite[] | null = null;
 async function getPeople(): Promise<PersonLite[]> {
   if (_peopleCache) return _peopleCache;
   const client = await getDataClient();
-  const { data } = await client.models.homePerson.list({ limit: 500 });
+  const data = await listAllPages<Schema["homePerson"]["type"]>(client.models.homePerson);
   _peopleCache = (data ?? []).map((p) => ({
     id: p.id,
     name: p.name,
@@ -379,16 +379,6 @@ async function resolvePersonIds(names?: string[] | null): Promise<string[]> {
 
 const legacyTools: Anthropic.Tool[] = [
   {
-    name: "list_tasks",
-    description: "List open (incomplete) tasks. Optionally filter by person name.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        person: { type: "string", description: "Person name to filter by" },
-      },
-    },
-  },
-  {
     name: "list_calendar_events",
     description: "List calendar events. By default returns events starting today or later. Pass startDate/endDate to narrow to a specific window (e.g. today+tomorrow), or person to filter by household member. Returns events sorted by start time.",
     input_schema: {
@@ -406,183 +396,6 @@ const legacyTools: Anthropic.Tool[] = [
           type: "string",
           description: "Optional person name. Without it, household-level events are returned alongside everyone's.",
         },
-      },
-    },
-  },
-  {
-    name: "list_trips",
-    description: "List planned and active trips. By default returns upcoming and current trips (endDate today or later). Pass includePast=true to include trips that have already ended. Each trip includes its transportation legs (flights, drives, etc.) inline.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        includePast: {
-          type: "boolean",
-          description: "Include trips that have already ended. Default false.",
-        },
-      },
-    },
-  },
-  {
-    name: "create_trip",
-    description: "Create a trip. Use for multi-day travel (leisure, work, flying, family). Destination is an optional structured location.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        name: { type: "string" },
-        type: {
-          type: "string",
-          enum: ["LEISURE", "WORK", "FLYING", "FAMILY"],
-        },
-        startDate: { type: "string", description: "ISO date (YYYY-MM-DD)" },
-        endDate: { type: "string", description: "ISO date (YYYY-MM-DD)" },
-        destination: {
-          type: "object",
-          description: "Optional structured destination.",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-          },
-        },
-        notes: { type: "string" },
-        participants: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household.",
-        },
-      },
-      required: ["name", "startDate", "endDate"],
-    },
-  },
-  {
-    name: "update_trip",
-    description: "Update fields on an existing trip by its ID. Only the fields you pass are changed; omit fields to leave them untouched.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
-        name: { type: "string" },
-        type: {
-          type: "string",
-          enum: ["LEISURE", "WORK", "FLYING", "FAMILY"],
-        },
-        startDate: { type: "string", description: "ISO date (YYYY-MM-DD)" },
-        endDate: { type: "string", description: "ISO date (YYYY-MM-DD)" },
-        destination: {
-          type: "object",
-          description: "Structured destination. Pass null to clear.",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-          },
-        },
-        notes: { type: "string", description: "Pass empty string to clear." },
-        participants: {
-          type: "array",
-          items: { type: "string" },
-          description: "Array of person names. Use ['both'] or empty for household.",
-        },
-      },
-      required: ["tripId"],
-    },
-  },
-  {
-    name: "list_trip_legs",
-    description: "List all transportation legs for a given tripId, sorted by sortOrder then departAt. list_trips already inlines legs, so only call this when you have a specific tripId already and want just the legs.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
-      },
-      required: ["tripId"],
-    },
-  },
-  {
-    name: "list_trip_reservations",
-    description: "List all reservations for a given tripId, sorted by sortOrder then startAt.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        tripId: { type: "string" },
-      },
-      required: ["tripId"],
-    },
-  },
-  {
-    name: "set_calendar_day",
-    description: "Set one person's day (one date): status, notes, PTO, trip, place. Same as set_day_status for a single date; prefer set_day_status.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        date: { type: "string", description: "ISO date (YYYY-MM-DD)" },
-        person: { type: "string", description: "Person name (matched against homePerson.name)" },
-        status: {
-          type: "string",
-          enum: [
-            "WORKING_HOME",
-            "WORKING_OFFICE",
-            "TRAVEL",
-            "VACATION",
-            "WEEKEND_HOLIDAY",
-            "PTO",
-            "CHOICE_DAY",
-          ],
-        },
-        timezone: { type: "string" },
-        location: {
-          type: "object",
-          properties: {
-            city: { type: "string" },
-            country: { type: "string" },
-            latitude: { type: "number" },
-            longitude: { type: "number" },
-            timezone: { type: "string" },
-          },
-        },
-        notes: { type: "string" },
-        ptoFraction: {
-          type: "number",
-          description: "Fraction of the day taken as PTO (0-1). Default 0.",
-        },
-        tripId: { type: "string", description: "Optional FK to a homeTrip" },
-      },
-      required: ["date", "person"],
-    },
-  },
-  {
-    name: "list_calendar_days",
-    description: "List calendar day rows (status/PTO/location per person per date). Filter by date range with fromDate/toDate (both inclusive, YYYY-MM-DD) and optionally by person name.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        fromDate: { type: "string", description: "Earliest date, YYYY-MM-DD. Defaults to today (local CT)." },
-        toDate: { type: "string", description: "Latest date, YYYY-MM-DD (inclusive)." },
-        person: { type: "string", description: "Optional person name filter." },
-      },
-    },
-  },
-  {
-    name: "list_shopping_lists",
-    description: "List active shopping lists (e.g. Supermarket, Home Depot) with unchecked item counts. Pass includeArchived=true to also include archived lists.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        includeArchived: { type: "boolean" },
-      },
-    },
-  },
-  {
-    name: "list_shopping_items",
-    description: "List unchecked items in a shopping list (by name), or across all lists if no name given.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        listName: { type: "string" },
       },
     },
   },
@@ -642,52 +455,6 @@ const legacyTools: Anthropic.Tool[] = [
           type: "string",
           enum: ["plain", "aviation", "auto"],
           description: "plain = household-friendly line. aviation = full METAR+TAF for flying. auto (default) picks based on upcoming flights in the calendar and trip legs.",
-        },
-      },
-    },
-  },
-  {
-    name: "list_documents",
-    description:
-      "List household documents with metadata (title, type, owner, issuer, expiration). Returns documentNumber as `<REDACTED>` — never returns actual document numbers or file links. Use this for answering questions like 'what documents do we have' or 'find the passport'. If the user wants the actual file or number, follow up with `request_document_download`. `sensitive: false` documents (floor plans, warranties…) are released without Duo.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        ownerName: {
-          type: "string",
-          description: "Filter to documents owned by this person. Case-insensitive name match. Omit to include household-scope and all owners.",
-        },
-        type: {
-          type: "string",
-          enum: [
-            "ID",
-            "INSURANCE",
-            "TAX",
-            "MEDICAL",
-            "TRAVEL",
-            "FINANCIAL",
-            "PROPERTY",
-            "OTHER",
-          ],
-          description: "Filter to a specific document type.",
-        },
-        expiringWithinDays: {
-          type: "integer",
-          description: "If set, only return documents with expiresDate within the next N days.",
-        },
-      },
-    },
-  },
-  {
-    name: "get_document_expirations",
-    description:
-      "Shortcut for 'what's expiring'. Returns documents expiring within the given window (default 90 days), sorted ascending by expiration. Useful for proactive reminders. Metadata-only — no numbers or file links.",
-    input_schema: {
-      type: "object" as const,
-      properties: {
-        withinDays: {
-          type: "integer",
-          description: "Lookahead window in days. Default 90.",
         },
       },
     },
@@ -1083,7 +850,13 @@ const tools: Anthropic.Tool[] = [
 
 // ── Health / pregnancy helpers ───────────────────────────────────────────────
 
-const HOUSEHOLD_TZ = "America/Chicago";
+// The household's time zone (Settings), read at the start of each turn and
+// tool call (getHouseholdTimezone caches it for a few minutes).
+let HOUSEHOLD_TZ = "America/Chicago";
+async function refreshHouseholdTz(): Promise<string> {
+  HOUSEHOLD_TZ = await getHouseholdTimezone(await getDataClient()).catch(() => HOUSEHOLD_TZ);
+  return HOUSEHOLD_TZ;
+}
 
 async function resolveSinglePersonId(name?: string | null): Promise<string | null> {
   if (!name) return null;
@@ -1093,9 +866,8 @@ async function resolveSinglePersonId(name?: string | null): Promise<string | nul
 
 async function listActivePregnancies() {
   const client = await getDataClient();
-  const { data } = await client.models.homePregnancy.list({
-    filter: { status: { eq: "ACTIVE" } },
-    limit: 50,
+  const data = await listAllPages<Schema["homePregnancy"]["type"]>(client.models.homePregnancy, {
+    filter: { status: { eq: "ACTIVE" } }
   });
   return data ?? [];
 }
@@ -1125,9 +897,8 @@ async function resolvePatientId(personName?: string | null): Promise<string | nu
 
 async function listCareItems(pregnancyId: string) {
   const client = await getDataClient();
-  const { data } = await client.models.homeCareItem.list({
-    filter: { pregnancyId: { eq: pregnancyId } },
-    limit: 500,
+  const data = await listAllPages<Schema["homeCareItem"]["type"]>(client.models.homeCareItem, {
+    filter: { pregnancyId: { eq: pregnancyId } }
   });
   return (data ?? []).sort((a, b) =>
     a.windowStart === b.windowStart
@@ -1149,7 +920,7 @@ function matchCareItem<T extends { key?: string | null; title: string }>(items: 
 async function resolveProviderId(name?: string | null): Promise<string | null> {
   if (!name) return null;
   const client = await getDataClient();
-  const { data } = await client.models.homeHealthProvider.list({ limit: 200 });
+  const data = await listAllPages<Schema["homeHealthProvider"]["type"]>(client.models.homeHealthProvider);
   const q = name.toLowerCase().trim();
   const match =
     (data ?? []).find((p) => p.name.toLowerCase() === q) ??
@@ -1157,31 +928,7 @@ async function resolveProviderId(name?: string | null): Promise<string | null> {
   return match?.id ?? null;
 }
 
-// ── Shopping list resolution ─────────────────────────────────────────────────
-
-async function resolveShoppingList(listName?: string | null, includeArchived = false) {
-  const client = await getDataClient();
-  const { data: lists } = await client.models.homeShoppingList.list();
-  const all = (lists ?? []).filter((l) => includeArchived || !l.isArchived);
-  if (all.length === 0) return null;
-  if (!listName) {
-    // Default: prefer one called "Supermarket"/"Grocery", else the first by sortOrder
-    const supermarket = all.find((l) => l.name.toLowerCase().includes("supermarket") || l.name.toLowerCase().includes("grocer"));
-    if (supermarket) return supermarket;
-    return [...all].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))[0];
-  }
-  const q = listName.toLowerCase().trim();
-  // Exact match first, then contains
-  return (
-    all.find((l) => l.name.toLowerCase() === q) ??
-    all.find((l) => l.name.toLowerCase().includes(q)) ??
-    all.find((l) => q.includes(l.name.toLowerCase())) ??
-    null
-  );
-}
-
 // ── Tool execution ───────────────────────────────────────────────────────────
-
 
 // Attachments accumulated during a single agent invocation. Tools push
 // to this and the handler returns it on the response.
@@ -1247,6 +994,7 @@ async function executeTool(
   ctx: ToolContext
 ): Promise<string> {
   const client = await getDataClient();
+  await refreshHouseholdTz();
 
   if (findOp(name)) {
     const out = await runOp(
@@ -1267,23 +1015,6 @@ async function executeTool(
   }
 
   switch (name) {
-    case "list_tasks": {
-      const { data: tasks } = await client.models.homeTask.list({
-        filter: { isCompleted: { eq: false } },
-      });
-      let filtered = tasks ?? [];
-      if (input.person) {
-        const personIds = await resolvePersonIds([input.person]);
-        if (personIds.length > 0) {
-          filtered = filtered.filter((t) => {
-            const assigned = (t.assignedPersonIds ?? []).filter((id): id is string => !!id);
-            return assigned.length === 0 || assigned.some((id) => personIds.includes(id));
-          });
-        }
-      }
-      return JSON.stringify({ tasks: filtered });
-    }
-
     case "list_calendar_events": {
       // Every page, only feeds Janet is meant to read, owners from the feed.
       const [eventRows, feedRows] = await Promise.all([
@@ -1292,12 +1023,12 @@ async function executeTool(
       ]);
       let filtered = eventsFor(eventRows, feedRows, "AGENT");
 
-      // Default startDate to today (local CT) if not provided so we don't
+      // Default startDate to today (household time zone) if not provided so we don't
       // dump every past event into the model context. Use the same TZ as
       // the system prompt so weekday-relative reasoning lines up.
       const startBound =
         input.startDate ??
-        new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+        new Intl.DateTimeFormat("en-CA", { timeZone: HOUSEHOLD_TZ }).format(new Date());
       filtered = filtered.filter((e) => e.startAt && e.startAt >= startBound);
 
       if (input.endDate) {
@@ -1318,160 +1049,6 @@ async function executeTool(
       return JSON.stringify({ events: filtered });
     }
 
-    case "list_trips": {
-      const { data: trips } = await client.models.homeTrip.list();
-      let filtered = trips ?? [];
-
-      if (!input.includePast) {
-        const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(
-          new Date()
-        );
-        filtered = filtered.filter((t) => t.endDate && t.endDate >= today);
-      }
-
-      filtered.sort((a, b) => (a.startDate ?? "").localeCompare(b.startDate ?? ""));
-
-      // Fetch transportation legs for each trip in parallel and inline them.
-      const tripsWithLegs = await Promise.all(
-        filtered.map(async (trip) => {
-          const { data: legs } = await client.models.homeTripLeg.list({
-            filter: { tripId: { eq: trip.id } },
-          });
-          const sortedLegs = (legs ?? []).sort((a, b) => {
-            const orderA = a.sortOrder ?? 0;
-            const orderB = b.sortOrder ?? 0;
-            if (orderA !== orderB) return orderA - orderB;
-            return (a.departAt ?? "").localeCompare(b.departAt ?? "");
-          });
-          return { ...trip, legs: sortedLegs };
-        })
-      );
-
-      return JSON.stringify({ trips: tripsWithLegs });
-    }
-
-    case "create_trip": {
-      const participantIds = await resolvePersonIds(input.participants);
-      const { data, errors } = await client.models.homeTrip.create({
-        name: input.name,
-        type: input.type ?? null,
-        startDate: input.startDate,
-        endDate: input.endDate,
-        destination: input.destination ?? null,
-        notes: input.notes ?? null,
-        participantIds,
-      });
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      // Auto checklists + the "last look" reminder before departure (lib/trip-prep.ts).
-      const prep = data?.id ? await ensureTripPrepQuietly(client, data.id) : null;
-      return JSON.stringify({ success: true, tripId: data?.id, name: input.name, checklistsAdded: prep?.checklistsAdded ?? [] });
-    }
-
-    case "update_trip": {
-      const updates: { id: string } & Record<string, any> = { id: input.tripId };
-      if (input.name !== undefined) updates.name = input.name;
-      if (input.type !== undefined) updates.type = input.type;
-      if (input.startDate !== undefined) updates.startDate = input.startDate;
-      if (input.endDate !== undefined) updates.endDate = input.endDate;
-      if (input.destination !== undefined) updates.destination = input.destination || null;
-      if (input.notes !== undefined) updates.notes = input.notes || null;
-      if (input.participants !== undefined) {
-        updates.participantIds = await resolvePersonIds(input.participants);
-      }
-      const { data, errors } = await client.models.homeTrip.update(updates);
-      if (errors) return JSON.stringify({ error: errors[0].message });
-      if (data?.id) await ensureTripPrepQuietly(client, data.id);
-      return JSON.stringify({ success: true, tripId: data?.id, name: data?.name });
-    }
-
-    case "list_trip_legs": {
-      const { data: legs } = await client.models.homeTripLeg.list({
-        filter: { tripId: { eq: input.tripId } },
-      });
-      const sorted = (legs ?? []).sort((a, b) => {
-        const orderA = a.sortOrder ?? 0;
-        const orderB = b.sortOrder ?? 0;
-        if (orderA !== orderB) return orderA - orderB;
-        return (a.departAt ?? "").localeCompare(b.departAt ?? "");
-      });
-      return JSON.stringify({ legs: sorted });
-    }
-
-    case "list_trip_reservations": {
-      const { data: reservations } = await client.models.homeTripReservation.list({
-        filter: { tripId: { eq: input.tripId } },
-      });
-      const sorted = (reservations ?? []).sort((a, b) => {
-        const orderA = a.sortOrder ?? 0;
-        const orderB = b.sortOrder ?? 0;
-        if (orderA !== orderB) return orderA - orderB;
-        return (a.startAt ?? "").localeCompare(b.startAt ?? "");
-      });
-      return JSON.stringify({ reservations: sorted });
-    }
-
-    case "set_calendar_day": {
-      // Kept for API clients; the rules are set_day_status's (lib/ops/week.ts).
-      const { date, person, ...rest } = input;
-      return executeTool("set_day_status", { dates: [date], personName: person, ...rest }, ctx);
-    }
-
-    case "list_calendar_days": {
-      const fromDate =
-        input.fromDate ??
-        new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
-      const { data: days } = await client.models.homeCalendarDay.list({
-        filter: { date: { ge: fromDate } },
-      });
-      let filtered = days ?? [];
-      if (input.toDate) {
-        filtered = filtered.filter((d) => d.date && d.date <= input.toDate);
-      }
-      if (input.person) {
-        const personIds = await resolvePersonIds([input.person]);
-        if (personIds.length > 0) {
-          filtered = filtered.filter((d) => personIds.includes(d.personId));
-        }
-      }
-      filtered.sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
-      return JSON.stringify({ days: filtered });
-    }
-
-    case "list_shopping_lists": {
-      const { data: lists } = await client.models.homeShoppingList.list();
-      const filtered = (lists ?? []).filter((l) => input.includeArchived || !l.isArchived);
-      const results = await Promise.all(
-        filtered.map(async (l) => {
-          const { data: items } = await client.models.homeShoppingItem.list({
-            filter: { listId: { eq: l.id }, isChecked: { eq: false } },
-          });
-          return {
-            id: l.id,
-            name: l.name,
-            emoji: l.emoji,
-            isArchived: !!l.isArchived,
-            uncheckedCount: (items ?? []).length,
-          };
-        })
-      );
-      return JSON.stringify({ lists: results });
-    }
-
-    case "list_shopping_items": {
-      if (input.listName) {
-        const list = await resolveShoppingList(input.listName);
-        if (!list) return JSON.stringify({ error: `No shopping list matching "${input.listName}"` });
-        const { data: items } = await client.models.homeShoppingItem.list({
-          filter: { listId: { eq: list.id }, isChecked: { eq: false } },
-        });
-        return JSON.stringify({ listName: list.name, items: items ?? [] });
-      }
-      const { data: items } = await client.models.homeShoppingItem.list({
-        filter: { isChecked: { eq: false } },
-      });
-      return JSON.stringify({ items: items ?? [] });
-    }
-
     case "send_photos": {
       const limit = Math.min(input.limit ?? 5, 5);
 
@@ -1482,7 +1059,7 @@ async function executeTool(
         const q = String(input.query).toLowerCase().trim();
 
         // Try to match an album by name first
-        const { data: albums } = await client.models.homeAlbum.list();
+        const albums = await listAllPages<Schema["homeAlbum"]["type"]>(client.models.homeAlbum);
         const albumMatch =
           (albums ?? []).find((a) => a.name.toLowerCase() === q) ??
           (albums ?? []).find((a) => a.name.toLowerCase().includes(q)) ??
@@ -1493,7 +1070,7 @@ async function executeTool(
           matchedLabel = albumMatch.name;
         } else {
           // Fall back to trip name → linked albums
-          const { data: trips } = await client.models.homeTrip.list();
+          const trips = await listAllPages<Schema["homeTrip"]["type"]>(client.models.homeTrip);
           const trip =
             (trips ?? []).find((t) => t.name.toLowerCase() === q) ??
             (trips ?? []).find((t) => t.name.toLowerCase().includes(q)) ??
@@ -1524,9 +1101,8 @@ async function executeTool(
       if (albumIds.length > 0) {
         const allJoins: { photoId: string }[] = [];
         for (const albumId of albumIds) {
-          const { data: joins } = await client.models.homeAlbumPhoto.list({
-            filter: { albumId: { eq: albumId } },
-            limit: 1000,
+          const joins = await listAllPages<Schema["homeAlbumPhoto"]["type"]>(client.models.homeAlbumPhoto, {
+            filter: { albumId: { eq: albumId } }
           });
           for (const j of joins ?? []) {
             allJoins.push({ photoId: j.photoId });
@@ -1546,9 +1122,8 @@ async function executeTool(
         filter.takenAt = { ...(filter.takenAt ?? {}), le: to };
       }
 
-      const { data: photos } = await client.models.homePhoto.list({
-        filter: Object.keys(filter).length > 0 ? filter : undefined,
-        limit: 1000,
+      const photos = await listAllPages<Schema["homePhoto"]["type"]>(client.models.homePhoto, {
+        filter: Object.keys(filter).length > 0 ? filter : undefined
       });
 
       let candidates = photos ?? [];
@@ -1612,7 +1187,7 @@ async function executeTool(
 
     case "get_home_devices": {
       const pinnedOnly = input.pinnedOnly !== false;
-      const { data: devices } = await client.models.homeDevice.list({ limit: 500 });
+      const devices = await listAllPages<Schema["homeDevice"]["type"]>(client.models.homeDevice);
       let filtered = devices ?? [];
 
       if (pinnedOnly) filtered = filtered.filter((d) => d.isPinned);
@@ -1675,18 +1250,17 @@ async function executeTool(
       }
 
       // Auto mode: pull trip legs + upcoming events so the briefing
-      // can decide plain vs aviation. Cap at modest limits — we only
-      // care about the next 2 days.
-      const [legsRes, eventsRes] = await Promise.all([
-        client.models.homeTripLeg.list({ limit: 500 }),
-        listAllPages<Schema["homeCalendarEvent"]["type"]>(client.models.homeCalendarEvent, { limit: 1000 }).then((data) => ({ data })),
+      // can decide plain vs aviation (it only looks at the next 2 days).
+      const [legRows, eventRows] = await Promise.all([
+        listAllPages<Schema["homeTripLeg"]["type"]>(client.models.homeTripLeg),
+        listAllPages<Schema["homeCalendarEvent"]["type"]>(client.models.homeCalendarEvent),
       ]);
       const briefing = await getMorningWeatherBriefing(icao, {
-        tripLegs: (legsRes.data ?? []).map((l) => ({
+        tripLegs: legRows.map((l) => ({
           mode: l.mode,
           departAt: l.departAt,
         })),
-        events: (eventsRes.data ?? []).map((e) => ({
+        events: eventRows.map((e) => ({
           title: e.title,
           description: e.description,
           startAt: e.startAt,
@@ -1708,99 +1282,6 @@ async function executeTool(
     }
 
     // ── Document vault ───────────────────────────────────────────────
-    case "list_documents": {
-      const people = await getPeople();
-      let ownerFilterIds: Set<string> | null = null;
-      if (input.ownerName) {
-        const q = (input.ownerName as string).toLowerCase();
-        const matches = people.filter((p) => p.name.toLowerCase() === q);
-        if (matches.length === 0) {
-          return JSON.stringify({
-            documents: [],
-            note: `No person named "${input.ownerName}".`,
-          });
-        }
-        ownerFilterIds = new Set(matches.map((p) => p.id));
-      }
-
-      const { data: docs } = await client.models.homeDocument.list({ limit: 500 });
-      const now = Date.now();
-      const cutoff =
-        typeof input.expiringWithinDays === "number"
-          ? now + input.expiringWithinDays * 24 * 60 * 60 * 1000
-          : null;
-
-      const personById = new Map(people.map((p) => [p.id, p.name] as const));
-      const filtered = (docs ?? []).filter((d) => {
-        if (input.type && d.type !== input.type) return false;
-        if (ownerFilterIds && (!d.ownerPersonId || !ownerFilterIds.has(d.ownerPersonId))) {
-          return false;
-        }
-        if (cutoff != null) {
-          if (!d.expiresDate) return false;
-          const exp = Date.parse(d.expiresDate as unknown as string);
-          if (Number.isNaN(exp) || exp > cutoff) return false;
-        }
-        return true;
-      });
-
-      const shaped = filtered.map((d) => ({
-        id: d.id,
-        title: d.title,
-        type: d.type,
-        scope: d.scope,
-        ownerName: d.ownerPersonId ? personById.get(d.ownerPersonId) ?? null : null,
-        issuer: d.issuer ?? null,
-        issuedDate: d.issuedDate ?? null,
-        expiresDate: d.expiresDate ?? null,
-        // Intentionally omit documentNumber, s3Key, contentType.
-        documentNumber: "<REDACTED>",
-        hasFile: !!d.s3Key,
-        sensitive: documentIsSensitive(d),
-      }));
-
-      return JSON.stringify({
-        documents: shaped,
-        count: shaped.length,
-        note:
-          "Metadata only. To release a document number or file URL, use request_document_download (Duo Push approval for sensitive documents; ones with sensitive=false are sent straight away).",
-      });
-    }
-
-    case "get_document_expirations": {
-      const withinDays = typeof input.withinDays === "number" ? input.withinDays : 90;
-      const { data: docs } = await client.models.homeDocument.list({ limit: 500 });
-      const people = await getPeople();
-      const personById = new Map(people.map((p) => [p.id, p.name] as const));
-
-      const now = Date.now();
-      const cutoff = now + withinDays * 24 * 60 * 60 * 1000;
-      const matching: Array<{
-        id: string;
-        title: string;
-        type: string | null;
-        ownerName: string | null;
-        expiresDate: string;
-        daysUntilExpiry: number;
-      }> = [];
-      for (const d of docs ?? []) {
-        if (!d.expiresDate) continue;
-        const exp = Date.parse(d.expiresDate as unknown as string);
-        if (Number.isNaN(exp)) continue;
-        if (exp > cutoff) continue;
-        matching.push({
-          id: d.id,
-          title: d.title,
-          type: (d.type as string | null) ?? null,
-          ownerName: d.ownerPersonId ? personById.get(d.ownerPersonId) ?? null : null,
-          expiresDate: d.expiresDate as unknown as string,
-          daysUntilExpiry: Math.round((exp - now) / (24 * 60 * 60 * 1000)),
-        });
-      }
-      matching.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
-      return JSON.stringify({ documents: matching, count: matching.length, withinDays });
-    }
-
     case "request_document_download": {
       const documentId = input.documentId as string;
       const senderName = input.senderName as string;
@@ -1933,9 +1414,8 @@ async function executeTool(
         return deliver(null, null);
       }
 
-      const { data: auths } = await client.models.homePersonAuth.list({
-        filter: { personId: { eq: requester.id } },
-        limit: 10,
+      const auths = await listAllPages<Schema["homePersonAuth"]["type"]>(client.models.homePersonAuth, {
+        filter: { personId: { eq: requester.id } }
       });
       const auth = (auths ?? [])[0];
       if (!auth?.duoUsername) {
@@ -2192,8 +1672,7 @@ async function executeTool(
       }
 
       // Update lastUsedAt on the auth row
-      const allAuths = await client.models.homePersonAuth.list();
-      const authRow = (allAuths.data ?? []).find((a: any) => a.personId === ch.personId);
+      const [authRow] = await listAllPages<Schema["homePersonAuth"]["type"]>(client.models.homePersonAuth, { filter: { personId: { eq: ch.personId } } });
       if (authRow) {
         await client.models.homePersonAuth.update({
           id: authRow.id,
@@ -2223,8 +1702,8 @@ async function executeTool(
       // No limit:1 — that's the DDB scan-page size, not the result
       // count, so a matching row beyond the first scanned page would
       // be silently dropped.
-      const { data: deviceRows } = await client.models.homeDevice.list({
-        filter: { entityId: { eq: entityId } },
+      const deviceRows = await listAllPages<Schema["homeDevice"]["type"]>(client.models.homeDevice, {
+        filter: { entityId: { eq: entityId } }
       });
       const device = (deviceRows ?? [])[0];
       if (!device) {
@@ -2316,9 +1795,8 @@ async function executeTool(
 
       // 7a. Duo Push required (HIGH sensitivity)
       if (decision.requires === "duo_push") {
-        const { data: auths } = await client.models.homePersonAuth.list({
-          filter: { personId: { eq: requester.id } },
-          limit: 10,
+        const auths = await listAllPages<Schema["homePersonAuth"]["type"]>(client.models.homePersonAuth, {
+          filter: { personId: { eq: requester.id } }
         });
         const authRow = (auths ?? [])[0];
         if (!authRow?.duoUsername) {
@@ -2637,8 +2115,8 @@ async function executeTool(
         try {
           const refreshed = await ha.getState(pendingEntityId);
           newState = refreshed;
-          const { data: devRows } = await client.models.homeDevice.list({
-            filter: { entityId: { eq: pendingEntityId } },
+          const devRows = await listAllPages<Schema["homeDevice"]["type"]>(client.models.homeDevice, {
+            filter: { entityId: { eq: pendingEntityId } }
           });
           const dev = (devRows ?? [])[0];
           if (dev) {
@@ -2724,21 +2202,12 @@ async function executeTool(
     }
 
     case "list_attachments": {
-      // Paged: `limit` is the scan page size, so a single filtered call
-      // misses rows once the table (every WA message attachment) grows.
-      const attachments: Schema["homeAttachment"]["type"][] = [];
-      let nextToken: string | null | undefined = null;
-      do {
-        const page: any = await client.models.homeAttachment.list({
-          filter: {
-            parentId: { eq: input.parentId },
-            ...(input.parentType ? { parentType: { eq: input.parentType } } : {}),
-          },
-          nextToken,
-        });
-        attachments.push(...(page.data ?? []));
-        nextToken = page.nextToken;
-      } while (nextToken);
+      const attachments = await listAllPages<Schema["homeAttachment"]["type"]>(client.models.homeAttachment, {
+        filter: {
+          parentId: { eq: input.parentId },
+          ...(input.parentType ? { parentType: { eq: input.parentType } } : {}),
+        },
+      });
       const sorted = attachments.sort(
         (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
       );
@@ -2778,9 +2247,8 @@ async function executeTool(
             optional: i.optional,
             notes: i.notes,
           }));
-      const { data: visits } = await client.models.homeMedicalVisit.list({
-        filter: { personId: { eq: p.personId }, status: { eq: "PLANNED" } },
-        limit: 100,
+      const visits = await listAllPages<Schema["homeMedicalVisit"]["type"]>(client.models.homeMedicalVisit, {
+        filter: { personId: { eq: p.personId }, status: { eq: "PLANNED" } }
       });
       const nextVisit = (visits ?? [])
         .filter((v) => v.visitAt >= new Date().toISOString())
@@ -2827,9 +2295,8 @@ async function executeTool(
       const lmpDate: string | undefined =
         input.lmpDate ?? (input.dueDate ? lmpFromDueDate(input.dueDate) : undefined);
 
-      const { data: existingList } = await client.models.homePregnancy.list({
-        filter: { personId: { eq: personId }, status: { eq: "ACTIVE" } },
-        limit: 10,
+      const existingList = await listAllPages<Schema["homePregnancy"]["type"]>(client.models.homePregnancy, {
+        filter: { personId: { eq: personId }, status: { eq: "ACTIVE" } }
       });
       const existing = existingList?.[0];
 
@@ -3002,7 +2469,7 @@ async function executeTool(
 
     case "manage_health_provider": {
       if (input.action === "list") {
-        const { data } = await client.models.homeHealthProvider.list({ limit: 200 });
+        const data = await listAllPages<Schema["homeHealthProvider"]["type"]>(client.models.homeHealthProvider);
         const people = await getPeople();
         return JSON.stringify({
           providers: (data ?? [])
@@ -3144,14 +2611,13 @@ async function executeTool(
 
     case "list_medical_visits": {
       const personId = await resolvePatientId(input.personName);
-      const { data } = await client.models.homeMedicalVisit.list({
+      const data = await listAllPages<Schema["homeMedicalVisit"]["type"]>(client.models.homeMedicalVisit, {
         filter: {
           ...(personId ? { personId: { eq: personId } } : {}),
           ...(input.status ? { status: { eq: input.status } } : {}),
-        },
-        limit: 500,
+        }
       });
-      const { data: providers } = await client.models.homeHealthProvider.list({ limit: 200 });
+      const providers = await listAllPages<Schema["homeHealthProvider"]["type"]>(client.models.homeHealthProvider);
       const visits = (data ?? [])
         .sort((a, b) => b.visitAt.localeCompare(a.visitAt))
         .slice(0, input.limit ?? 10);
@@ -3177,9 +2643,8 @@ async function executeTool(
     case "add_visit_question": {
       const personId = await resolvePatientId(input.personName);
       if (!personId) return JSON.stringify({ error: "personName is required (couldn't resolve a patient)" });
-      const { data } = await client.models.homeMedicalVisit.list({
-        filter: { personId: { eq: personId }, status: { eq: "PLANNED" } },
-        limit: 100,
+      const data = await listAllPages<Schema["homeMedicalVisit"]["type"]>(client.models.homeMedicalVisit, {
+        filter: { personId: { eq: personId }, status: { eq: "PLANNED" } }
       });
       const next = (data ?? [])
         .filter((v) => v.visitAt >= new Date().toISOString())
@@ -3241,12 +2706,11 @@ async function executeTool(
 
     case "list_lab_results": {
       const personId = await resolvePatientId(input.personName);
-      const { data } = await client.models.homeLabResult.list({
+      const data = await listAllPages<Schema["homeLabResult"]["type"]>(client.models.homeLabResult, {
         filter: {
           ...(personId ? { personId: { eq: personId } } : {}),
           ...(input.flag ? { flag: { eq: input.flag } } : {}),
-        },
-        limit: 1000,
+        }
       });
       const q = (input.testName ?? "").toLowerCase().trim();
       const panelQ = (input.panel ?? "").toLowerCase().trim();
@@ -3303,10 +2767,13 @@ async function executeTool(
           title: o.title,
           palette: o.palette,
           pieces: o.itemIds.map((id) => names.get(id) ?? id),
+          // The closet ids of the pieces, in order: save_wardrobe_look takes them as is.
+          itemIds: o.itemIds,
           why: o.why,
           notOwnedYet: o.wishlistItemIds.map((id) => names.get(id) ?? id),
+          wishlistItemIds: o.wishlistItemIds,
         })),
-        note: "Saved looks and the full closet with photos are on the Wardrobe page.",
+        note: "To keep one, save_wardrobe_look with its itemIds, source SUGGESTED and its why as the note. Saved looks and the full closet with photos are on the Wardrobe page.",
       });
     }
 
@@ -3697,8 +3164,8 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
 
     // Load attachments (images, PDFs, future media types) attached to the
     // inbound message.
-    const { data: atts } = await client.models.homeAttachment.list({
-      filter: { parentId: { eq: inboundMessageId! } },
+    const atts = await listAllPages<Schema["homeAttachment"]["type"]>(client.models.homeAttachment, {
+      filter: { parentId: { eq: inboundMessageId! } }
     });
     for (const att of atts ?? []) {
       if (!att.s3Key) continue;
@@ -3747,7 +3214,7 @@ export const handler = async (event: any, context?: any): Promise<AgentResponse 
   // produced inconsistent strings like "Thursday April 10" — UTC date but
   // local day name — which made the model compute weekday-relative dates
   // ("Saturday") off by one day.
-  const TZ = "America/Chicago";
+  const TZ = await refreshHouseholdTz();
   const dateFmt = new Intl.DateTimeFormat("en-US", {
     timeZone: TZ,
     weekday: "long",

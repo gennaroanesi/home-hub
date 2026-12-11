@@ -8,6 +8,8 @@ import { listAllPages } from "../list-all";
 import { isHouseholdMember } from "../household";
 import { choresAssignable, hasFeature } from "../person-features";
 import { rescheduleIfMoved, setTaskDone } from "../task-actions";
+import { getHouseholdTimezone } from "../household-settings";
+import { todayIso } from "../finance/dates";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 
@@ -181,4 +183,65 @@ export const setTaskDoneOp = defineOp({
   },
 });
 
-export const taskOps = [createTask, updateTask, setTaskDoneOp] as const;
+/** A person's name or a word for several ("both", "household"): their ids, or an error for an unknown name. */
+function personFilter(name: string | undefined, people: PersonRow[]): Set<string> | null {
+  return name?.trim() ? new Set(resolvePeopleNames([name], people)) : null;
+}
+
+export const listTasks = defineOp({
+  name: "list_tasks",
+  domain: "tasks",
+  access: "read",
+  description:
+    "List open (incomplete) tasks, soonest due first (no due date last), each with who it's for (empty = the household's) and whether it's overdue in the household's time zone. " +
+    "With person, only theirs plus the household's (unassigned) ones.",
+  input: z.object({
+    person: z.string().optional().describe("Person name to filter by ('both' = the adults)"),
+    dueBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Only tasks due on or before this day (YYYY-MM-DD); ones with no due date are left out"),
+  }),
+  output: z.object({
+    today: z.string(),
+    tasks: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        description: z.string().nullable(),
+        dueDate: z.string().nullable(),
+        overdue: z.boolean(),
+        recurrence: z.string().nullable(),
+        assignedPeople: z.array(z.string()),
+        assignedPersonIds: z.array(z.string()),
+      }),
+    ),
+    count: z.number(),
+  }),
+  async run(ctx, input) {
+    const [rows, people, tz] = await Promise.all([
+      listAllPages<any>(ctx.client.models.homeTask, { filter: { isCompleted: { eq: false } } }),
+      loadPeople(ctx),
+      getHouseholdTimezone(ctx.client),
+    ]);
+    const today = todayIso(tz);
+    const only = personFilter(input.person, people);
+    const names = new Map(people.map((p) => [p.id, p.name]));
+    const tasks = rows
+      .filter((t) => !t.isCompleted)
+      .map((t) => ({ ...taskOut(t), description: t.description ?? null }))
+      .filter((t) => !only || !t.assignedPersonIds.length || t.assignedPersonIds.some((id: string) => only.has(id)))
+      .filter((t) => !input.dueBy || (!!t.dueDate && t.dueDate.slice(0, 10) <= input.dueBy))
+      .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.title.localeCompare(b.title))
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+        dueDate: t.dueDate,
+        overdue: !!t.dueDate && t.dueDate.slice(0, 10) < today,
+        recurrence: t.recurrence,
+        assignedPeople: t.assignedPersonIds.map((id: string) => names.get(id) ?? "?"),
+        assignedPersonIds: t.assignedPersonIds,
+      }));
+    return { today, tasks, count: tasks.length };
+  },
+});
+
+export const taskOps = [listTasks, createTask, updateTask, setTaskDoneOp] as const;

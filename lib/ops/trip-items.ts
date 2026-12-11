@@ -14,6 +14,10 @@
 import { z } from "zod/v4";
 import { listAllPages } from "../list-all";
 import { ensureTripPrepQuietly } from "../trip-prep";
+import { getHouseholdTimezone } from "../household-settings";
+import { todayIso } from "../finance/dates";
+import { loadPeople, resolvePeopleNames } from "./tasks";
+import { PlaceOut, placeOut } from "./week";
 import type { OpContext } from "./context";
 import { OpError, defineOp } from "./define";
 import { deleteHangingOff } from "./deletes";
@@ -234,4 +238,268 @@ export const deleteTripReservation = defineOp({
   },
 });
 
-export const tripItemOps = [createTripLeg, updateTripLeg, deleteTripLeg, createTripReservation, updateTripReservation, deleteTripReservation] as const;
+// ── Trips: read, create, update ─────────────────────────────────────────────
+// One trip save for the web form, the phone form, Janet and the API: dates in
+// order, people by name or id ("both" = the adults; unknown names refused),
+// the destination merged like a leg's location, then trip prep (lib/trip-prep.ts).
+
+const TRIP_TYPES = ["LEISURE", "WORK", "FLYING", "FAMILY"] as const;
+
+const LegRow = z.object({
+  id: z.string(),
+  tripId: z.string(),
+  mode: z.string().nullable(),
+  departAt: z.string().nullable(),
+  arriveAt: z.string().nullable(),
+  fromLocation: PlaceOut.nullable(),
+  toLocation: PlaceOut.nullable(),
+  airline: z.string().nullable(),
+  flightNumber: z.string().nullable(),
+  aircraft: z.string().nullable(),
+  confirmationCode: z.string().nullable(),
+  url: z.string().nullable(),
+  notes: z.string().nullable(),
+  sortOrder: z.number().nullable(),
+});
+const ReservationRow = z.object({
+  id: z.string(),
+  tripId: z.string(),
+  type: z.string().nullable(),
+  name: z.string().nullable(),
+  startAt: z.string().nullable(),
+  endAt: z.string().nullable(),
+  location: PlaceOut.nullable(),
+  confirmationCode: z.string().nullable(),
+  url: z.string().nullable(),
+  cost: z.number().nullable(),
+  currency: z.string().nullable(),
+  notes: z.string().nullable(),
+  sortOrder: z.number().nullable(),
+});
+const TripRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string().nullable(),
+  startDate: z.string(),
+  endDate: z.string(),
+  destination: PlaceOut.nullable(),
+  notes: z.string().nullable(),
+  participantIds: z.array(z.string()),
+  participants: z.array(z.string()).describe("Names; empty = the household's trip"),
+  documentIds: z.array(z.string()),
+  noteIds: z.array(z.string()),
+});
+
+const ids = (v: unknown) => ((v as (string | null)[] | null | undefined) ?? []).filter((x): x is string => !!x);
+const strOf = (v: unknown) => (typeof v === "string" && v ? v : null);
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+const legRow = (l: any): z.infer<typeof LegRow> => ({
+  id: l.id,
+  tripId: l.tripId,
+  mode: strOf(l.mode),
+  departAt: strOf(l.departAt),
+  arriveAt: strOf(l.arriveAt),
+  fromLocation: placeOut(l.fromLocation),
+  toLocation: placeOut(l.toLocation),
+  airline: strOf(l.airline),
+  flightNumber: strOf(l.flightNumber),
+  aircraft: strOf(l.aircraft),
+  confirmationCode: strOf(l.confirmationCode),
+  url: strOf(l.url),
+  notes: strOf(l.notes),
+  sortOrder: num(l.sortOrder),
+});
+const reservationRow = (r: any): z.infer<typeof ReservationRow> => ({
+  id: r.id,
+  tripId: r.tripId,
+  type: strOf(r.type),
+  name: strOf(r.name),
+  startAt: strOf(r.startAt),
+  endAt: strOf(r.endAt),
+  location: placeOut(r.location),
+  confirmationCode: strOf(r.confirmationCode),
+  url: strOf(r.url),
+  cost: num(r.cost),
+  currency: strOf(r.currency),
+  notes: strOf(r.notes),
+  sortOrder: num(r.sortOrder),
+});
+const tripRow = (t: any, names: Map<string, string>): z.infer<typeof TripRow> => ({
+  id: t.id,
+  name: t.name,
+  type: strOf(t.type),
+  startDate: t.startDate,
+  endDate: t.endDate,
+  destination: placeOut(t.destination),
+  notes: strOf(t.notes),
+  participantIds: ids(t.participantIds),
+  participants: ids(t.participantIds).map((id) => names.get(id) ?? "?"),
+  documentIds: ids(t.documentIds),
+  noteIds: ids(t.noteIds),
+});
+
+const byOrder = (key: "departAt" | "startAt") => (a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || String(a[key] ?? "").localeCompare(String(b[key] ?? ""));
+
+export const listTrips = defineOp({
+  name: "list_trips",
+  domain: "trips",
+  access: "read",
+  description:
+    "List trips, soonest first, each with its transportation legs (flights, drives…) and reservations (hotels, cars, tickets…) inline. " +
+    "By default upcoming and current trips (ending today or later, in the household's time zone); includePast=true adds the ones that ended. " +
+    "Leg / reservation times are local wall-clock at the place (the Z is only a placeholder, not UTC). documentIds / noteIds are the vault documents and artifacts linked to it (list_trip_links).",
+  input: z.object({
+    includePast: z.boolean().optional().describe("Include trips that have already ended. Default false."),
+    tripId: z.string().optional().describe("Just this trip"),
+  }),
+  output: z.object({
+    today: z.string(),
+    trips: z.array(TripRow.extend({ legs: z.array(LegRow), reservations: z.array(ReservationRow) })),
+  }),
+  async run(ctx, input) {
+    const M = ctx.client.models as any;
+    const [trips, legs, reservations, people, tz] = await Promise.all([
+      listAllPages<any>(M.homeTrip),
+      listAllPages<any>(M.homeTripLeg),
+      listAllPages<any>(M.homeTripReservation),
+      loadPeople(ctx),
+      getHouseholdTimezone(ctx.client),
+    ]);
+    const today = todayIso(tz);
+    const names = new Map(people.map((p) => [p.id, p.name]));
+    const shown = trips
+      .filter((t) => (input.tripId ? t.id === input.tripId : input.includePast || (t.endDate ?? "") >= today))
+      .sort((a, b) => String(a.startDate ?? "").localeCompare(String(b.startDate ?? "")));
+    if (input.tripId && !shown.length) throw new OpError(`No trip ${input.tripId}`);
+    return {
+      today,
+      trips: shown.map((t) => ({
+        ...tripRow(t, names),
+        legs: legs.filter((l) => l.tripId === t.id).sort(byOrder("departAt")).map(legRow),
+        reservations: reservations.filter((r) => r.tripId === t.id).sort(byOrder("startAt")).map(reservationRow),
+      })),
+    };
+  },
+});
+
+export const listTripLegs = defineOp({
+  name: "list_trip_legs",
+  domain: "trips",
+  access: "read",
+  description:
+    "All transportation legs of a trip, in order (sortOrder, then departure). list_trips already includes them; use this when you only need one trip's legs. Times are local wall-clock at the place.",
+  input: z.object({ tripId: z.string() }),
+  output: z.object({ legs: z.array(LegRow) }),
+  async run(ctx, { tripId }) {
+    await mustTrip(ctx, tripId);
+    const rows = await listAllPages<any>((ctx.client.models as any).homeTripLeg, { filter: { tripId: { eq: tripId } } });
+    return { legs: rows.sort(byOrder("departAt")).map(legRow) };
+  },
+});
+
+export const listTripReservations = defineOp({
+  name: "list_trip_reservations",
+  domain: "trips",
+  access: "read",
+  description: "All reservations of a trip (hotels, cars, tickets…), in order (sortOrder, then start). Times are local wall-clock at the place.",
+  input: z.object({ tripId: z.string() }),
+  output: z.object({ reservations: z.array(ReservationRow) }),
+  async run(ctx, { tripId }) {
+    await mustTrip(ctx, tripId);
+    const rows = await listAllPages<any>((ctx.client.models as any).homeTripReservation, { filter: { tripId: { eq: tripId } } });
+    return { reservations: rows.sort(byOrder("startAt")).map(reservationRow) };
+  },
+});
+
+const Destination = z
+  .object({
+    city: z.string().nullable().optional(),
+    country: z.string().nullable().optional(),
+    latitude: z.number().nullable().optional(),
+    longitude: z.number().nullable().optional(),
+    timezone: z.string().nullable().optional(),
+    airportCode: z.string().nullable().optional(),
+  })
+  .nullable()
+  .optional();
+
+const TripFields = {
+  name: z.string().min(1).optional(),
+  type: z.enum(TRIP_TYPES).nullable().optional(),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD"),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD"),
+  destination: Destination.describe("Structured destination; on update the given parts replace, missing parts stay, null clears it"),
+  notes: z.string().nullable().optional().describe("'' or null clears"),
+  participants: z.array(z.string()).optional().describe("Names; ['both'] = the adults, [] = the household's trip"),
+  participantIds: z.array(z.string()).optional().describe("Person ids instead of names (the app's forms)"),
+};
+
+const SavedTrip = z.object({ trip: TripRow, checklistsAdded: z.array(z.string()) });
+
+async function participantIdsOf(ctx: OpContext, input: { participants?: string[]; participantIds?: string[] }): Promise<string[] | undefined> {
+  if (input.participantIds) return [...new Set(input.participantIds.filter(Boolean))];
+  if (input.participants) return resolvePeopleNames(input.participants, await loadPeople(ctx));
+  return undefined;
+}
+
+async function savedTrip(ctx: OpContext, row: any): Promise<z.infer<typeof SavedTrip>> {
+  const prep = await ensureTripPrepQuietly(ctx.client, row.id);
+  const names = new Map((await loadPeople(ctx)).map((p) => [p.id, p.name]));
+  return { trip: tripRow(row, names), checklistsAdded: prep?.checklistsAdded ?? [] };
+}
+
+export const createTrip = defineOp({
+  name: "create_trip",
+  domain: "trips",
+  access: "write",
+  description:
+    "Create a trip: multi-day travel (leisure, work, flying, family). Name and dates required, the destination optional. Its checklists (templates marked for every trip) and the reminders before leaving are added automatically.",
+  input: z.object({ ...TripFields, name: z.string().min(1), startDate: TripFields.startDate.unwrap(), endDate: TripFields.endDate.unwrap() }),
+  output: SavedTrip,
+  async run(ctx, input) {
+    if (input.endDate < input.startDate) throw new OpError("The trip ends before it starts");
+    const participantIds = (await participantIdsOf(ctx, input)) ?? [];
+    const { data, errors } = await ctx.client.models.homeTrip.create({
+      name: input.name.trim(),
+      type: input.type ?? null,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      destination: mergeLocation(null, input.destination ?? null) ?? null,
+      notes: text(input.notes ?? null) ?? null,
+      participantIds,
+    });
+    if (errors?.length || !data) throw new Error(errors?.[0]?.message ?? "Couldn't create the trip");
+    return savedTrip(ctx, data);
+  },
+});
+
+export const updateTrip = defineOp({
+  name: "update_trip",
+  domain: "trips",
+  access: "write",
+  description: "Change a trip by its id: only the fields given change. Trip prep follows (checklists, the reminders before leaving).",
+  input: z.object({ tripId: z.string(), ...TripFields }),
+  output: SavedTrip,
+  async run(ctx, input) {
+    const { data: before } = await ctx.client.models.homeTrip.get({ id: input.tripId });
+    if (!before) throw new OpError(`No trip ${input.tripId}`);
+    const start = input.startDate ?? before.startDate;
+    const end = input.endDate ?? before.endDate;
+    if (end < start) throw new OpError("The trip ends before it starts");
+    const patch: Record<string, unknown> = { id: input.tripId };
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.type !== undefined) patch.type = input.type;
+    if (input.startDate !== undefined) patch.startDate = input.startDate;
+    if (input.endDate !== undefined) patch.endDate = input.endDate;
+    if (input.destination !== undefined) patch.destination = mergeLocation(placeOut(before.destination), input.destination) ?? null;
+    if (input.notes !== undefined) patch.notes = text(input.notes) ?? null;
+    const people = await participantIdsOf(ctx, input);
+    if (people) patch.participantIds = people;
+    const { data, errors } = await ctx.client.models.homeTrip.update(patch as any);
+    if (errors?.length || !data) throw new Error(errors?.[0]?.message ?? "Couldn't update the trip");
+    return savedTrip(ctx, data);
+  },
+});
+
+export const tripItemOps = [listTrips, listTripLegs, listTripReservations, createTrip, updateTrip, createTripLeg, updateTripLeg, deleteTripLeg, createTripReservation, updateTripReservation, deleteTripReservation] as const;

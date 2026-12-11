@@ -275,7 +275,89 @@ export const deleteShoppingItem = defineOp({
   },
 });
 
+// ── Reads ───────────────────────────────────────────────────────────────────
+
+const ItemRow = z.object({
+  id: z.string(),
+  listId: z.string(),
+  list: z.string(),
+  name: z.string(),
+  quantity: z.string().nullable(),
+  notes: z.string().nullable(),
+  addedBy: z.string().nullable(),
+});
+
+const itemRow = (i: any, list: any): z.infer<typeof ItemRow> => ({
+  id: i.id,
+  listId: i.listId,
+  list: list?.name ?? "?",
+  name: i.name,
+  quantity: i.quantity != null && i.quantity !== "" ? String(i.quantity) : null,
+  notes: i.notes ?? null,
+  addedBy: i.addedBy ?? null,
+});
+
+async function openItems(ctx: OpContext, listId?: string): Promise<any[]> {
+  const rows = await listAllPages<any>(ctx.client.models.homeShoppingItem, {
+    filter: { isChecked: { eq: false }, ...(listId ? { listId: { eq: listId } } : {}) },
+  });
+  return rows.filter((i) => !i.isChecked).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+}
+
+export const listShoppingLists = defineOp({
+  name: "list_shopping_lists",
+  domain: "shopping",
+  access: "read",
+  description: "List the shopping lists (e.g. Supermarket, Home Depot) with how many items are still to buy on each. includeArchived=true adds the archived ones.",
+  input: z.object({ includeArchived: z.boolean().optional() }),
+  output: z.object({
+    lists: z.array(z.object({ id: z.string(), name: z.string(), emoji: z.string().nullable(), isArchived: z.boolean(), uncheckedCount: z.number() })),
+  }),
+  async run(ctx, input) {
+    const [lists, items] = await Promise.all([allLists(ctx), openItems(ctx)]);
+    return {
+      lists: lists
+        .filter((l) => input.includeArchived || !l.isArchived)
+        .sort((a, b) => Number(!!a.isArchived) - Number(!!b.isArchived) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          emoji: l.emoji ?? null,
+          isArchived: !!l.isArchived,
+          uncheckedCount: items.filter((i) => i.listId === l.id).length,
+        })),
+    };
+  },
+});
+
+export const listShoppingItems = defineOp({
+  name: "list_shopping_items",
+  domain: "shopping",
+  access: "read",
+  description: "List the items still to buy on a shopping list (by name or id), or on every active list when none is named, in the list's order.",
+  input: z.object({ listName: z.string().optional(), listId: z.string().optional() }),
+  output: z.object({ listName: z.string().nullable(), items: z.array(ItemRow) }),
+  async run(ctx, input) {
+    if (input.listName || input.listId) {
+      const list = await pickList(ctx, input, false);
+      return { listName: list.name, items: (await openItems(ctx, list.id)).map((i) => itemRow(i, list)) };
+    }
+    const [lists, items] = await Promise.all([allLists(ctx), openItems(ctx)]);
+    const active = new Map(lists.filter((l) => !l.isArchived).map((l) => [l.id, l]));
+    const order = new Map([...active.values()].map((l) => [l.id, l.sortOrder ?? 0]));
+    return {
+      listName: null,
+      items: items
+        .filter((i) => active.has(i.listId))
+        .sort((a, b) => (order.get(a.listId) ?? 0) - (order.get(b.listId) ?? 0) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
+        .map((i) => itemRow(i, active.get(i.listId))),
+    };
+  },
+});
+
 export const shoppingOps = [
+  listShoppingLists,
+  listShoppingItems,
   addShoppingItem,
   createShoppingList,
   updateShoppingList,
