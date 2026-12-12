@@ -10,6 +10,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { getClient } from "../../../lib/amplify";
 import { ScreenHeader } from "../../../components/ScreenHeader";
 import { WhatsappHealthCard } from "../../../components/WhatsappHealthCard";
+import { HaHealthCard } from "../../../components/HaHealthCard";
 import { formStyles } from "../../../components/person-form-styles";
 import { ACCENT, fs } from "../../../components/finance/ui";
 import { useChipSearch } from "../../../components/ChipSearch";
@@ -138,6 +139,7 @@ export default function Settings() {
         </View>
 
         <WhatsappHealthCard key={refreshKey} />
+        <HaHealthCard key={`ha-${refreshKey}`} />
       </ScrollView>
     </SafeAreaView>
   );

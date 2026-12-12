@@ -15,6 +15,7 @@ import type { Schema } from "@/amplify/data/resource";
 import { SearchSelect } from "@/components/search-select";
 import { loginHref } from "@/lib/login-redirect";
 import { WhatsappHealth } from "@/components/whatsapp-health";
+import { HaHealth } from "@/components/ha-health";
 import { HOUSEHOLD_TIMEZONES as COMMON_TIMEZONES, isValidTimezone, timeInZoneLabel } from "@/lib/household-settings";
 
 const client = generateClient<Schema>({ authMode: "userPool" });
@@ -179,6 +180,7 @@ export default function SettingsPage() {
         )}
 
         {!loading && <WhatsappHealth />}
+        {!loading && <HaHealth />}
       </div>
     </DefaultLayout>
   );
