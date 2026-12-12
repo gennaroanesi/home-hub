@@ -3431,6 +3431,13 @@ Be concise and friendly. When creating items, confirm what you did. If the user'
           }
         })()
       : [];
+  // The message being answered is sent on its own; a history that already
+  // ends with it (an older WhatsApp bot added it before sending) would show
+  // it to Janet twice, and she'd tell the person they sent it twice.
+  const lastTurn = rawHistory[rawHistory.length - 1];
+  if (lastTurn?.role === "user" && typeof lastTurn.content === "string" && lastTurn.content.trim() === String(userMessage ?? "").trim()) {
+    rawHistory.pop();
+  }
 
   const validHistory: Anthropic.MessageParam[] = [];
   for (const m of rawHistory) {

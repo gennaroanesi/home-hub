@@ -960,7 +960,10 @@ async function startBot() {
         }
 
         const hKey = historyKey(chatJid, isDm, dmSender?.id);
-        const history = getHistory(hKey);
+        // A copy: appendHistory below pushes this message onto the stored
+        // array, and the agent gets the message itself separately, so
+        // sending the live array would show it to Janet twice.
+        const history = [...getHistory(hKey)];
 
         // Prefix the user's name into the message body so the agent can
         // distinguish multi-person threads in the same chat (history is
