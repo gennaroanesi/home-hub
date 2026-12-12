@@ -63,6 +63,14 @@ export interface OpCameras {
   push?(messages: ExpoPushMessage[]): Promise<void>;
 }
 
+/** What the agent Lambda needs to run a stored WhatsApp message (the bot's async payload). */
+export interface JanetRetryRequest {
+  inboundMessageId: string;
+  sender: string;
+  chatContext: { channel: "WA_DM" | "WA_GROUP"; chatJid: string };
+  replyTarget: { target: "PERSON"; personId: string } | { target: "GROUP"; groupJid: string };
+}
+
 export interface OpContext {
   cameras?: OpCameras;
   // Amplify data client. Typed loosely for the reason given in lib/list-all.ts.
@@ -99,6 +107,12 @@ export interface OpContext {
    * delivers it to the picked audience without marking the reminder fired.
    */
   testReminder?: (test: ReminderTestRequest) => Promise<void>;
+  /**
+   * Runs a WhatsApp message through Janet again (retry_janet_message), where
+   * the surface can: an async invoke of the agent Lambda with the message's
+   * id, as the bot does; the reply goes back to the same chat.
+   */
+  retryJanetMessage?: (req: JanetRetryRequest) => Promise<void>;
   /**
    * Looks at a just-recorded camera event in the background (record_camera_event:
    * its frames come from the recording seconds after the event), where the

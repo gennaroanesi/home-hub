@@ -15,7 +15,8 @@ import { Card, CardBody, CardHeader } from "@heroui/card";
 import { Chip } from "@heroui/chip";
 import { addToast } from "@heroui/react";
 import { Select, SelectItem } from "@heroui/select";
-import { FaWhatsapp, FaSync, FaRedo, FaLink } from "react-icons/fa";
+import { FaWhatsapp, FaSync, FaRedo, FaLink, FaListUl } from "react-icons/fa";
+import NextLink from "next/link";
 import QRCode from "qrcode";
 
 import type { Schema } from "@/amplify/data/resource";
@@ -216,6 +217,9 @@ export function WhatsappHealth() {
             {!!status.errors?.length && <p className="text-xs text-danger">{status.errors.join(" · ")}</p>}
 
             <div className="flex flex-wrap gap-2 pt-1">
+              <Button as={NextLink} href="/admin/janet-messages" size="sm" variant="flat" color="primary" startContent={<FaListUl size={10} />}>
+                Message log
+              </Button>
               <Button size="sm" variant="flat" startContent={<FaRedo size={10} />} isLoading={busy === "restart"} isDisabled={!status.canRestart || !!busy} onPress={() => void act("restart")}>
                 Restart bot
               </Button>

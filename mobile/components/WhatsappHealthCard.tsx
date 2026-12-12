@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, NativeModules, Pressable, StyleSheet, Text, TurboModuleRegistry, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as WebBrowser from "expo-web-browser";
+import { router } from "expo-router";
 
 import { getClient } from "../lib/amplify";
 import { getWebJson, postWebJson, webUrl } from "../lib/web-api";
@@ -262,6 +263,7 @@ export function WhatsappHealthCard() {
           {!!status.errors?.length && <Text style={[fs.muted, { color: DANGER }]}>{status.errors.join(" · ")}</Text>}
 
           <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
+            <Button label="Message log" icon="list-outline" onPress={() => router.push("/more/janet-messages")} />
             <Button label="Restart bot" icon="refresh-circle-outline" busy={busy === "restart"} disabled={!status.canRestart || !!busy} onPress={() => act("restart")} />
             <Button label="Link again (new QR)" icon="link-outline" busy={busy === "relink"} disabled={!status.canRestart || !!busy} onPress={() => act("relink")} warn />
           </View>

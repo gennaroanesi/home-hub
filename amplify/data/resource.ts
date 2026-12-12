@@ -2557,12 +2557,20 @@ const schema = a
         senderPersonId: a.id(),
         channel: a.enum(["WA_GROUP", "WA_DM"]),
         text: a.string(),
-        status: a.enum(["PENDING", "PROCESSING", "RESPONDED", "FAILED"]),
+        // IGNORED: the bot got it but didn't hand it to Janet (ignoredReason
+        // says why). The message log (lib/janet-log.ts) reads these.
+        status: a.enum(["PENDING", "PROCESSING", "RESPONDED", "FAILED", "IGNORED"]),
+        ignoredReason: a.string(),
         outboundMessageId: a.id(),
         agentLambdaRequestId: a.string(),
         error: a.string(),
         processingStartedAt: a.datetime(),
         respondedAt: a.datetime(),
+        // retry_janet_message runs it again (count + when).
+        retryCount: a.integer(),
+        retriedAt: a.datetime(),
+        // Epoch seconds; DynamoDB TTL (backend.ts) clears rows after 90 days.
+        expiresAt: a.integer(),
       })
       .secondaryIndexes((index) => [index("status"), index("waMessageId")])
       .authorization((allow) => [

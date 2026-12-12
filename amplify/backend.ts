@@ -519,6 +519,10 @@ reminderSweepLambda.addEnvironment("AGENT_FUNCTION_PARAM", agentParamName);
 // Test sends (send_test_reminder, web / phone through the ops Lambda, Janet
 // and the API through the agent) start the sweep asynchronously with a
 // `test` event (all three in the data stack).
+// retry_janet_message from the web / phone (ops Lambda) runs a WhatsApp
+// message through the agent asynchronously (same stack).
+opsLambda.addEnvironment("AGENT_FUNCTION", agentLambda.functionName);
+opsLambda.addToRolePolicy(new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [agentLambda.functionArn] }));
 for (const fn of [opsLambda, agentLambda]) {
   fn.addEnvironment("REMINDER_SWEEP_FUNCTION", reminderSweepLambda.functionName);
   fn.addToRolePolicy(new PolicyStatement({ actions: ["lambda:InvokeFunction"], resources: [reminderSweepLambda.functionArn] }));
@@ -643,6 +647,11 @@ backend.data.resources.cfnResources.amplifyDynamoDbTables["homeUsageEvent"].time
 };
 // Trail points expire after their owner's trail length (homeLocationPoint.expiresAt).
 backend.data.resources.cfnResources.amplifyDynamoDbTables["homeLocationPoint"].timeToLiveAttribute = {
+  attributeName: "expiresAt",
+  enabled: true,
+};
+// Messages to Janet (the message log) expire after 90 days (homeInboundMessage.expiresAt).
+backend.data.resources.cfnResources.amplifyDynamoDbTables["homeInboundMessage"].timeToLiveAttribute = {
   attributeName: "expiresAt",
   enabled: true,
 };

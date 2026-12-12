@@ -1,4 +1,6 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
+import type { JanetRetryRequest } from "../../../lib/ops/context.js";
+import { PROMISE_NUDGE, onlyPromisesToAct } from "../../../lib/agent-promise.js";
 import Anthropic from "@anthropic-ai/sdk";
 import { randomUUID } from "node:crypto";
 import { Amplify } from "aws-amplify";
@@ -154,6 +156,16 @@ async function testReminder(test: ReminderTestRequest): Promise<void> {
   if (!fn) throw new Error("REMINDER_SWEEP_FUNCTION isn't set");
   const out = await lambdaClient.send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ test })) }));
   if (out.StatusCode !== 202) throw new Error(`Couldn't start the test (status ${out.StatusCode})`);
+}
+
+// retry_janet_message: runs a stored WhatsApp message again the way the bot
+// does, an async invoke of this Lambda with its id (the reply goes back to
+// the same chat).
+async function retryJanetMessage(req: JanetRetryRequest): Promise<void> {
+  const fn = process.env.AWS_LAMBDA_FUNCTION_NAME;
+  if (!fn) throw new Error("AWS_LAMBDA_FUNCTION_NAME isn't set");
+  const out = await lambdaClient.send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ ...req, history: [] })) }));
+  if (out.StatusCode !== 202) throw new Error(`Couldn't start Janet (status ${out.StatusCode})`);
 }
 
 async function fetchS3AsBase64(s3Key: string): Promise<{ contentType: string; data: string }> {
@@ -1004,6 +1016,7 @@ async function executeTool(
         fileLink: documentDmLink,
         startTripPlan,
         testReminder,
+        retryJanetMessage,
         cameras: cameraServices,
         actor: { via: ctx.chatContext.channel === "API" || ctx.chatContext.channel === "REMINDER" ? "api" : "whatsapp", personName: ctx.sender, groupChat: ctx.chatContext.channel === "WA_GROUP" },
         messageImageKeys: ctx.currentImageKeys,
@@ -2888,6 +2901,7 @@ async function handleApiTool(payload: {
         fileLink: documentDmLink,
         startTripPlan,
         testReminder,
+        retryJanetMessage,
         cameras: cameraServices,
         startCameraAnalysis,
         startFaceRebuild: () => startFaceRebuild(1),
@@ -3568,7 +3582,11 @@ Be concise and friendly. When creating items, confirm what you did. If the user'
   try {
     // Agentic loop
     let response = await runTurn();
+    // One nudge when a turn ends with only a promise ("I'll check…") and no
+    // tool call: otherwise the person waits for an answer that never comes.
+    let nudged = false;
 
+    for (;;) {
     while (response.stop_reason === "tool_use") {
       // Text before the tool call ("Let me check…") goes out now.
       chunker?.flush();
@@ -3602,6 +3620,21 @@ Be concise and friendly. When creating items, confirm what you did. If the user'
       messages.push({ role: "user", content: toolResults });
 
       response = await runTurn();
+    }
+    const endText = response.content
+      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n");
+    if (!nudged && response.stop_reason === "end_turn" && onlyPromisesToAct(endText)) {
+      nudged = true;
+      console.warn(`[agent] turn ended on a promise, nudging: ${JSON.stringify(endText.slice(0, 120))}`);
+      chunker?.flush();
+      messages.push({ role: "assistant", content: response.content });
+      messages.push({ role: "user", content: PROMISE_NUDGE });
+      response = await runTurn();
+      continue;
+    }
+    break;
     }
 
     // Extract final text response. A refusal (even after the server-side

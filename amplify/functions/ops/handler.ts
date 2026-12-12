@@ -12,7 +12,7 @@ import type { Schema } from "../../data/resource";
 import { parseOpInput, runOp } from "../../../lib/ops/registry.js";
 import { createS3ImageStorage } from "../../../lib/ops/storage.js";
 import { createCameraServices } from "../../../lib/camera-services.js";
-import type { OpVia } from "../../../lib/ops/context.js";
+import type { JanetRetryRequest, OpVia } from "../../../lib/ops/context.js";
 import type { ReminderTestRequest } from "../../../lib/reminder-delivery.js";
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
@@ -34,6 +34,15 @@ async function testReminder(test: ReminderTestRequest): Promise<void> {
   if (out.StatusCode !== 202) throw new Error(`Couldn't start the test (status ${out.StatusCode})`);
 }
 
+// retry_janet_message: the agent runs the stored WhatsApp message again in
+// the background, as when the bot hands one over.
+async function retryJanetMessage(req: JanetRetryRequest): Promise<void> {
+  const fn = process.env.AGENT_FUNCTION;
+  if (!fn) throw new Error("AGENT_FUNCTION isn't set");
+  const out = await lambda.send(new InvokeCommand({ FunctionName: fn, InvocationType: "Event", Payload: Buffer.from(JSON.stringify({ ...req, history: [] })) }));
+  if (out.StatusCode !== 202) throw new Error(`Couldn't start Janet (status ${out.StatusCode})`);
+}
+
 interface RunOpArgs {
   name: string;
   input?: unknown; // AWSJSON: string or parsed
@@ -48,5 +57,5 @@ export const handler = async (event: { arguments: RunOpArgs; identity?: { userna
   if ("error" in parsed) return parsed;
   // Return the object: AppSync encodes a.json() itself, so a string here
   // would reach the client encoded twice.
-  return runOp({ client, storage, testReminder, cameras, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
+  return runOp({ client, storage, testReminder, retryJanetMessage, cameras, actor: { via: via === "mobile" ? ("mobile" as OpVia) : "web", username } }, name, parsed.input);
 };

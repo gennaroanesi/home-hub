@@ -18,6 +18,8 @@ import {
   getPerson,
   listPersons,
   createInboundMessage,
+  createIgnoredMessage,
+  markInboundFailed,
   createAttachment,
   listAttachmentsByParent,
   type OutboundMessage,
@@ -164,9 +166,49 @@ if (ENV_GROUP_JID) {
   logger.info("Bot will only respond to @-mentions in any group");
 }
 
-// Simple cooldown to avoid flooding the agent
-const cooldowns = new Map<string, number>();
-const COOLDOWN_MS = 3000;
+// WhatsApp can deliver the same message twice (a reconnect replays recent
+// ones): each message id goes to Janet once. (This used to be a 3-second
+// cooldown per sender, which silently dropped a second message sent quickly.)
+const seenMessageIds = new Map<string, number>();
+function alreadySeen(id: string | null | undefined): boolean {
+  if (!id) return false;
+  if (seenMessageIds.has(id)) return true;
+  seenMessageIds.set(id, Date.now());
+  if (seenMessageIds.size > 2000) {
+    const oldest = seenMessageIds.keys().next().value;
+    if (oldest) seenMessageIds.delete(oldest);
+  }
+  return false;
+}
+
+// A message the bot got from the household but doesn't hand to Janet goes
+// into the message log with the reason, so "she never answered" can be
+// looked up. Best effort: the log never blocks a message.
+function logIgnored(
+  msg: { key: { id?: string | null; participant?: string | null; remoteJid?: string | null }; pushName?: string | null },
+  chatJid: string,
+  isDm: boolean,
+  person: KnownPerson | null,
+  text: string,
+  reason: string,
+): void {
+  const participant = msg.key.participant ?? null;
+  const altJid = ((msg.key as any).remoteJidAlt ?? (msg.key as any).participantAlt) as string | undefined;
+  const who = person ?? (participant ? isKnownDmSender(participant) : null) ?? (altJid ? isKnownDmSender(altJid) : null);
+  void createIgnoredMessage(
+    {
+      waMessageId: msg.key.id ?? "",
+      chatJid,
+      senderJid: participant ?? msg.key.remoteJid ?? chatJid,
+      senderJidAlt: altJid ?? null,
+      senderName: who?.name ?? msg.pushName ?? null,
+      senderPersonId: who?.id ?? null,
+      channel: isDm ? "WA_DM" : "WA_GROUP",
+      text: text.slice(0, 2000),
+    },
+    reason,
+  ).catch((err) => logger.warn({ err }, "Couldn't log an ignored message"));
+}
 
 // Track message IDs sent by the bot so we can detect reply-to-bot.
 // The contextInfo.participant JID on a reply may use an @lid form
@@ -224,13 +266,6 @@ function historyKey(
 ): string {
   if (isDm && personId) return `person:${personId}`;
   return chatJid;
-}
-
-function isOnCooldown(sender: string): boolean {
-  const last = cooldowns.get(sender) ?? 0;
-  if (Date.now() - last < COOLDOWN_MS) return true;
-  cooldowns.set(sender, Date.now());
-  return false;
 }
 
 // ── Known household members phone cache ────────────────────────────────────
@@ -722,6 +757,7 @@ async function startBot() {
     for (const msg of messages) {
       // Ignore own messages
       if (msg.key.fromMe) continue;
+      if (alreadySeen(msg.key.id)) continue;
 
       const chatJid = msg.key.remoteJid;
       if (!chatJid) continue;
@@ -796,6 +832,12 @@ async function startBot() {
       if (!ext) {
         if (isDm) {
           logger.info({ chatJid, msgTypes: Object.keys(msg.message ?? {}) }, "DM message dropped — no extractable text");
+          // Reactions, edits and deletes aren't messages to answer; log only
+          // the kinds a person would expect an answer to.
+          const kinds = Object.keys(msg.message ?? {}).filter((k) => /Message$/.test(k) && !/^(reaction|protocol|senderKeyDistribution|pollUpdate|editedMessage)/.test(k));
+          if (kinds.length) logIgnored(msg, chatJid, true, dmSender, `(${kinds.join(", ")})`, `Janet can't read this kind of message (${kinds.join(", ")})`);
+        } else if (plainText?.trim()) {
+          logIgnored(msg, chatJid, false, null, plainText, "Not addressed to Janet: in the group she answers only an @mention or a reply to her");
         }
         continue;
       }
@@ -821,6 +863,7 @@ async function startBot() {
         }
 
         if (!isMention && !isReplyToBot) {
+          if (ext.text?.trim()) logIgnored(msg, chatJid, false, null, ext.text, "Not addressed to Janet: in the group she answers only an @mention or a reply to her");
           continue;
         }
       }
@@ -936,6 +979,7 @@ async function startBot() {
         } else {
           // No text AND no attachments — nothing to respond to. This also
           // covers reply-to-bot triggers that were just a sticker/react.
+          if (mediaNotes.length === 0 && (directMediaRaw || quotedMedia)) logIgnored(msg, chatJid, isDm, dmSender, "(sent a file)", "The file couldn't be read and there was no text");
           continue;
         }
       }
@@ -947,13 +991,13 @@ async function startBot() {
         ? dmSender.name
         : msg.pushName || msg.key.participant?.split("@")[0] || "unknown";
 
-      if (isOnCooldown(sender)) continue;
 
       logger.info(
         { sender, text, chatJid, isDm, attachments: uploadedAttachments.length },
         "Received message"
       );
 
+      let inboundMessageId: string | null = null;
       try {
         if (!AGENT_LAMBDA_ARN) {
           throw new Error("AGENT_LAMBDA_ARN env var not set");
@@ -986,7 +1030,7 @@ async function startBot() {
         // RESPONDED and no-op.
         const altJid = (msg.key as any).remoteJidAlt as string | undefined;
         const senderJid = msg.key.participant ?? msg.key.remoteJid ?? chatJid;
-        const inboundMessageId = await createInboundMessage({
+        inboundMessageId = await createInboundMessage({
           waMessageId: msg.key.id ?? "",
           chatJid,
           senderJid,
@@ -1056,6 +1100,9 @@ async function startBot() {
         );
       } catch (err) {
         logger.error({ err }, "Failed to queue agent request");
+        if (inboundMessageId) {
+          void markInboundFailed(inboundMessageId, `The bot couldn't hand it to Janet: ${err instanceof Error ? err.message : String(err)}`).catch(() => {});
+        }
         try {
           const errMsg = await socket.sendMessage(chatJid, {
             text: "Sorry, I couldn't queue that for processing. Please try again.",

@@ -315,12 +315,37 @@ export interface InboundMessageInput {
   text?: string | null;
 }
 
+// Rows are the message log (Settings → WhatsApp → Message log); DynamoDB
+// clears them after 90 days.
+const INBOUND_TTL_SECONDS = 90 * 24 * 3600;
+const inboundExpiry = () => Math.floor(Date.now() / 1000) + INBOUND_TTL_SECONDS;
+
 export async function createInboundMessage(input: InboundMessageInput): Promise<string> {
   const data = await callAppSync<{ createHomeInboundMessage: { id: string } }>(
     CREATE_INBOUND_MUTATION,
-    { input: { ...input, status: "PENDING" } }
+    { input: { ...input, status: "PENDING", expiresAt: inboundExpiry() } }
   );
   return data.createHomeInboundMessage.id;
+}
+
+/** A message the bot got but didn't hand to Janet, kept for the message log with why. */
+export async function createIgnoredMessage(input: InboundMessageInput, reason: string): Promise<void> {
+  await callAppSync(CREATE_INBOUND_MUTATION, {
+    input: { ...input, status: "IGNORED", ignoredReason: reason, expiresAt: inboundExpiry() },
+  });
+}
+
+const UPDATE_INBOUND_MUTATION = `
+  mutation UpdateInbound($input: UpdateHomeInboundMessageInput!) {
+    updateHomeInboundMessage(input: $input) {
+      id
+    }
+  }
+`;
+
+/** The bot couldn't hand the message to Janet (the invoke failed). */
+export async function markInboundFailed(id: string, error: string): Promise<void> {
+  await callAppSync(UPDATE_INBOUND_MUTATION, { input: { id, status: "FAILED", error: error.slice(0, 500) } });
 }
 
 const CREATE_ATTACHMENT_MUTATION = `
